@@ -17,6 +17,8 @@ from the the Encoder and Decoder changelogs:
 ****************************************************************
 
 7.011
+    * Encoder, Decoder: the functional interfaces run in their own scope
+      and no longer leave the handle marked in use. Thanks to James Rouzier.
     * Decoder: the two checksum ops keep their own names in MSVC Release
       builds.
     * On Windows, scale the default recursion limits to the stack left

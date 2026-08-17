@@ -11,6 +11,11 @@ Revision history for Perl extension Sereal-Decoder
 ****************************************************************
 
 7.011
+    * Give the functional decode interfaces (sereal_decode_with_object and
+      friends) a scope of their own, as the OO methods have. A header-only
+      call no longer leaves the decoder marked in use until the end of the
+      enclosing block, where the next decode in that block ran on a copy.
+      Thanks to James Rouzier.
     * On Windows, MSVC Release builds merged the get_sereal_checksum and
       validate_sereal_checksum ops into one function, so B::Concise and
       other op introspection showed both under the second name. Their code

@@ -27,4 +27,19 @@ my @warnings;
 }
 is_deeply( \@warnings, [], 'custom op balances stack references' );
 
+# The encoder as an anonymous temporary: the custom op used to leave
+# srl_prepare_encoder()'s savestack destructor registered on the caller's scope,
+# by which point FREETMPS had already freed the struct. See
+# t/901_regr_savestack_scope.t.
+{
+    my $tmp = sereal_encode_with_object( Sereal::Encoder->new, [] );
+    is( $tmp, $enc, "sereal_encode_with_object works with a temporary encoder" );
+}
+{
+    my $e = Sereal::Encoder->new;
+    sereal_encode_with_object( $e, [] );
+    is( $e->operational_flags & 1, 0,    # SRL_OF_ENCODER_DIRTY
+        "the custom op leaves no cleanup hook pending on the caller's scope" );
+}
+
 done_testing;
