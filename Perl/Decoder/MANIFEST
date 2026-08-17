@@ -12,6 +12,7 @@ author_tools/numeric_str_length.c
 author_tools/README.corpus.md
 author_tools/siphash_vectors.c
 author_tools/stringify_test.c
+author_tools/uaf_temporary_handle.pl
 author_tools/update_decoder_flag_consts.pl
 author_tools/update_from_header.pl
 author_tools/valgrind.supp
@@ -125,6 +126,7 @@ t/902_bad_input.t
 t/903_reentrancy.t
 t/903_regr_oob_copy_shortbinary.t
 t/904_regr_thaw_state_reuse.t
+t/905_regr_savestack_scope.t
 t/905_regr_truncated_varint.t
 t/906_regr_oob_offset_underflow.t
 t/907_regr_varint_overflow.t

@@ -11,6 +11,11 @@ Revision history for Perl extension Sereal-Encoder
 ****************************************************************
 
 7.011
+    * Give sereal_encode_with_object a scope of its own, as the OO encode
+      method has. It no longer leaves the encoder marked in use until the
+      end of the enclosing block, so repeated calls in one block reuse the
+      encoder instead of each running on a copy. Add an undocumented
+      operational_flags accessor for tests. Thanks to James Rouzier.
     * On Windows, lower the default and paranoid recursion limits to
       what the stack left at each call can hold, so a stock perl.exe
       with a 1 MB stack reports the depth error instead of crashing. An
