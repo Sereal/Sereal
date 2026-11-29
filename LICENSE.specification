@@ -1,0 +1,120 @@
+Sereal Specification and Format License
+Version 1.0
+
+Purpose and scope
+
+The animating principle of this license is purely clarity and
+interoperability. Anyone should be able to implement Sereal and explain
+how it works. Readers should be able to identify the authoritative
+specification, distinguish proposed changes and independent descriptions,
+and know whether documents use the same wire format.
+
+The conditions below serve that purpose. They do not require approval of
+independent implementations or documentation, contribution of changes to
+the project, use of a particular programming language, or use of a
+particular license for independently written implementation code.
+
+This license applies to the Sereal specification and related material
+that expressly refers to it. The authoritative specification is:
+https://github.com/Sereal/Sereal/blob/main/sereal_spec.pod
+
+"Licensor" means each rights holder that authorizes use of its material
+under this license. Each Licensor's grants extend only to rights that
+Licensor has authority to license.
+
+1. Permission to implement and use the format
+
+Each Licensor grants a worldwide, non-exclusive, royalty-free copyright
+permission to implement, use, modify, and distribute implementations of
+the Sereal format for any purpose, including commercial use, subject to
+the format-identity conditions in section 4. Implementations may use any
+license chosen by their authors. No reference implementation is required.
+
+These permissions impose no license conditions on data stored or
+exchanged using Sereal and confer no ownership of that data.
+
+2. Copies, translations, and modified specification documents
+
+Each Licensor permits copying, translating, modifying, and distributing
+its specification material for any purpose without a fee, provided that:
+
+  a. Copies and adaptations retain the applicable copyright notices and
+     this license, and include a reference to the authoritative
+     specification and the version or revision on which they are based.
+
+  b. Modified documents, including translations, carry a prominent notice
+     identifying them as modified or unofficial, identifying who made
+     the changes, and describing the changes. They must not be presented
+     as unchanged copies of the authoritative specification.
+
+  c. A document that proposes different requirements clearly separates
+     those proposals from the requirements of the referenced Sereal
+     specification. It must not describe its altered requirements as
+     requirements adopted by the Sereal project without project approval.
+
+  d. Copies and adaptations must not claim project maintenance, approval,
+     or endorsement that they have not received.
+
+3. Independent explanations
+
+Independent explanations, tutorials, and descriptions of Sereal may be
+written and published without prior approval. They must identify their
+independent status, reference the authoritative specification and the
+version or revision described, and clearly distinguish any proposed
+departures from that specification. They must not be presented as the
+authoritative specification or as project-approved documents without
+approval. Contributions of corrections to the authoritative specification
+are welcome but are not required by this license.
+
+4. Format identity and interoperability
+
+An incompatible format must use a distinct format name and a different
+magic string. It must not identify its incompatible documents as Sereal.
+Here, incompatible means changing the meaning or framing of bytes in a
+way that conflicts with the identified Sereal protocol version.
+
+Supporting a documented subset of defined protocol versions or features
+does not by itself create an incompatible format. Independent conforming
+implementations may identify their supported format as Sereal and use the
+magic strings specified for those protocol versions. Changing implementation
+code, its license, or the language in which it is written does not by
+itself require changing the format name or magic string.
+
+The name Sereal may be used for factual descriptions of compatibility
+and discussion of the format. This does not confer permission to imply
+project approval or endorsement, or to use project logos.
+
+5. Limited patent permission
+
+Each Licensor grants a worldwide, non-exclusive, royalty-free patent
+license to make, use, offer for sale, sell, import, and distribute
+conforming implementations, but only for patent claims that Licensor can
+license and that are necessarily infringed by implementing its
+contribution to the specification, alone or with the specification to
+which it contributed. No other patent permission is granted or implied.
+
+If you institute patent litigation alleging that an implementation
+infringes a patent because it implements the Sereal format, patent
+permissions granted to you under this license terminate when that
+litigation is filed. This does not terminate the copyright permissions.
+
+6. Other licenses and earlier permissions
+
+Implementation code and bundled dependencies keep their own licenses.
+This license does not relicense the repository as a whole. Copying code
+from an existing implementation remains subject to that code's license.
+
+Nothing here withdraws permissions already granted for earlier published
+revisions under their existing licenses. This license does not purport
+to grant rights in third-party material without the rights holder's
+authorization.
+
+7. Warranty and liability
+
+The specification, format, and related material are supplied "as is".
+To the extent permitted by law, the Licensors disclaim warranties,
+including accuracy, merchantability, fitness for a particular purpose,
+and non-infringement, and are not liable for losses or damages arising
+from use of the specification, format, or related material.
+
+This is a project-specific license, not the Apache License, Version 2.0.
