@@ -16,6 +16,11 @@ from the the Encoder and Decoder changelogs:
 * require a version 7 Decoder.                                 *
 ****************************************************************
 
+Unreleased
+    * Fix nested ancillary builds and finalization of partially decoded
+      objects used by Sereal::Path::Iterator.
+    * Add ancillary source, distribution and core-corpus CI checks.
+
 7.009
     * Fix Encoder builds on threaded Perl 5.14 and 5.16.
     * Fix Decoder test portability on older and extended-precision

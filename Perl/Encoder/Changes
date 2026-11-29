@@ -10,6 +10,10 @@ Revision history for Perl extension Sereal-Encoder
 * require a version 7 Decoder.                                 *
 ****************************************************************
 
+Unreleased
+    * Preserve shared build overrides during nested MakeMaker
+      configuration, fixing ancillary parallel bundled builds.
+
 7.009
     * Fix string deduplication builds on threaded Perl 5.14 and 5.16.
     * Fix bundled Zstd builds on Windows without a Unix rm command.

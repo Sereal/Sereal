@@ -1,5 +1,26 @@
 Revision history for Perl extension Sereal-Splitter
 
+Unreleased
+  * support protocol 7 input, including portable floats, declarations and
+    compressed chunks; test against Encoder/Decoder 7.009
+  * require Perl 5.14 to match the shared reader
+  * emit literal regexp modifier tags, even when strings are deduplicated
+  * skip native splitter handles when cloning ithreads
+  * locate header placeholders by parsing tags instead of matching bytes
+    inside unrelated string payloads; handle checksummed header templates
+  * accept bounded scalar COPY targets and preserve sharing within each
+    independently decoded chunk; compound and indirect COPY targets remain
+    unsupported
+  * preserve blessings, regexps and scalar-slot aliases when references
+    cross chunk boundaries; handle tracked PAD and regexp modifiers
+  * keep pending parser work proportional to nesting depth instead of
+    sibling count; reject reuse after a failed next_chunk() call
+  * keep root cycles and retroactive blessing spans together, even when
+    correctness requires exceeding the approximate chunk_size target
+  * preserve tracked compact references and chains of scalar aliases
+  * encode header counts as canonical VARINTs with leading PAD tags,
+    preserving tracking and offsets without overflowing 32-bit readers
+
 0.900_001
   * reject UNDEF_DEADLY (EXTEND 0xff) rather than emitting it in a chunk
   * Upgrade Sereal::Decoder FIRST: chunks of a protocol v5 or v6 input are

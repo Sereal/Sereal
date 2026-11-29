@@ -100,14 +100,14 @@ Sereal document as first argument and uses C<set> to set it.
 An options hash reference may follow the document. The checksum options
 C<checksum_policy>, C<checksum_key>, C<checksum_mode>, C<checksum_key_v1>,
 C<checksum_key_v2> and C<checksum_key_v3> control how checksummed (protocol
-version 6) documents are authenticated. They accept the same values and
+version 6 or 7) documents are authenticated. They accept the same values and
 follow the same defaults as L<Sereal::Decoder>, including its package
 defaults, the shared C<$Sereal::*> defaults, and the corresponding environment
 variables. They apply to every document given to C<set>.
 
   my $spi = Sereal::Path::Iterator->new($document, { checksum_key_v3 => $key });
 
-Documents of any protocol version up to the current one are supported,
+Documents of protocol versions 1 through 7 are supported,
 compressed with Snappy, Zlib or Zstd or not.
 
 =head2 set
@@ -118,8 +118,10 @@ function to achieve same result.
   my $spi = Sereal::Path::Iterator->new();
   $spi->set(encode_sereal({}));
 
-The current position is set to be very first top level element of parse
-document.
+The iterator retains a snapshot of the document, so later changes to the
+original scalar do not change the cursor's input. A successful replacement
+resets the cursor to the first top-level value. If C<set> throws an exception,
+the previous document and position remain available.
 
 =head2 reset
 
@@ -315,7 +317,15 @@ by C<info>. In particular, length for hashes will be twice bigger.
 
 =head2 decode
 
-C<decode> decodes object at current position. Also check L<KNOWN ISSUES>.
+C<decode> decodes the value at the current position. Ordinary objects retain
+their class. Frozen objects return their arguments in a
+C<Sereal::Decoder::THAW_args> wrapper, without calling C<THAW>.
+The wrapper appends the original class name after the arguments. C<step_in>
+visits only the arguments stored in the document.
+
+When a partial result contains tracked values, the iterator may scan the
+document once to locate class declarations outside the selected value.
+Views over the same document share the resulting offset index.
 
 =head2 decode_and_next
 
@@ -327,11 +337,8 @@ which happens if one uses C<decode> followed by C<next>.
 
 =over 4
 
-=item C<decode> do not bless decoded values
-
-=item C<decode> do not weaken decoded values
-
-=item C<decode> do not alias decoded values
+=item Each call to C<decode> builds a separate result. References and aliases
+shared between values decoded in separate calls have independent lifetimes.
 
 =back
 

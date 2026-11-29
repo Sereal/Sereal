@@ -54,4 +54,26 @@ subtest "hash key exists", sub {
     is($spi->hash_exists('nonexistent'), 0, "hash key 'nonexistent' does not exist");
 };
 
+subtest "hash key encodings" => sub {
+    my $char = chr(0x100);
+    my $bytes = pack('C*', 0xc4, 0x80);
+    my $latin = chr(0xe9);
+    my $upgraded = $latin;
+    utf8::upgrade($upgraded);
+    my $data = {$char => 1, $bytes => 2, $latin => 3};
+    my $it = Sereal::Path::Iterator->new(encode_sereal($data));
+    $it->step_in;
+    for my $key ($char, $bytes, $upgraded) {
+        ok($it->hash_exists($key), 'finds the requested key');
+        is($it->decode, $data->{$key}, 'returns its corresponding value');
+    }
+    $it->rewind;
+    my %seen;
+    for (1 .. 3) {
+        my $key = $it->hash_key;
+        $seen{$key} = $it->decode_and_next;
+    }
+    is_deeply(\%seen, $data, 'hash_key preserves character and byte keys');
+};
+
 done_testing();

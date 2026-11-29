@@ -1,4 +1,4 @@
-use 5.008;
+use 5.014;
 
 use strict;
 use warnings;
@@ -46,7 +46,7 @@ if ($defines !~ /HAVE_CSNAPPY/) {
 # See lib/ExtUtils/MakeMaker.pm for details of how to influence
 # the contents of the Makefile that is written.
 inc::Sereal::BuildTools::WriteMakefile(
-    MIN_PERL_VERSION => '5.008',
+    MIN_PERL_VERSION => '5.014',
     META_MERGE => {
         resources => {
             repository => {
@@ -59,11 +59,11 @@ inc::Sereal::BuildTools::WriteMakefile(
         'meta-spec' => { version => 2 },
     },
     TEST_REQUIRES => {
-        'Test::More' => 0.88,
+        'Test::More' => 0.98,
         'Test::LongString' => 0,
         'Data::Dumper' => 0,
-        'Sereal::Encoder' => '7.001_003',
-        'Sereal::Decoder' => '7.001_003',
+        'Sereal::Encoder' => '7.009',
+        'Sereal::Decoder' => '7.009',
     },
     BUILD_REQUIRES => {
         'File::Find' => 0,

@@ -70,12 +70,6 @@ extern "C" {
     }                                   \
 } STMT_END
 
-#define CLEAR_ITERATOR(p) STMT_START {       \
-    if ((p)->iter && (p)->i_own_iterator) {  \
-        srl_destroy_iterator(aTHX_ p->iter); \
-    }                                        \
-} STMT_END
-
 SRL_STATIC_INLINE void srl_parse_next(pTHX_ srl_path_t *path, int expr_idx, SV *route);
 SRL_STATIC_INLINE void srl_parse_next_int(pTHX_ srl_path_t *path, int expr_idx, SV *route, IV n);
 SRL_STATIC_INLINE void srl_parse_next_str(pTHX_ srl_path_t *path, int expr_idx, SV *route,
@@ -83,8 +77,8 @@ SRL_STATIC_INLINE void srl_parse_next_str(pTHX_ srl_path_t *path, int expr_idx, 
 
 SRL_STATIC_INLINE void srl_parse_hash(pTHX_ srl_path_t *path, int expr_idx, SV *route);
 SRL_STATIC_INLINE void srl_parse_hash_all(pTHX_ srl_path_t *path, int expr_idx, SV *route);
-SRL_STATIC_INLINE void srl_parse_hash_list(pTHX_ srl_path_t *path, int expr_idx, SV *route, const char *list, STRLEN list_len);
-SRL_STATIC_INLINE void srl_parse_hash_item(pTHX_ srl_path_t *path, int expr_idx, SV *route, const char *str, STRLEN str_len);
+SRL_STATIC_INLINE void srl_parse_hash_list(pTHX_ srl_path_t *path, int expr_idx, SV *route, const char *list, STRLEN list_len, int utf8);
+SRL_STATIC_INLINE void srl_parse_hash_item(pTHX_ srl_path_t *path, int expr_idx, SV *route, const char *str, STRLEN str_len, int utf8);
 
 SRL_STATIC_INLINE void srl_parse_array(pTHX_ srl_path_t *path, int expr_idx, SV *route);
 SRL_STATIC_INLINE void srl_parse_array_all(pTHX_ srl_path_t *path, int expr_idx, SV *route);
@@ -95,7 +89,7 @@ SRL_STATIC_INLINE void run_until(pTHX_ srl_path_t *path, UV expected_depth, U32 
 
 SRL_STATIC_INLINE int is_all(const char *str, STRLEN len);
 SRL_STATIC_INLINE int is_list(const char *str, STRLEN len);
-SRL_STATIC_INLINE int is_number(const char *str, STRLEN len);
+SRL_STATIC_INLINE int parse_index(const char *str, STRLEN len, int *out);
 SRL_STATIC_INLINE int * is_range(const char *str, STRLEN len, int *out);
 SRL_STATIC_INLINE int next_item_in_list(const char *list, STRLEN list_len,
                                         const char **item_out, STRLEN *item_len_out);
@@ -105,13 +99,23 @@ srl_path_t *
 srl_build_path_struct(pTHX_ HV *opt)
 {
     srl_path_t *path = NULL;
+    UV max_depth = 256;
+    SV **setting = opt ? hv_fetchs(opt, "max_query_depth", 0) : NULL;
+    if (setting) {
+        STRLEN len;
+        const char *text = SvPV(*setting, len);
+        int flags = grok_number(text, len, &max_depth);
+        if (flags != IS_NUMBER_IN_UV || !max_depth || max_depth > I32_MAX)
+            croak("max_query_depth must be a positive integer no greater than %"IVdf, (IV)I32_MAX);
+    }
     Newx(path, 1, srl_path_t);
     if (path == NULL) croak("Out of memory");
 
     path->iter = NULL;
     path->expr = NULL;
     path->results = NULL;
-    path->i_own_iterator = 0;
+    path->iterator_owner = NULL;
+    path->max_query_depth = max_depth;
     path->opt = opt ? (HV *) SvREFCNT_inc((SV *) opt) : NULL;
     return path;
 }
@@ -120,7 +124,7 @@ void
 srl_destroy_path(pTHX_ srl_path_t *path)
 {
     CLEAR_RESULTS(path);
-    CLEAR_ITERATOR(path);
+    SvREFCNT_dec(path->iterator_owner);
     SvREFCNT_dec((SV *) path->opt);
     Safefree(path);
 }
@@ -128,20 +132,25 @@ srl_destroy_path(pTHX_ srl_path_t *path)
 void
 srl_path_set(pTHX_ srl_path_t *path, SV *src)
 {
-    path->expr = NULL;
-    CLEAR_RESULTS(path);
-    CLEAR_ITERATOR(path);
+    srl_iterator_t *iter;
+    SV *owner;
 
     if (sv_isobject(src) && sv_isa(src, "Sereal::Path::Iterator")) {
-        path->iter = INT2PTR(srl_iterator_ptr, SvIV((SV*) SvRV(src)));
-        path->i_own_iterator = 0;
+        iter = INT2PTR(srl_iterator_ptr, SvIV(SvRV(src)));
+        owner = sv_2mortal(newSVsv(src));
     } else if (SvPOK(src)) {
-        path->iter = srl_build_iterator_struct(aTHX_ path->opt);
-        path->i_own_iterator = 1;
-        srl_iterator_set(aTHX_ path->iter, src);
+        iter = srl_build_iterator_struct(aTHX_ path->opt);
+        owner = sv_setref_pv(sv_newmortal(), "Sereal::Path::Iterator", (void *) iter);
+        srl_iterator_set(aTHX_ iter, src);
     } else {
         croak("Sereal::Path: input should be either Sereal::Path::Iterator object or encoded Sereal document");
     }
+
+    path->expr = NULL;
+    CLEAR_RESULTS(path);
+    SvREFCNT_dec(path->iterator_owner);
+    path->iterator_owner = SvREFCNT_inc(owner);
+    path->iter = iter;
 }
 
 void
@@ -152,12 +161,18 @@ srl_path_traverse(pTHX_ srl_path_t *path, AV *expr, SV *route)
 
     assert(expr != NULL);
     assert(route != NULL);
+    if (av_len(expr) >= (IV)path->max_query_depth)
+        croak("Query exceeds max_query_depth (%"UVuf")", path->max_query_depth);
 
     CLEAR_RESULTS(path);
 
     path->results = newAV();
     path->expr = expr;
+#ifdef TRACE_SRL_PATH
     route_copy = sv_2mortal(newSVsv(route));
+#else
+    route_copy = route;
+#endif
 
     srl_iterator_reset(aTHX_ path->iter);
     srl_parse_next(aTHX_ path, 0, route_copy);
@@ -190,7 +205,7 @@ srl_parse_next(pTHX_ srl_path_t *path, int expr_idx, SV *route)
         return;
     }
 
-    type = srl_iterator_info(aTHX_ iter, NULL, NULL, NULL);
+    type = srl_iterator_info(aTHX_ iter, NULL, NULL, NULL, NULL);
     if ((type & SRL_ITERATOR_INFO_HASH) == SRL_ITERATOR_INFO_HASH) {
         srl_iterator_step_in(aTHX_ iter, 1);
         srl_parse_hash(aTHX_ path, expr_idx, route);
@@ -204,19 +219,27 @@ SRL_STATIC_INLINE void
 srl_parse_next_str(pTHX_ srl_path_t *path, int expr_idx, SV *route,
                    const char *str, STRLEN len)
 {
+#ifdef TRACE_SRL_PATH
     STRLEN route_len = SvCUR(route);
     sv_catpvf(route, ";%.*s", (int) len, str); /* append parsed object to route */
+#endif
     srl_parse_next(aTHX_ path, expr_idx, route);
+#ifdef TRACE_SRL_PATH
     SvCUR_set(route, route_len);  /* restore original value */
+#endif
 }
 
 SRL_STATIC_INLINE void
 srl_parse_next_int(pTHX_ srl_path_t *path, int expr_idx, SV *route, IV n)
 {
+#ifdef TRACE_SRL_PATH
     STRLEN route_len = SvCUR(route);
     sv_catpvf(route, ";[%"UVuf"]", n); /* append parsed object to route */
+#endif
     srl_parse_next(aTHX_ path, expr_idx, route);
+#ifdef TRACE_SRL_PATH
     SvCUR_set(route, route_len);  /* restore original value */
+#endif
 }
 
 SRL_STATIC_INLINE void
@@ -236,9 +259,9 @@ srl_parse_hash(pTHX_ srl_path_t *path, int expr_idx, SV *route)
     if (is_all(loc_str, loc_len)) {                                                     /* * */
         srl_parse_hash_all(aTHX_ path, expr_idx, route);
     } else if (is_list(loc_str, loc_len)) {                                             /* [name1,name2] */
-        srl_parse_hash_list(aTHX_ path, expr_idx, route, loc_str, loc_len);
+        srl_parse_hash_list(aTHX_ path, expr_idx, route, loc_str, loc_len, SvUTF8(loc));
     } else {                                                                            /* name */
-        srl_parse_hash_item(aTHX_ path, expr_idx, route, loc_str, loc_len);
+        srl_parse_hash_item(aTHX_ path, expr_idx, route, loc_str, loc_len, SvUTF8(loc));
     }
 }
 
@@ -265,7 +288,7 @@ srl_parse_hash_all(pTHX_ srl_path_t *path, int expr_idx, SV *route)
 
 SRL_STATIC_INLINE void
 srl_parse_hash_list(pTHX_ srl_path_t *path, int expr_idx, SV *route,
-                   const char *list, STRLEN list_len)
+                   const char *list, STRLEN list_len, int utf8)
 {
     STRLEN item_len;
     const char *item = NULL;
@@ -276,21 +299,22 @@ srl_parse_hash_list(pTHX_ srl_path_t *path, int expr_idx, SV *route,
                    (int) list_len, list, srl_iterator_stack_length(aTHX_ iter), depth);
 
     while (next_item_in_list(list, list_len, &item, &item_len)) {
-        assert(srl_iterator_stack_depth(aTHX_ iter) == depth);
         if (item_len == 0) continue;
 
         SRL_PATH_TRACE("scan for item=%.*s in hash at depth=%"IVdf,
                        (int) item_len, item, srl_iterator_stack_depth(aTHX_ iter));
 
-        if (srl_iterator_hash_exists(aTHX_ iter, item, item_len) != SRL_ITER_NOT_FOUND) {
+        if (srl_iterator_hash_exists(aTHX_ iter, item, item_len, utf8) != SRL_ITER_NOT_FOUND) {
             srl_parse_next_str(aTHX_ path, expr_idx + 1, route, item, item_len);
+            if (srl_iterator_stack_depth(aTHX_ iter) > depth)
+                srl_iterator_rewind(aTHX_ iter, srl_iterator_stack_depth(aTHX_ iter) - depth);
         }
     }
 }
 
 SRL_STATIC_INLINE void
 srl_parse_hash_item(pTHX_ srl_path_t *path, int expr_idx, SV *route,
-                    const char *str, STRLEN str_len)
+                    const char *str, STRLEN str_len, int utf8)
 {
     srl_iterator_ptr iter = path->iter;
     SRL_PATH_TRACE("parse item '%.*s' in hash of size=%d at depth=%"IVdf,
@@ -298,7 +322,7 @@ srl_parse_hash_item(pTHX_ srl_path_t *path, int expr_idx, SV *route,
                    srl_iterator_stack_length(aTHX_ iter),
                    srl_iterator_stack_depth(aTHX_ iter));
 
-    if (srl_iterator_hash_exists(aTHX_ iter, str, str_len) != SRL_ITER_NOT_FOUND) {
+    if (srl_iterator_hash_exists(aTHX_ iter, str, str_len, utf8) != SRL_ITER_NOT_FOUND) {
         srl_parse_next_str(aTHX_ path, expr_idx + 1, route, str, str_len);
     }
 }
@@ -306,7 +330,7 @@ srl_parse_hash_item(pTHX_ srl_path_t *path, int expr_idx, SV *route,
 SRL_STATIC_INLINE void
 srl_parse_array(pTHX_ srl_path_t *path, int expr_idx, SV *route)
 {
-    int range[3];
+    int range[3], idx;
     const char *loc_str;
     STRLEN loc_len;
     SV *loc;
@@ -320,8 +344,8 @@ srl_parse_array(pTHX_ srl_path_t *path, int expr_idx, SV *route)
 
     if (is_all(loc_str, loc_len)) {                                                     /* * */
         srl_parse_array_all(aTHX_ path, expr_idx, route);
-    } else if (is_number(loc_str, loc_len)) {                                           /* [10] */
-        srl_parse_array_item(aTHX_ path, expr_idx, route, atoi(loc_str));
+    } else if (parse_index(loc_str, loc_len, &idx)) {                                           /* [10] */
+        srl_parse_array_item(aTHX_ path, expr_idx, route, idx);
     } else if (is_list(loc_str, loc_len)) {                                             /* [0,1,2] */
         srl_parse_array_list(aTHX_ path, expr_idx, route, loc_str, loc_len);
     } else if (is_range(loc_str, loc_len, (int*) &range)) {                             /* [start:stop:step] */
@@ -353,7 +377,7 @@ SRL_STATIC_INLINE void
 srl_parse_array_list(pTHX_ srl_path_t *path, int expr_idx, SV *route,
                      const char *list, STRLEN list_len)
 {
-    I32 idx;
+    int idx;
     STRLEN item_len;
     const char *item = NULL;
     srl_iterator_ptr iter = path->iter;
@@ -363,15 +387,15 @@ srl_parse_array_list(pTHX_ srl_path_t *path, int expr_idx, SV *route,
                    (int) list_len, list, srl_iterator_stack_length(aTHX_ iter), depth);
 
     while (next_item_in_list(list, list_len, &item, &item_len)) {
-        if (item_len == 0) continue;
-
-        idx = atoi(item);
+        if (!parse_index(item, item_len, &idx)) continue;
         SRL_PATH_TRACE("scan for item=%d in array at depth=%"IVdf,
                        idx, srl_iterator_stack_depth(aTHX_ iter));
 
         if (srl_iterator_array_exists(aTHX_ iter, idx) != SRL_ITER_NOT_FOUND) {
             srl_iterator_array_goto(aTHX_ iter, idx);
             srl_parse_next_int(aTHX_ path, expr_idx + 1, route, idx);
+            if (srl_iterator_stack_depth(aTHX_ iter) > depth)
+                srl_iterator_rewind(aTHX_ iter, srl_iterator_stack_depth(aTHX_ iter) - depth);
         }
     }
 }
@@ -445,7 +469,7 @@ run_until(pTHX_ srl_path_t *path, UV expected_depth, U32 expected_idx)
 
     idx = srl_iterator_stack_index(aTHX_ iter);
     if (expected_idx < idx) {
-        croak("run_until: expected_idx < idx (%u < %d))", expected_idx, idx);
+        croak("run_until: expected_idx < idx (%"UVuf" < %"IVdf")", (UV)expected_idx, idx);
     }
 
     srl_iterator_next(aTHX_ iter, expected_idx - idx);
@@ -474,84 +498,46 @@ int * _is_range(const char *str, STRLEN len, int *out) { return is_range(str, le
 SRL_STATIC_INLINE int *
 is_range(const char *str, STRLEN len, int *out)
 {
-    char *ptr;
-    STRLEN pos[2];
-    STRLEN i, ndel;
-    STRLEN start_len, stop_len, step_len;
-    int valid = 0;
-
-    for (i = 0, ndel = 0; i < len; ++i) {
-        if (str[i] == ':') {
-            if (ndel >= 2) return NULL;
-            pos[ndel++] = i;
+    STRLEN start = 0, i;
+    unsigned int field = 0;
+    int nonempty = 0;
+    out[0] = 0;
+    out[1] = I32_MAX;
+    out[2] = 1;
+    for (i = 0; i <= len; ++i) {
+        if (i < len && str[i] != ':') continue;
+        if (field == 3) return NULL;
+        if (i != start) {
+            if (!parse_index(str + start, i - start, &out[field])) return NULL;
+            nonempty = 1;
         }
+        field++;
+        start = i + 1;
     }
-
-    switch (ndel) {
-        case 2: /* [start:stop:step] */
-            start_len = pos[0];
-            stop_len = pos[1] - pos[0] - 1;
-            step_len = len - pos[1] - 1;
-            assert(start_len + stop_len + step_len + 2 == len);
-
-            valid =    (start_len != 0 || stop_len != 0 || step_len != 0)
-                    && (start_len == 0 || is_number(str, start_len))
-                    && (stop_len == 0 || is_number(str + pos[0] + 1, stop_len))
-                    && (step_len == 0 || is_number(str + pos[1] + 1, step_len));
-
-            if (!valid) return NULL;
-
-            ptr = strndup(str, len);
-            ptr[pos[0]] = '\0';
-            ptr[pos[1]] = '\0';
-
-            out[0] = start_len == 0 ? 0 : atoi(ptr);                        /* start */
-            out[1] = stop_len == 0 ? 0x7FFFFFFF : atoi(ptr+ pos[0] + 1);    /* stop */
-            out[2] = step_len == 0 ? 1 : atoi(ptr + pos[1] + 1);            /* step */
-            free((void*) ptr);
-
-            return out;
-
-        case 1: /* [start:stop] */
-            start_len = pos[0];
-            stop_len = len - pos[0] - 1;
-            assert(start_len + stop_len + 1 == len);
-
-            valid =    (start_len != 0 || stop_len != 0)
-                    && (start_len == 0 || is_number(str, pos[0]))
-                    && (stop_len == 0 || is_number(str + pos[0] + 1, stop_len));
-
-            if (!valid) return NULL;
-
-            ptr = strndup(str, len);
-            ptr[pos[0]] = '\0';
-
-            out[0] = start_len == 0 ? 0 : atoi(ptr);                        /* start */
-            out[1] = stop_len == 0 ? 0x7FFFFFFF : atoi(ptr+ pos[0] + 1);    /* stop */
-            out[2] = 1;
-            free((void*) ptr);
-
-            return out;
-    }
-
-    return NULL;
+    return field >= 2 && nonempty ? out : NULL;
 }
 
+/* All supported array indices and slice bounds fit in I32. Saturating
+ * oversized bounds keeps slice clipping correct and single indices absent. */
 SRL_STATIC_INLINE int
-is_number(const char *str, STRLEN len)
+parse_index(const char *str, STRLEN len, int *out)
 {
-    STRLEN i;
-    if (*str == '-') {
-        str++;
-        len--;
+    int negative = len && *str == '-';
+    U32 limit = (U32)I32_MAX + negative;
+    U32 value = 0;
+    STRLEN i = negative;
+    if (i == len) return 0;
+    for (; i < len; ++i) {
+        U32 digit;
+        if (str[i] < '0' || str[i] > '9') return 0;
+        digit = str[i] - '0';
+        if (value > (limit - digit) / 10)
+            value = limit;
+        else
+            value = value * 10 + digit;
     }
-
-    for (i = 0; i < len; ++i) {
-        if (str[i] < '0' || str[i] > '9')
-            return 0;
-    }
-
-    return len != 0;
+    *out = negative ? (value == limit ? I32_MIN : -(I32)value) : (I32)value;
+    return 1;
 }
 
 SRL_STATIC_INLINE int

@@ -1,5 +1,21 @@
 Revision history for Perl extension Sereal-Merger
 
+Unreleased
+  * test against Encoder/Decoder 7.009; require Perl 5.14 to match the
+    shared reader; keep default and maximum output protocol at 6
+  * preserve the final byte in v1 output and make finish() repeatable;
+    allow append() after finish() without corrupting the document
+  * preserve OBJECT and OBJECT_FREEZE tags with copied class names
+  * preserve reference identity when deduplicating tracked strings
+  * convert protocol 7 FLOAT_128 byte order for v5/v6 output
+  * extract finish() header payloads correctly, including extended suffixes
+  * validate constructor options before allocation; reject unsupported
+    top-level hash output rather than emitting an invalid pair count
+  * release decompressed temporaries between append_all() inputs instead
+    of retaining all expanded documents until the batch returns
+  * support Perl 5.14's integer hash seed on threaded and unthreaded
+    builds; zero-pad shorter seeds for Merger's eight-byte hash input
+
 6.000_001
   * reject UNDEF_DEADLY (EXTEND 0xff) rather than copying this forbidden
     diagnostic tag into encoded output

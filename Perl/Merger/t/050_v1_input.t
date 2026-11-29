@@ -30,4 +30,14 @@ for my $dedupe (0, 1) {
               "v1 input is merged ($label, append_all)");
 }
 
+for my $version (1 .. 6) {
+    my $m = Sereal::Merger->new({ protocol_version => $version });
+    $m->append(Sereal::Encoder->new->encode(17));
+    my $first = $m->finish;
+    is_deeply(decode_sereal($first), [ 17 ], "v$version retains the final varint byte");
+    is($m->finish, $first, "v$version finish is repeatable");
+    $m->append(Sereal::Encoder->new->encode(18));
+    is_deeply(decode_sereal($m->finish), [ 17, 18 ], "v$version can append after finish");
+}
+
 done_testing;

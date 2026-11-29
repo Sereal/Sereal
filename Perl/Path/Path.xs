@@ -12,15 +12,20 @@ typedef srl_path_t     * Sereal__Path;
 MODULE = Sereal::Path               PACKAGE = Sereal::Path
 PROTOTYPES: DISABLE
 
-srl_path_t *
+void
 new(CLASS, src = NULL, opt = NULL)
     char *CLASS;
     SV *src;
     HV *opt;
-  CODE:
-    RETVAL = srl_build_path_struct(aTHX_ opt);
-    if (src) srl_path_set(aTHX_ RETVAL, src);
-  OUTPUT: RETVAL
+  PREINIT:
+    srl_path_t *path;
+    SV *obj;
+  PPCODE:
+    path = srl_build_path_struct(aTHX_ opt);
+    obj = sv_setref_pv(sv_newmortal(), CLASS, (void *) path);
+    if (src) srl_path_set(aTHX_ path, src);
+    ST(0) = obj;
+    XSRETURN(1);
 
 void
 DESTROY(path)

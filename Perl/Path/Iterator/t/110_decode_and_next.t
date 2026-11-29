@@ -54,4 +54,22 @@ subtest "decode array with an alias", sub {
     is($spi->decode_and_next(), 'zzzz', 'decode zzzz');
 };
 
+subtest "padding before an alias" => sub {
+    my $packet = encode_sereal(['repeated string', 'repeated string'], {
+        dedupe_strings => 1, aliased_dedupe_strings => 1, protocol_version => 6,
+    });
+    my $alias = rindex($packet, chr(0x2e));
+    ok($alias >= 0, 'encoder emitted ALIAS') or return;
+    substr($packet, $alias, 0) = chr(0x3f);
+    my $it = Sereal::Path::Iterator->new($packet);
+    $it->step_in;
+    $it->next;
+    is($it->decode, 'repeated string', 'decode padded alias');
+    is($it->decode_and_next, 'repeated string', 'advance past padded alias');
+    ok($it->eof, 'ends after final alias');
+    $it->reset;
+    $it->step_in(3);
+    ok($it->eof, 'step over a final scalar alias');
+};
+
 done_testing();

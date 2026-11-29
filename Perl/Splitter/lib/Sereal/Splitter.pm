@@ -27,17 +27,39 @@ must never emit that tag in a chunk. The same bytes inside a string payload
 remain ordinary data.
 
 This library implements an efficient way of splitting a Sereal blob into
-smaller chunks. Currently, it only works with ArrayRefs Sereal blobs, like
-this:
+smaller chunks. It accepts documents whose root is an unblessed array
+reference, like this:
 
   [ $element_1, $element_2, ..., $element_n ]
 
 In the future, it may also work with HashRefs.
 
-The input may use any Sereal protocol version up to the current one, and may
+The input may use Sereal protocol versions 1 through 7, and may
 be compressed with Snappy, Zlib or Zstd. Each chunk has the protocol version
 of the input (at least 3), since chunk bodies are copied from it.
 
+Native C<LONG_DOUBLE> payloads require a compatible platform layout.
+Protocol 7 layout declarations are validated before splitting.
+
+Each chunk can be decoded independently. When a reference crosses a chunk
+boundary, the new chunk gets its own copy of the referenced value. A later
+object can bless an earlier array slot or referent. The splitter keeps the
+affected elements together, even if their chunk exceeds C<chunk_size>. Weak
+references are likewise kept with owners that keep their referents alive. An
+input with references back to its top-level array is returned as one chunk
+so those references still point to the root.
+
+On encountering the first tracked tag, the splitter scans the document once
+to locate object definitions and references that constrain chunk boundaries.
+It performs this scan without decoding values or invoking object callbacks.
+
+COPY targets may be strings or self-contained scalar values. Compound and
+indirect COPY targets are currently unsupported and raise an exception, even
+when the input is valid Sereal. This transformer does not provide the full
+malformed-input validation of L<Sereal::Decoder>.
+
+Native splitter objects are not cloned into child ithreads. Create a separate
+splitter in each thread.
 
 =head1 CONSTRUCTOR
 
@@ -73,7 +95,7 @@ is rejected.
 
 =head3 checksum_policy, checksum_key, checksum_mode, checksum_key_v1, checksum_key_v2, checksum_key_v3
 
-Optional. These control how a checksummed (protocol version 6) input is
+Optional. These control how a checksummed (protocol version 6 or 7) input is
 authenticated. They accept the same values and follow the same defaults as
 L<Sereal::Decoder>, including its package defaults, the shared C<$Sereal::*>
 defaults, and the corresponding environment variables. Chunks carry no
@@ -91,10 +113,12 @@ contain special scalar values, that will be replaced by values. Special scalar v
 This will be replaced by the number of elements that the chunks contains. It
 must be encoded as SHORT_BINARY_08. It'll be replaced by a VARINT.
 
-REMARK: In theory, it should be a string of lentgh 11, because varint max size
-are 11 bytes. However, the Sereal decoder code, can't cope with varint bigger
-than 8 bytes, because of a bug, and even if the varint is forged like
-0x8180808080808080808080.
+Only the first literal placeholder is replaced. Bytes embedded inside a
+longer string are ordinary data.
+
+A manually constructed template must not reference that placeholder from a
+hash key, class name or regexp field that requires a string: replacement
+changes its type to an integer. Such templates raise an exception.
 
 =back
 
@@ -106,6 +130,9 @@ to create it for you.
 =head2 next_chunk
 
 returns the next chunk as a String, or Undef if it was the last chunk
+
+If this method throws an exception, discard the splitter. Further calls
+raise an exception rather than continuing from partially consumed input.
 
 =cut
 
@@ -121,8 +148,6 @@ use constant SRL_SNAPPY       => 1;
 use constant SRL_ZLIB         => 2;
 use constant SRL_ZSTD         => 3;
 
-use IO::File;
-
 use Exporter 'import';
 our @EXPORT_OK = qw(
   SRL_UNCOMPRESSED
@@ -137,15 +162,19 @@ our %EXPORT_TAGS = (all => \@EXPORT_OK);
 
 =head2 create_header_data_template
 
-Given a structure, will return a Sereal *body*, that can be used as value for
-the C<header_data_template> constructor option.
+Given a structure, returns a length-prefixed Sereal header suffix, including
+its bitfield, for the C<header_data_template> constructor option.
 
-An optional second argument is the protocol version to encode the header
-with. A chunk has the protocol version of the input it was split from, so
-the header must not use tags that are newer than that: pass the input's
-protocol version if the input is older than the current protocol, and the
-header holds values (such as integers below -16, or v-strings) that newer
-protocol versions encode differently.
+An optional second argument selects the protocol version used to encode the
+header. Match it to the chunk's output protocol: the input version, raised
+to at least 3, or at least 4 when using Zstd compression. For example, use
+version 3 for a protocol 1 input with uncompressed chunks. Protocol 1 cannot
+encode user headers.
+
+The header must not use tags newer than the chunk protocol. Pass the output
+protocol explicitly when it is older than the Encoder default, particularly
+for values such as integers below -16 or v-strings whose encoding differs
+between protocols.
 
 This function loads C<Sereal::Encoder> if it's not already loaded.
 
@@ -158,44 +187,26 @@ sub create_header_data_template {
     my $blob = Sereal::Encoder::encode_sereal_with_header_data(1, $struct,
         defined $protocol_version ? { protocol_version => $protocol_version } : ());
 
-
-    my $fh = IO::File->new(\$blob, 'r')
-      or croak "failed to open blob";
-    $fh->binmode(':raw');
-
-    my $length = 0;
-
-    # magic
-    $length += $fh->read(my $magic, Sereal::Encoder::Constants::SRL_MAGIC_STRLEN());
-    $magic eq Sereal::Encoder::Constants::SRL_MAGIC_STRING() || $magic eq Sereal::Encoder::Constants::SRL_MAGIC_STRING_HIGHBIT()
-      or croak "invalid magic";
-
-    # version-type
-    $length += $fh->read(my $version_type, 1);
-
-    $blob = substr $blob, $length, -1;
-    
-    return $blob;
+    # Extract the length-prefixed header suffix. The Encoder can append a
+    # checksum envelope before the dummy body when a default key is set.
+    my $start = Sereal::Encoder::Constants::SRL_MAGIC_STRLEN() + 1;
+    my $pos = $start;
+    my ($length, $shift) = (0, 0);
+    while (1) {
+        my $byte = ord substr($blob, $pos++, 1);
+        $length |= ($byte & 127) << $shift;
+        last unless $byte & 128;
+        $shift += 7;
+    }
+    return substr($blob, $start, $pos - $start + $length);
 }
 
 sub new {
     my ($class, $args) = @_;
-    
-    if ( my $header_data_template = $args->{header_data_template} ) {
-        my $str_to_replace = chr(0x68) . '__$CNT__';
-        if ( (my $where = index($header_data_template, $str_to_replace)) >= 0) {
-            my $l = length $str_to_replace;
-            my $copy = $header_data_template;
-            substr($copy, $where, $l, chr(0x20) . chr(0) x ($l-1) );
-            $args = { %{$args},
-                      header_data_template => $copy,
-                      header_count_idx => $where + 1,
-                    };
-        }
-    }
-
     $class->new_xs($args);
 }
+
+sub CLONE_SKIP { 1 }
 
 use XSLoader;
 

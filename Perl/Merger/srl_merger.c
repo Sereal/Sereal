@@ -145,7 +145,6 @@ SRL_STATIC_INLINE strtable_ptr srl_init_string_deduper_tbl(pTHX_ srl_merger_t *m
 SRL_STATIC_INLINE strtable_ptr srl_init_classname_deduper_tbl(pTHX_ srl_merger_t *mrg);
 SRL_STATIC_INLINE srl_stack_t * srl_init_tracked_offsets(pTHX_ srl_merger_t *mrg);
 
-SRL_STATIC_INLINE srl_merger_t * srl_empty_merger_struct(pTHX);                         /* allocate an empty merger struct - flags still to be set up */
 SRL_STATIC_INLINE void srl_set_input_buffer(pTHX_ srl_merger_t *mrg, SV *src);        /* reset input buffer (ibuf) */
 SRL_STATIC_INLINE void srl_build_track_table(pTHX_ srl_merger_t *mrg);
 SRL_STATIC_INLINE void srl_merge_single_value(pTHX_ srl_merger_t *mrg);
@@ -205,17 +204,16 @@ srl_init_tracked_offsets(pTHX_ srl_merger_t *mrg)
 srl_merger_t *
 srl_build_merger_struct(pTHX_ HV *opt)
 {
+    srl_merger_t settings;
     srl_merger_t *mrg;
     SV **svp;
     int i;
 
-    srl_checksum_config_t checksum;
-
-    /* validate the checksum options before allocating anything */
-    srl_checksum_config_from_hv(aTHX_ &checksum, opt);
-
-    mrg = srl_empty_merger_struct(aTHX);
-    mrg->checksum = checksum;
+    /* Option validation can throw before ownership passes to the XS object. */
+    Zero(&settings, 1, srl_merger_t);
+    settings.protocol_version = 6;
+    settings.max_recursion_depth = DEFAULT_MAX_RECUR_DEPTH;
+    srl_checksum_config_from_hv(aTHX_ &settings.checksum, opt);
 
     /* load options */
     if (opt != NULL) {
@@ -224,27 +222,27 @@ srl_build_merger_struct(pTHX_ HV *opt)
          * the native form expected by older protocols. */
         svp = hv_fetchs(opt, "protocol_version", 0);
         if (svp && SvOK(*svp)) {
-            mrg->protocol_version = SvUV(*svp);
-            if (mrg->protocol_version < 1 || mrg->protocol_version > 6) {
+            UV version = SvUV(*svp);
+            if (version < 1 || version > 6) {
                 croak("Specified Sereal protocol version ('%lu') is invalid",
-                      (unsigned long) mrg->protocol_version);
+                      (unsigned long) version);
             }
+            settings.protocol_version = (U32) version;
         }
 
         svp = hv_fetchs(opt, "top_level_element", 0);
         if (svp && SvOK(*svp)) {
             switch (SvUV(*svp)) {
                 case 0: /* SCALAR */
-                    SRL_MRG_SET_OPTION(mrg, SRL_F_TOPLEVEL_KEY_SCALAR);
+                    SRL_MRG_SET_OPTION(&settings, SRL_F_TOPLEVEL_KEY_SCALAR);
                     break;
 
                 case 1: /* ARRAYREF */
-                    SRL_MRG_SET_OPTION(mrg, SRL_F_TOPLEVEL_KEY_ARRAY);
+                    SRL_MRG_SET_OPTION(&settings, SRL_F_TOPLEVEL_KEY_ARRAY);
                     break;
 
                 case 2: /* HASHREF */
-                    SRL_MRG_SET_OPTION(mrg, SRL_F_TOPLEVEL_KEY_HASH);
-                    break;
+                    croak("Sereal::Merger does not support top-level hash output");
 
                 default:
                     croak("Invalid Sereal::Merger top level element");
@@ -253,7 +251,7 @@ srl_build_merger_struct(pTHX_ HV *opt)
 
         svp = hv_fetchs(opt, "dedupe_strings", 0);
         if (svp && SvTRUE(*svp))
-            SRL_MRG_SET_OPTION(mrg, SRL_F_DEDUPE_STRINGS);
+            SRL_MRG_SET_OPTION(&settings, SRL_F_DEDUPE_STRINGS);
 
         /* See also Merger.pm's constants */
         svp = hv_fetchs(opt, "compress", 0);
@@ -264,36 +262,44 @@ srl_build_merger_struct(pTHX_ HV *opt)
                     break;
 
                 case 1: /* snappy incremental */
-                    SRL_MRG_SET_OPTION(mrg, SRL_F_COMPRESS_SNAPPY_INCREMENTAL);
+                    SRL_MRG_SET_OPTION(&settings, SRL_F_COMPRESS_SNAPPY_INCREMENTAL);
                     min_version = 2;
                     break;
 
                 case 2:
-                    SRL_MRG_SET_OPTION(mrg, SRL_F_COMPRESS_ZLIB);
-                    mrg->compress_level = DEFAULT_ZLIB_LEVEL;
+                    SRL_MRG_SET_OPTION(&settings, SRL_F_COMPRESS_ZLIB);
+                    settings.compress_level = DEFAULT_ZLIB_LEVEL;
                     min_version = 3;
                     break;
 
                 case 3:
-                    SRL_MRG_SET_OPTION(mrg, SRL_F_COMPRESS_ZSTD);
-                    mrg->compress_level = DEFAULT_ZSTD_LEVEL;
+                    SRL_MRG_SET_OPTION(&settings, SRL_F_COMPRESS_ZSTD);
+                    settings.compress_level = DEFAULT_ZSTD_LEVEL;
                     min_version = 4;
                     break;
 
                 default:
                     croak("Invalid Sereal compression format");
             }
-            if (mrg->protocol_version < min_version)
+            if (settings.protocol_version < min_version)
                 croak("This compression requires protocol version %u or later", (unsigned int) min_version);
         }
 
         svp = hv_fetchs(opt, "compress_level", 0);
         if (svp && SvOK(*svp))
-            mrg->compress_level = (int) SvIV(*svp);
+            settings.compress_level = (int) SvIV(*svp);
 
         svp = hv_fetchs(opt, "max_recursion_depth", 0);
         if (svp && SvOK(*svp))
-            mrg->max_recursion_depth = SvUV(*svp);
+            settings.max_recursion_depth = SvUV(*svp);
+    }
+
+    Newx(mrg, 1, srl_merger_t);
+    *mrg = settings;
+    mrg->pibuf = &mrg->ibuf;
+    if (expect_false(srl_buf_init_buffer(aTHX_ &mrg->obuf, INITIALIZATION_SIZE) != 0)) {
+        Safefree(mrg);
+        croak("Out of memory");
     }
 
     if (mrg->protocol_version == 1) {
@@ -308,7 +314,7 @@ srl_build_merger_struct(pTHX_ HV *opt)
 
     if (!SRL_MRG_HAVE_OPTION(mrg, SRL_F_TOPLEVEL_KEY_SCALAR)) {
         srl_buf_cat_char_nocheck(&mrg->obuf, SRL_HDR_REFN);
-        srl_buf_cat_char_nocheck(&mrg->obuf, SRL_MRG_HAVE_OPTION(mrg, SRL_F_TOPLEVEL_KEY_HASH) ? SRL_HDR_HASH : SRL_HDR_ARRAY);
+        srl_buf_cat_char_nocheck(&mrg->obuf, SRL_HDR_ARRAY);
 
         mrg->obuf_padding_bytes_offset = BUF_POS_OFS(&mrg->obuf);
         for (i = 0; i < SRL_MAX_VARINT_LENGTH_U32; ++i) {
@@ -426,46 +432,29 @@ void
 srl_merger_append_all(pTHX_ srl_merger_t *mrg, AV *src)
 {
     SSize_t i;
-    SV **svptr;
-    srl_reader_char_ptr body_start;
     SSize_t tidx = av_len(src);
 
-    if (mrg->obuf_last_successfull_offset) {
-        /* If obuf_last_successfull_offset is true then last merge
-         * operation has failed. It means that some cleanup operation needs to
-         * be done. */
-
-        SRL_MERGER_TRACE("last merge operation has failed, need to do some cleanup (offset %"UVuf")",
-                          mrg->obuf_last_successfull_offset);
-
-        mrg->obuf.pos = mrg->obuf.body_pos + mrg->obuf_last_successfull_offset;
-        srl_cleanup_dedup_tlbs(aTHX_ mrg, mrg->obuf_last_successfull_offset);
-        DEBUG_ASSERT_BUF_SANE(&mrg->obuf);
-    }
-
     for (i = 0; i <= tidx; ++i) {
+        SV **svptr;
+        /* Release this document's decompressed body before opening the next. */
+        ENTER;
+        SAVETMPS;
         svptr = av_fetch(src, i, 0);
         if (expect_false(svptr == NULL))
             croak("av_fetch returned NULL");
-
-        srl_set_input_buffer(aTHX_ mrg, *svptr);
-        body_start = mrg->ibuf.pos;
-        srl_build_track_table(aTHX_ mrg);
-
-        /* preallocate space in obuf for this document, as append() does;
-         * SvLEN of the inputs is no estimate (it is 0 for shared hash keys) */
-        GROW_BUF(&mrg->obuf, (size_t) SRL_RDR_SIZE(mrg->pibuf));
-
-        /* save current offset as last successfull */
-        mrg->obuf_last_successfull_offset = BODY_POS_OFS(&mrg->obuf);
-
-        mrg->recursion_depth = 0;
-        mrg->ibuf.pos = body_start;
-        srl_merge_single_value(aTHX_ mrg);
-
-        mrg->cnt_of_merged_elements++;
-        mrg->obuf_last_successfull_offset = 0;
+        srl_merger_append(aTHX_ mrg, *svptr);
+        FREETMPS;
+        LEAVE;
     }
+}
+
+/* Perl unwinds this guard if compression or construction of the result throws. */
+static void
+srl_free_compression_buffer(pTHX_ void *ptr)
+{
+    srl_buffer_t *buf = (srl_buffer_t *) ptr;
+    srl_buf_free_buffer(aTHX_ buf);
+    Safefree(buf);
 }
 
 SV *
@@ -531,8 +520,20 @@ srl_merger_finish(pTHX_ srl_merger_t *mrg, SV *user_header_src)
          * inside preallocated space. However, due to varint it becomes quite
          * tricky */
 
-        user_header     += SRL_MINIMALISTIC_HEADER_SIZE;
-        user_header_len -= SRL_MINIMALISTIC_HEADER_SIZE;
+        {
+            srl_reader_buffer_t reader;
+            UV suffix_len;
+            SRL_RDR_CLEAR(&reader);
+            reader.start = (srl_reader_char_ptr) user_header;
+            reader.end = reader.start + user_header_len;
+            reader.pos = reader.start + SRL_MAGIC_STRLEN + 1;
+            suffix_len = srl_read_varint_uv_length(aTHX_ &reader, " while reading user header");
+            reader.pos += suffix_len;
+            user_header = (char *) reader.pos;
+            user_header_len = SRL_RDR_SPACE_LEFT(&reader);
+            if (!user_header_len)
+                croak("Provided user header has no body");
+        }
 
         /* =srl + 1 byte for version + 1 byte for header */
         need_space_for_sereal_and_user_headers
@@ -558,7 +559,7 @@ srl_merger_finish(pTHX_ srl_merger_t *mrg, SV *user_header_src)
                   (UV) (mrg->obuf.pos - mrg->obuf.start), body_offset);
         }
 
-        mrg->obuf.pos += end_offset;
+        mrg->obuf.pos = mrg->obuf.body_pos + end_offset;
     } else if (mrg->protocol_version > 1) {
         assert(SRL_PREALLOCATE_FOR_USER_HEADER > SRL_MINIMALISTIC_HEADER_SIZE);
 
@@ -573,68 +574,36 @@ srl_merger_finish(pTHX_ srl_merger_t *mrg, SV *user_header_src)
             croak("Bizare! Body pointer has different offset after writing Sereal header!");
         }
 
-        mrg->obuf.pos += end_offset;
+        mrg->obuf.pos = mrg->obuf.body_pos + end_offset;
     }
 
     DEBUG_ASSERT_BUF_SANE(&mrg->obuf);
     assert(srl_start_offset <= (UV) BUF_POS_OFS(&mrg->obuf));
 
     /* the document is at srl_start_offset, its body right after body_pos */
-    doc_len = (STRLEN) BUF_POS_OFS(&mrg->obuf) - srl_start_offset - 1;
+    doc_len = (STRLEN) BUF_POS_OFS(&mrg->obuf) - srl_start_offset;
 
     if (mrg->flags & SRL_F_COMPRESS_FLAGS_MASK) {
         /* srl_compress_body() needs a buffer that starts with the header;
          * compressing a copy also leaves the merge state alone */
-        srl_buffer_t doc;
+        srl_buffer_t *doc;
         SV *out;
         const STRLEN header_len = (STRLEN) body_offset + 1 - srl_start_offset;
 
-        if (expect_false(srl_buf_init_buffer(aTHX_ &doc, doc_len + 1) != 0))
+        ENTER;
+        Newxz(doc, 1, srl_buffer_t);
+        SAVEDESTRUCTOR_X(srl_free_compression_buffer, doc);
+        if (expect_false(srl_buf_init_buffer(aTHX_ doc, doc_len + 1) != 0))
             croak("Out of memory");
-        srl_buf_cat_str(&doc, (const char *) mrg->obuf.start + srl_start_offset, doc_len);
-        srl_compress_body(aTHX_ &doc, header_len, mrg->flags & SRL_F_COMPRESS_FLAGS_MASK,
+        srl_buf_cat_str(doc, (const char *) mrg->obuf.start + srl_start_offset, doc_len);
+        srl_compress_body(aTHX_ doc, header_len, mrg->flags & SRL_F_COMPRESS_FLAGS_MASK,
                           mrg->compress_level, &mrg->snappy_workmem);
-        out = newSVpvn((char *) doc.start, BUF_POS_OFS(&doc));
-        srl_buf_free_buffer(aTHX_ &doc);
+        out = newSVpvn((char *) doc->start, BUF_POS_OFS(doc));
+        LEAVE;
         return out;
     }
 
     return newSVpvn((char *) mrg->obuf.start + srl_start_offset, doc_len);
-}
-
-SRL_STATIC_INLINE srl_merger_t *
-srl_empty_merger_struct(pTHX)
-{
-    srl_merger_t *mrg = NULL;
-    Newx(mrg, 1, srl_merger_t);
-    if (mrg == NULL)
-        croak("Out of memory");
-
-    /* Init buffer struct */
-    if (expect_false(srl_buf_init_buffer(aTHX_ &mrg->obuf, INITIALIZATION_SIZE) != 0)) {
-        Safefree(mrg);
-        croak("Out of memory");
-    }
-
-    SRL_RDR_CLEAR(&mrg->ibuf);
-    mrg->pibuf = &mrg->ibuf;
-
-    mrg->recursion_depth = 0;
-    mrg->max_recursion_depth = DEFAULT_MAX_RECUR_DEPTH;
-
-    /* Zero fields */
-    mrg->cnt_of_merged_elements = 0;
-    mrg->obuf_padding_bytes_offset = 0;
-    mrg->obuf_last_successfull_offset = 0;
-    mrg->protocol_version = 6;
-    mrg->classname_deduper_tbl = NULL;
-    mrg->string_deduper_tbl = NULL;
-    mrg->tracked_offsets_tbl = NULL;
-    mrg->tracked_offsets = NULL;
-    mrg->snappy_workmem = NULL;
-    mrg->compress_level = 0;
-    mrg->flags = 0;
-    return mrg;
 }
 
 SRL_STATIC_INLINE void
@@ -813,6 +782,9 @@ read_again:
                     SRL_RDR_ERRORf1(mrg->pibuf, "FLOAT_128 tag cannot be merged into protocol version %u output",
                                     (unsigned int) mrg->protocol_version);
                 srl_buf_copy_content_nocheck(aTHX_ mrg, SRL_FLOAT_128_SIZE + 1);
+                if (mrg->input_protocol_version >= 7)
+                    srl_copy_little_endian(mrg->obuf.pos - SRL_FLOAT_128_SIZE,
+                                           mrg->ibuf.pos - SRL_FLOAT_128_SIZE, SRL_FLOAT_128_SIZE);
                 break;
 
             /* older protocols have no distinct booleans or canonical undef;
@@ -902,6 +874,8 @@ read_again:
 
                     case SRL_HDR_OBJECT:
                     case SRL_HDR_OBJECT_FREEZE:
+                        if (tag == SRL_HDR_OBJECT_FREEZE && mrg->protocol_version < 2)
+                            SRL_RDR_ERROR(mrg->pibuf, "OBJECT_FREEZE requires protocol version 2 or later");
                         srl_merge_object(aTHX_ mrg, tag);
                         break;
 
@@ -921,6 +895,8 @@ read_again:
 
                     case SRL_HDR_OBJECTV:
                     case SRL_HDR_OBJECTV_FREEZE:
+                        if (tag == SRL_HDR_OBJECTV_FREEZE && mrg->protocol_version < 2)
+                            SRL_RDR_ERROR(mrg->pibuf, "OBJECTV_FREEZE requires protocol version 2 or later");
                         mrg->ibuf.pos++; /* skip tag in input buffer */
                         offset = srl_read_varint_uv_offset(aTHX_ mrg->pibuf, " while reading OBJECTV/OBJECTV_FREEZE");
                         offset = srl_lookup_tracked_offset(aTHX_ mrg, offset); /* convert ibuf offset to obuf offset */
@@ -928,10 +904,7 @@ read_again:
                         goto read_again;
 
                     case SRL_HDR_PAD:
-                        while (SRL_RDR_NOT_DONE(mrg->pibuf) && *mrg->ibuf.pos == SRL_HDR_PAD) {
-                            srl_buf_cat_tag_nocheck(mrg, SRL_HDR_PAD);
-                        }
-
+                        srl_buf_cat_tag_nocheck(mrg, SRL_HDR_PAD);
                         goto read_again;
 
                      default:
@@ -1220,6 +1193,8 @@ srl_merge_object(pTHX_ srl_merger_t *mrg, const U8 objtag)
             SRL_RDR_ERROR_BAD_COPY(mrg->pibuf, newtag);
         }
 
+        GROW_BUF(&mrg->obuf, 1);
+        srl_buf_cat_char_nocheck(&mrg->obuf, objtag);
         srl_buf_cat_varint(aTHX_ &mrg->obuf, strtag, offset);
         /*otag_offset = offset; */
     } else {
@@ -1268,10 +1243,12 @@ srl_lookup_string(pTHX_ srl_merger_t *mrg, const unsigned char *src, STRLEN len,
     strtable_entry_ptr ent;
 
     *ok = 0;
-    if (len <= 3 || len > STRTABLE_MAX_STR_SIZE || !SRL_MRG_HAVE_OPTION(mrg, SRL_F_DEDUPE_STRINGS))
+    /* Separate tracked scalars must remain separate REFP and ALIAS targets. */
+    if ((*src & SRL_HDR_TRACK_FLAG) || len <= 3 || len > STRTABLE_MAX_STR_SIZE
+        || !SRL_MRG_HAVE_OPTION(mrg, SRL_F_DEDUPE_STRINGS))
         return NULL;
 
-    ent = STRTABLE_insert(SRL_GET_STRING_DEDUPER_TBL(mrg), src, len, ok);
+    ent = STRTABLE_insert(aTHX_ SRL_GET_STRING_DEDUPER_TBL(mrg), src, len, ok);
     assert(ent != NULL);
 
     if (*ok) {
@@ -1291,10 +1268,12 @@ srl_lookup_classname(pTHX_ srl_merger_t *mrg, const unsigned char *src, STRLEN l
     strtable_entry_ptr ent;
 
     *ok = 0;
-    if (len <= 3 || len > STRTABLE_MAX_STR_SIZE || !SRL_MRG_HAVE_OPTION(mrg, SRL_F_DEDUPE_STRINGS))
+    /* Separate tracked scalars must remain separate REFP and ALIAS targets. */
+    if ((*src & SRL_HDR_TRACK_FLAG) || len <= 3 || len > STRTABLE_MAX_STR_SIZE
+        || !SRL_MRG_HAVE_OPTION(mrg, SRL_F_DEDUPE_STRINGS))
         return NULL;
 
-    ent = STRTABLE_insert(SRL_GET_CLASSNAME_DEDUPER_TBL(mrg), src, len, ok);
+    ent = STRTABLE_insert(aTHX_ SRL_GET_CLASSNAME_DEDUPER_TBL(mrg), src, len, ok);
     assert(ent != NULL);
 
     if (*ok) {

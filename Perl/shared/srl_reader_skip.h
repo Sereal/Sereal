@@ -201,4 +201,69 @@ srl_reader_skip_scalar(pTHX_ srl_reader_buffer_t *buf, U8 tag, U8 protocol_versi
     return 1;
 }
 
+/* An object may wrap padding or a weakened reference. Both prefixes leave
+ * the reference tag itself still to be read. Pass the untracked tag. */
+SRL_STATIC_INLINE int
+srl_reader_is_reference_prefix(U8 tag)
+{
+    return tag == SRL_HDR_PAD || tag == SRL_HDR_WEAKEN;
+}
+
+/* Scan one physical token without following references. Return the number
+ * of inline children still to be scanned. A PAD leaves its value pending.
+ * OBJECT consumes its class name, so the caller can inspect the immediately
+ * following reference. This is a wire walk, not a semantic validation pass. */
+SRL_STATIC_INLINE UV
+srl_reader_scan_token(pTHX_ srl_reader_buffer_t *buf, U8 version, U8 *tag_out)
+{
+    U8 tag, name;
+    SRL_RDR_ASSERT_SPACE(buf, 1, " while scanning a tag");
+    *tag_out = tag = *buf->pos++ & ~SRL_HDR_TRACK_FLAG;
+    if (srl_reader_skip_scalar(aTHX_ buf, tag, version, 0))
+        return 0;
+    if (tag >= SRL_HDR_ARRAYREF_LOW && tag <= SRL_HDR_ARRAYREF_HIGH)
+        return SRL_HDR_ARRAYREF_LEN_FROM_TAG(tag);
+    if (tag >= SRL_HDR_HASHREF_LOW && tag <= SRL_HDR_HASHREF_HIGH)
+        return 2 * (UV)SRL_HDR_HASHREF_LEN_FROM_TAG(tag);
+    switch (tag) {
+        case SRL_HDR_HASH:
+            return 2 * srl_read_varint_uv_count(aTHX_ buf, " while scanning a hash");
+        case SRL_HDR_ARRAY:
+            return srl_read_varint_uv_count(aTHX_ buf, " while scanning an array");
+        case SRL_HDR_COPY:
+        case SRL_HDR_REFP:
+        case SRL_HDR_ALIAS:
+            (void)srl_read_varint_uv_offset(aTHX_ buf, " while scanning a reference");
+            return 0;
+        case SRL_HDR_OBJECT:
+        case SRL_HDR_OBJECT_FREEZE:
+            if (tag == SRL_HDR_OBJECT_FREEZE)
+                SRL_RDR_ASSERT_PROTOCOL(buf, version, 2, "OBJECT_FREEZE");
+            SRL_RDR_ASSERT_SPACE(buf, 1, " while scanning a class name");
+            name = *buf->pos++ & ~SRL_HDR_TRACK_FLAG;
+            if (name == SRL_HDR_COPY)
+                (void)srl_read_varint_uv_offset(aTHX_ buf, " while scanning a class name");
+            else if (name >= SRL_HDR_SHORT_BINARY_LOW || name == SRL_HDR_BINARY || name == SRL_HDR_STR_UTF8)
+                (void)srl_reader_skip_scalar(aTHX_ buf, name, version, 0);
+            else
+                SRL_RDR_ERROR_UNEXPECTED(buf, name, "class name");
+            return 1;
+        case SRL_HDR_OBJECTV:
+        case SRL_HDR_OBJECTV_FREEZE:
+            if (tag == SRL_HDR_OBJECTV_FREEZE)
+                SRL_RDR_ASSERT_PROTOCOL(buf, version, 2, "OBJECTV_FREEZE");
+            (void)srl_read_varint_uv_offset(aTHX_ buf, " while scanning an object class");
+            return 1;
+        case SRL_HDR_REFN:
+        case SRL_HDR_PAD:
+        case SRL_HDR_WEAKEN:
+            return 1;
+        case SRL_HDR_REGEXP:
+            return 2;
+        default:
+            SRL_RDR_ERROR_UNEXPECTED(buf, tag, "value");
+    }
+    return 0;
+}
+
 #endif

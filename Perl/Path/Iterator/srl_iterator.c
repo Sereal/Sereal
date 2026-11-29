@@ -63,6 +63,7 @@ extern "C" {
 #include "srl_protocol.h"
 #include "srl_iterator.h"
 #include "srl_decoder.h"
+#include "ptable.h"
 #include "srl_reader_misc.h"
 #define WANT_SRL_RDR_TRACE /* allow use of SRL_RDR_TRACE */
 #include "srl_reader_error.h"
@@ -225,21 +226,21 @@ extern "C" {
 } STMT_END
 
 /* function declaration */
-SRL_STATIC_INLINE void srl_iterator_read_stringish(pTHX_ srl_iterator_t *iter, const char **str_out, STRLEN *str_length_out);
-SRL_STATIC_INLINE void srl_iterator_read_object(pTHX_ srl_iterator_t *iter, int is_objectv, U8 *tag_out, UV *length_out);
+SRL_STATIC_INLINE int srl_iterator_read_stringish(pTHX_ srl_reader_buffer_t *buf, const char **str_out, STRLEN *str_length_out);
+SRL_STATIC_INLINE UV srl_iterator_read_object(pTHX_ srl_iterator_t *iter, int is_objectv, U8 *tag_out, UV *length_out);
 SRL_STATIC_INLINE void srl_iterator_read_refn(pTHX_ srl_iterator_t *iter, U8 *tag_out, UV *length_out);
 SRL_STATIC_INLINE UV   srl_iterator_read_refp(pTHX_ srl_iterator_t *iter, U8 *tag_out, UV *length_out);
 SRL_STATIC_INLINE UV   srl_iterator_read_alias(pTHX_ srl_iterator_t *iter, int *is_ref_out, U8 *tag_out, UV *length_out);
 
 /* wrappers */
-UV srl_iterator_eof(pTHX_ srl_iterator_t *iter)     { return SRL_RDR_DONE(iter->pbuf) ? 1 : 0; }
+UV srl_iterator_eof(pTHX_ srl_iterator_t *iter)     { return !iter->document || SRL_RDR_DONE(iter->pbuf); }
 
 SRL_STATIC_INLINE const char *
 srl_debug_tabulator(pTHX_ srl_iterator_t *iter)
 {
     int i = 0;
     static char buf[1024];
-    for (; i < SRL_STACK_DEPTH(iter->pstack); ++i) buf[i] = '+';
+    for (; i < SRL_STACK_DEPTH(iter->pstack) && i < (int)sizeof(buf) - 1; ++i) buf[i] = '+';
     buf[i] = '\0';
     return (const char *) buf; /* XXX */
 }
@@ -257,6 +258,7 @@ srl_init_iterator_with_checksum(pTHX_ srl_iterator_t *iter, const srl_checksum_c
     iter->pbuf = &iter->buf;
     iter->pstack = &iter->stack;
     iter->document = NULL;
+    iter->partial_index = NULL;
     iter->dec = NULL;
     iter->protocol_version = 0;
     iter->checksum = *checksum;
@@ -303,6 +305,8 @@ srl_shallow_copy_iterator(pTHX_ srl_iterator_t *from, srl_iterator_t *to)
 
     /* it's assumed that buf holds buffer owned by sv */
     to->document = from->document;
+    to->partial_index = from->partial_index;
+    if (to->partial_index) to->partial_index->owners++;
     if (to->document) SvREFCNT_inc(to->document);       /* shallow document copy */
     Copy(&from->buf, &to->buf, 1, srl_reader_buffer_t); /* shallow buffer copy */
 
@@ -315,6 +319,16 @@ srl_shallow_copy_iterator(pTHX_ srl_iterator_t *from, srl_iterator_t *to)
     assert(to->buf.pos == from->buf.pos);
 }
 
+SRL_STATIC_INLINE void
+srl_iterator_release_index(pTHX_ struct srl_partial_index *index)
+{
+    if (index && --index->owners == 0) {
+        if (index->object_offsets) PTABLE_free(index->object_offsets);
+        if (index->late_objects) PTABLE_free(index->late_objects);
+        Safefree(index);
+    }
+}
+
 void
 srl_deinit_iterator(pTHX_ srl_iterator_t *iter)
 {
@@ -325,6 +339,7 @@ srl_deinit_iterator(pTHX_ srl_iterator_t *iter)
 
     if (iter->document)
         SvREFCNT_dec(iter->document);
+    srl_iterator_release_index(aTHX_ iter->partial_index);
 
     srl_stack_deinit(aTHX_ &iter->stack);
 }
@@ -339,32 +354,35 @@ srl_destroy_iterator(pTHX_ srl_iterator_t *iter)
 void
 srl_iterator_set(pTHX_ srl_iterator_t *iter, SV *src)
 {
-    SV *sv;
+    srl_reader_buffer_t buf;
+    SV *decompressed;
+    SV *snapshot = sv_2mortal(newSVsv(src));
+    struct srl_partial_index *index;
     STRLEN len;
-    srl_reader_char_ptr tmp;
+    U8 version;
     srl_iterator_stack_ptr stack_ptr = NULL;
 
-    if (iter->document) {
-        SvREFCNT_dec(iter->document);
-        iter->document = NULL;
+    SRL_RDR_CLEAR(&buf);
+    buf.start = buf.pos = (srl_reader_char_ptr) SvPV(snapshot, len);
+    buf.end = buf.start + len;
+    version = srl_reader_open_document(aTHX_ &buf, &iter->checksum,
+                                       &decompressed, SRL_READER_MAX_PROTOCOL_VERSION);
+    Newxz(index, 1, struct srl_partial_index);
+    index->owners = 1;
+    index->end = buf.end;
+
+    /* Commit only after authentication, decompression and declarations succeed. */
+    SvREFCNT_dec(iter->document);
+    iter->document = SvREFCNT_inc(decompressed ? decompressed : snapshot);
+    if (iter->dec) {
+        srl_destroy_decoder(aTHX_ iter->dec);
+        iter->dec = NULL;
     }
-
-    iter->document = src;
-    SvREFCNT_inc(iter->document);
-
-    tmp = (srl_reader_char_ptr) SvPV(src, len);
-    iter->buf.start = iter->buf.pos = tmp;
-    iter->buf.end = iter->buf.start + len;
-
-    iter->protocol_version = srl_reader_open_document(aTHX_ iter->pbuf, &iter->checksum,
-                                                       &sv, SRL_READER_MAX_PROTOCOL_VERSION);
-    if (sv) {
-        /* the body was decompressed into a new buffer, which we now own */
-        SvREFCNT_dec(iter->document);
-        SvREFCNT_inc(sv);
-        iter->document = sv;
-    }
-
+    srl_iterator_release_index(aTHX_ iter->partial_index);
+    iter->partial_index = index;
+    iter->buf = buf;
+    iter->protocol_version = version;
+    srl_stack_clear(iter->pstack);
     srl_stack_push_and_set(iter, SRL_ITER_STACK_ROOT_TAG, 1, stack_ptr);
     srl_iterator_reset(aTHX_ iter);
 }
@@ -374,6 +392,7 @@ srl_iterator_reset(pTHX_ srl_iterator_t *iter)
 {
     srl_stack_t *stack = iter->pstack;
 
+    srl_iterator_require_document(aTHX_ iter);
     while (!SRL_ITER_STACK_ON_ROOT(stack)) {
         srl_stack_pop(stack); /* does empty check internally */
     }
@@ -387,12 +406,15 @@ srl_iterator_unite(pTHX_ srl_iterator_t *iter)
     UV offset;
     srl_stack_t *stack = iter->pstack;
 
-    if (expect_false(SRL_STACK_DEPTH(stack) <= 0))
+    srl_iterator_stack_ptr boundary = stack->ptr;
+
+    srl_iterator_require_document(aTHX_ iter);
+    while (boundary > stack->begin && boundary->tag != SRL_ITER_STACK_ROOT_TAG)
+        boundary--;
+    if (boundary == stack->begin)
         SRL_ITER_ERROR("There is nothing to unite. Please call disjoin first.");
 
-    while (!SRL_ITER_STACK_ON_ROOT(stack)) {
-        srl_stack_pop(stack);
-    }
+    while (stack->ptr != boundary) srl_stack_pop(stack);
 
     offset = stack->ptr->first;
     srl_stack_pop(stack); /* remove SRL_ITER_STACK_ROOT_TAG */
@@ -412,6 +434,7 @@ srl_iterator_disjoin(pTHX_ srl_iterator_t *iter)
 {
     srl_iterator_stack_ptr stack_ptr;
 
+    srl_iterator_require_document(aTHX_ iter);
     SRL_ITER_TRACE_WITH_POSITION("before disjoin");
     SRL_ITER_REPORT_STACK_STATE(iter);
 
@@ -424,6 +447,7 @@ srl_iterator_disjoin(pTHX_ srl_iterator_t *iter)
     stack_ptr->tag = SRL_ITER_STACK_ROOT_TAG;
     stack_ptr->length = 1;
     stack_ptr->idx = 0;
+    stack_ptr->end = 0;
 
     return iter->stack.depth;
 }
@@ -437,6 +461,7 @@ srl_iterator_step_in(pTHX_ srl_iterator_t *iter, UV n)
     UV offset, length;
     srl_iterator_stack_ptr stack_ptr = iter->stack.ptr;
 
+    srl_iterator_require_document(aTHX_ iter);
     SRL_ITER_TRACE_WITH_POSITION("n=%"UVuf, n);
     SRL_ITER_REPORT_STACK_STATE(iter);
     if (expect_false(n == 0)) return;
@@ -483,13 +508,13 @@ srl_iterator_step_in(pTHX_ srl_iterator_t *iter, UV n)
 
                     case SRL_HDR_OBJECT:
                     case SRL_HDR_OBJECT_FREEZE:
-                        srl_iterator_read_object(aTHX_ iter, 0, &tag, &length);
+                        stack_ptr->end = srl_iterator_read_object(aTHX_ iter, 0, &tag, &length);
                         srl_stack_push_and_set(iter, tag, length, stack_ptr);
                         break;
 
                     case SRL_HDR_OBJECTV:
                     case SRL_HDR_OBJECTV_FREEZE:
-                        srl_iterator_read_object(aTHX_ iter, 1, &tag, &length);
+                        stack_ptr->end = srl_iterator_read_object(aTHX_ iter, 1, &tag, &length);
                         srl_stack_push_and_set(iter, tag, length, stack_ptr);
                         break;
 
@@ -513,7 +538,7 @@ srl_iterator_step_in(pTHX_ srl_iterator_t *iter, UV n)
                             srl_stack_push_and_set(iter, tag, length, stack_ptr);
                         } else {
                             iter->buf.pos = iter->buf.body_pos + offset;
-                            SRL_ITER_ASSERT_EOF(iter, "tag");
+                            SRL_ITER_ASSERT_EOF_NONSTRICT(iter, "tag");
                         }
 
                         break;
@@ -571,6 +596,7 @@ srl_iterator_step_out(pTHX_ srl_iterator_t *iter, UV n)
     IV expected_depth = iter->stack.depth - (IV) n;
     srl_iterator_stack_ptr stack_ptr = iter->stack.ptr;
 
+    srl_iterator_require_document(aTHX_ iter);
     SRL_ITER_TRACE_WITH_POSITION("n=%"UVuf, n);
     SRL_ITER_REPORT_STACK_STATE(iter);
     if (expect_false(n == 0)) return;
@@ -614,6 +640,7 @@ srl_iterator_next(pTHX_ srl_iterator_t *iter, UV n)
     IV expected_depth = iter->stack.depth;
     srl_iterator_stack_ptr stack_ptr = iter->stack.ptr;
 
+    srl_iterator_require_document(aTHX_ iter);
     SRL_ITER_TRACE_WITH_POSITION("n=%"UVuf, n);
     if (expect_false(n == 0)) return;
 
@@ -684,7 +711,7 @@ srl_iterator_next(pTHX_ srl_iterator_t *iter, UV n)
 
                     case SRL_HDR_OBJECT:
                     case SRL_HDR_OBJECT_FREEZE:
-                        srl_iterator_read_stringish(aTHX_ iter, NULL, NULL);
+                        srl_iterator_read_stringish(aTHX_ iter->pbuf, NULL, NULL);
                         goto read_again;
 
                     case SRL_HDR_OBJECTV:
@@ -693,8 +720,8 @@ srl_iterator_next(pTHX_ srl_iterator_t *iter, UV n)
                         goto read_again;
 
                     case SRL_HDR_REGEXP:
-                        srl_iterator_read_stringish(aTHX_ iter, NULL, NULL);
-                        srl_iterator_read_stringish(aTHX_ iter, NULL, NULL);
+                        srl_iterator_read_stringish(aTHX_ iter->pbuf, NULL, NULL);
+                        srl_iterator_read_stringish(aTHX_ iter->pbuf, NULL, NULL);
                         break;
 
                     default:
@@ -722,6 +749,7 @@ srl_iterator_rewind(pTHX_ srl_iterator_t *iter, UV n)
 {
     srl_stack_t *stack = iter->pstack;
 
+    srl_iterator_require_document(aTHX_ iter);
     DEBUG_ASSERT_RDR_SANE(iter->pbuf);
     SRL_ITER_ASSERT_STACK_NONSTRICT(iter);
 
@@ -750,7 +778,7 @@ srl_iterator_rewind(pTHX_ srl_iterator_t *iter, UV n)
 }
 
 void
-srl_iterator_array_goto(pTHX_ srl_iterator_t *iter, I32 idx)
+srl_iterator_array_goto(pTHX_ srl_iterator_t *iter, IV idx)
 {
     srl_iterator_stack_ptr stack_ptr = iter->stack.ptr;
     IV nidx = srl_iterator_array_exists(aTHX_ iter, idx);
@@ -769,17 +797,17 @@ srl_iterator_array_goto(pTHX_ srl_iterator_t *iter, I32 idx)
 }
 
 IV
-srl_iterator_array_exists(pTHX_ srl_iterator_t *iter, I32 idx)
+srl_iterator_array_exists(pTHX_ srl_iterator_t *iter, IV idx)
 {
-    I32 nidx;
-    U32 length = iter->stack.ptr->length;
+    IV nidx;
+    U32 length = srl_iterator_stack_length(aTHX_ iter);
 
     SRL_ITER_ASSERT_STACK(iter);
     /* SRL_ITER_ASSERT_ARRAY_ON_STACK(iter); */ /* do not require array to be on stack */
     SRL_ITER_TRACE_WITH_POSITION("idx=%d", idx);
 
-    nidx = srl_iterator_normalize_idx(aTHX_ idx, length);
-    if (nidx < 0 || nidx >= (I32) length) {
+    nidx = idx < 0 ? idx + (IV) length : idx;
+    if (nidx < 0 || (UV)nidx >= length) {
         SRL_ITER_TRACE("Index is out of range, idx=%d nidx=%d length=%u", idx, nidx, length);
         return SRL_ITER_NOT_FOUND;
     }
@@ -787,10 +815,12 @@ srl_iterator_array_exists(pTHX_ srl_iterator_t *iter, I32 idx)
     return nidx;
 }
 
-void
+int
 srl_iterator_hash_key(pTHX_ srl_iterator_t *iter, const char **keyname, STRLEN *keyname_length_out)
 {
     srl_iterator_stack_ptr stack_ptr = iter->stack.ptr;
+    int utf8;
+    srl_iterator_require_document(aTHX_ iter);
     SRL_ITER_ASSERT_HASH_ON_STACK(iter);
     SRL_ITER_ASSERT_STACK(iter);
 
@@ -798,8 +828,9 @@ srl_iterator_hash_key(pTHX_ srl_iterator_t *iter, const char **keyname, STRLEN *
         SRL_ITER_ERRORf1("Current stack index %ld is not hash key", (long)stack_ptr->idx);
     }
 
-    srl_iterator_read_stringish(aTHX_ iter, keyname, keyname_length_out);
+    utf8 = srl_iterator_read_stringish(aTHX_ iter->pbuf, keyname, keyname_length_out);
     stack_ptr->idx++;
+    return utf8;
 }
 
 /* Function looks for name key in current hash. If the key is found, the function stops
@@ -807,16 +838,30 @@ srl_iterator_hash_key(pTHX_ srl_iterator_t *iter, const char **keyname, STRLEN *
  * entire hash and stops after the end of the hash. But remains stack unwrapper. */
 
 IV
-srl_iterator_hash_exists(pTHX_ srl_iterator_t *iter, const char *name, STRLEN name_length)
+srl_iterator_hash_exists(pTHX_ srl_iterator_t *iter, const char *name, STRLEN name_length, int name_utf8)
 {
     const char *keyname;
     STRLEN keyname_length;
+    SV *wanted = NULL, *candidate = NULL;
 
     srl_iterator_rewind(aTHX_ iter, 0);
 
     while (iter->stack.ptr->idx < iter->stack.ptr->length) {
-        srl_iterator_hash_key(aTHX_ iter, &keyname, &keyname_length);
-        if (keyname_length == name_length && memcmp(name, keyname, name_length) == 0) {
+        int key_utf8 = srl_iterator_hash_key(aTHX_ iter, &keyname, &keyname_length);
+        int equal;
+        if (key_utf8 == !!name_utf8) {
+            equal = keyname_length == name_length && memcmp(name, keyname, name_length) == 0;
+        } else {
+            if (!wanted) {
+                wanted = sv_2mortal(newSVpvn(name, name_length));
+                if (name_utf8) SvUTF8_on(wanted);
+                candidate = sv_newmortal();
+            }
+            sv_setpvn(candidate, keyname, keyname_length);
+            if (key_utf8) SvUTF8_on(candidate);
+            equal = sv_eq(wanted, candidate);
+        }
+        if (equal) {
             SRL_ITER_TRACE_WITH_POSITION("found key '%.*s'", (int) name_length, name);
             return SRL_RDR_BODY_POS_OFS(iter->pbuf);
         }
@@ -829,47 +874,63 @@ srl_iterator_hash_exists(pTHX_ srl_iterator_t *iter, const char *name, STRLEN na
     return SRL_ITER_NOT_FOUND;
 }
 
-U32
-srl_iterator_info(pTHX_ srl_iterator_t *iter, UV *length_out, const char **classname_out, STRLEN *classname_lenght_out)
+/* Limit a look-up to bytes preceding the reference. A tag that starts
+ * earlier may still have a length or padding that reaches the reference. */
+SRL_STATIC_INLINE srl_reader_char_ptr
+srl_iterator_follow_offset(pTHX_ srl_reader_buffer_t *buf, const char *context)
 {
+    srl_reader_char_ptr tag = buf->pos - 1;
+    UV offset = srl_read_varint_uv_offset(aTHX_ buf, context);
+    srl_reader_char_ptr resume = buf->pos;
+    buf->end = tag;
+    buf->pos = buf->body_pos + offset;
+    return resume;
+}
+
+U32
+srl_iterator_info(pTHX_ srl_iterator_t *iter, UV *length_out, const char **classname_out, STRLEN *classname_lenght_out, int *classname_utf8)
+{
+    srl_reader_buffer_t buf = iter->buf;
     U8 tag;
-    UV offset;
     U32 type = 0;
     srl_reader_char_ptr orig_pos_objectv = NULL;
-    srl_reader_char_ptr orig_pos = iter->buf.pos;
+    srl_reader_char_ptr saved_end;
+    int utf8;
 
-    DEBUG_ASSERT_RDR_SANE(iter->pbuf);
+    srl_iterator_require_document(aTHX_ iter);
+    DEBUG_ASSERT_RDR_SANE(&buf);
 
     if (length_out) *length_out = 1;
     if (classname_out) *classname_out = NULL;
     if (classname_lenght_out) *classname_lenght_out = 0;
 
 read_again:
-    SRL_ITER_ASSERT_EOF(iter, "serialized object");
-    tag = *iter->buf.pos & ~SRL_HDR_TRACK_FLAG;
+    if (SRL_RDR_DONE(&buf)) SRL_RDR_ERROR_EOF(&buf, "serialized object");
+    tag = *buf.pos & ~SRL_HDR_TRACK_FLAG;
     SRL_ITER_REPORT_TAG(iter, tag);
-    iter->buf.pos++;
+    buf.pos++;
 
     switch (tag) {
         case SRL_HDR_OBJECTV:
         case SRL_HDR_OBJECTV_FREEZE:
-            offset = srl_read_varint_uv_offset(aTHX_ iter->pbuf, " while reading OBJECTV or OBJECTV_FREEZE tag");
-            orig_pos_objectv = iter->buf.pos;
-            iter->buf.pos = iter->buf.body_pos + offset;
-            srl_iterator_read_stringish(aTHX_ iter, classname_out, classname_lenght_out);
-            iter->buf.pos = orig_pos_objectv;
+            saved_end = buf.end;
+            orig_pos_objectv = srl_iterator_follow_offset(aTHX_ &buf, " while reading OBJECTV or OBJECTV_FREEZE tag");
+            utf8 = srl_iterator_read_stringish(aTHX_ &buf, classname_out, classname_lenght_out);
+            if (classname_utf8) *classname_utf8 = utf8;
+            buf.pos = orig_pos_objectv;
+            buf.end = saved_end;
             type |= SRL_ITERATOR_INFO_BLESSED;
             goto read_object;
 
         case SRL_HDR_OBJECT:
         case SRL_HDR_OBJECT_FREEZE:
             type |= SRL_ITERATOR_INFO_BLESSED;
-            srl_iterator_read_stringish(aTHX_ iter, classname_out, classname_lenght_out);
+            utf8 = srl_iterator_read_stringish(aTHX_ &buf, classname_out, classname_lenght_out);
+            if (classname_utf8) *classname_utf8 = utf8;
             goto read_object;
 
         case SRL_HDR_REFP:
-            offset = srl_read_varint_uv_offset(aTHX_ iter->pbuf, " while reading REFP tag");
-            iter->buf.pos = iter->buf.body_pos + offset;
+            srl_iterator_follow_offset(aTHX_ &buf, " while reading REFP tag");
             /* fallthrough */
 
         case SRL_HDR_REFN:
@@ -902,8 +963,7 @@ read_again:
 
         case SRL_HDR_COPY:
         case SRL_HDR_ALIAS:
-            offset = srl_read_varint_uv_offset(aTHX_ iter->pbuf, " while reading COPY or ALIAS tag");
-            iter->buf.pos = iter->buf.body_pos + offset;
+            srl_iterator_follow_offset(aTHX_ &buf, " while reading COPY or ALIAS tag");
             goto read_again;
 
         case SRL_HDR_PACKET_START:
@@ -911,8 +971,7 @@ read_again:
             break;
 
         default:
-            iter->buf.pos = orig_pos;
-            SRL_RDR_ERROR_UNEXPECTED(iter->pbuf, tag, "item tag");
+            SRL_RDR_ERROR_UNEXPECTED(&buf, tag, "item tag");
     }
 
     goto finally;
@@ -922,15 +981,14 @@ read_object:
     /* SRL_ITERATOR_INFO_BLESSED bit set. Since one can only bless references */
     /* in perl below switch expects only references. */
 
-    SRL_ITER_ASSERT_EOF(iter, "serialized object");
-    tag = *iter->buf.pos & ~SRL_HDR_TRACK_FLAG;
+    if (SRL_RDR_DONE(&buf)) SRL_RDR_ERROR_EOF(&buf, "serialized object");
+    tag = *buf.pos & ~SRL_HDR_TRACK_FLAG;
     SRL_ITER_REPORT_TAG(iter, tag);
-    iter->buf.pos++;
+    buf.pos++;
 
     switch (tag) {
         case SRL_HDR_REFP:
-            offset = srl_read_varint_uv_offset(aTHX_ iter->pbuf, " while reading REFP tag");
-            iter->buf.pos = iter->buf.body_pos + offset;
+            srl_iterator_follow_offset(aTHX_ &buf, " while reading REFP tag");
             /* fallthrough */
 
         case SRL_HDR_REFN:
@@ -950,20 +1008,20 @@ read_object:
             break;
 
         case SRL_HDR_PAD:
+        case SRL_HDR_WEAKEN:
             goto read_object;
 
         default:
-            iter->buf.pos = orig_pos;
-            SRL_RDR_ERROR_UNEXPECTED(iter->pbuf, tag, "reference");
+            SRL_RDR_ERROR_UNEXPECTED(&buf, tag, "reference");
     }
 
     goto finally;
 
 read_item:
-    SRL_ITER_ASSERT_EOF(iter, "serialized object");
-    tag = *iter->buf.pos & ~SRL_HDR_TRACK_FLAG;
+    if (SRL_RDR_DONE(&buf)) SRL_RDR_ERROR_EOF(&buf, "serialized object");
+    tag = *buf.pos & ~SRL_HDR_TRACK_FLAG;
     SRL_ITER_REPORT_TAG(iter, tag);
-    iter->buf.pos++;
+    buf.pos++;
 
     switch (tag) {
         case SRL_HDR_REFP:
@@ -983,12 +1041,16 @@ read_item:
 
         case SRL_HDR_HASH:
             type |= SRL_ITERATOR_INFO_HASH;
-            if (length_out) *length_out = srl_read_varint_uv_count(aTHX_ iter->pbuf, " while reading HASH");
+            if (length_out) *length_out = srl_read_varint_uv_count(aTHX_ &buf, " while reading HASH");
             break;
 
         case SRL_HDR_ARRAY:
             type |= SRL_ITERATOR_INFO_ARRAY;
-            if (length_out) *length_out = srl_read_varint_uv_count(aTHX_ iter->pbuf, " while reading ARRAY");
+            if (length_out) *length_out = srl_read_varint_uv_count(aTHX_ &buf, " while reading ARRAY");
+            break;
+
+        case SRL_HDR_REGEXP:
+            type |= SRL_ITERATOR_INFO_REGEXP;
             break;
 
         CASE_SRL_ITER_SCALAR:
@@ -999,13 +1061,11 @@ read_item:
             goto read_item;
 
         case SRL_HDR_COPY:
-            offset = srl_read_varint_uv_offset(aTHX_ iter->pbuf, " while reading COPY or ALIAS tag");
-            iter->buf.pos = iter->buf.body_pos + offset;
+            srl_iterator_follow_offset(aTHX_ &buf, " while reading COPY or ALIAS tag");
             goto read_item;
 
         default:
-            iter->buf.pos = orig_pos;
-            SRL_RDR_ERROR_UNEXPECTED(iter->pbuf, tag, "item tag");
+            SRL_RDR_ERROR_UNEXPECTED(&buf, tag, "item tag");
     }
 
     goto finally;
@@ -1019,10 +1079,10 @@ read_ref:
     /* * any scalar        => SRL_ITERATOR_INFO_SCALAR */
     /* * regexp            => SRL_HDR_REGEXP */
 
-    SRL_ITER_ASSERT_EOF(iter, "serialized object");
-    tag = *iter->buf.pos & ~SRL_HDR_TRACK_FLAG;
+    if (SRL_RDR_DONE(&buf)) SRL_RDR_ERROR_EOF(&buf, "serialized object");
+    tag = *buf.pos & ~SRL_HDR_TRACK_FLAG;
     SRL_ITER_REPORT_TAG(iter, tag);
-    iter->buf.pos++;
+    buf.pos++;
 
     switch (tag) {
         case SRL_HDR_REFP:
@@ -1042,12 +1102,12 @@ read_ref:
 
         case SRL_HDR_HASH:
             type |= SRL_ITERATOR_INFO_HASH;
-            if (length_out) *length_out = srl_read_varint_uv_count(aTHX_ iter->pbuf, " while reading HASH");
+            if (length_out) *length_out = srl_read_varint_uv_count(aTHX_ &buf, " while reading HASH");
             break;
 
         case SRL_HDR_ARRAY:
             type |= SRL_ITERATOR_INFO_ARRAY;
-            if (length_out) *length_out = srl_read_varint_uv_count(aTHX_ iter->pbuf, " while reading ARRAY");
+            if (length_out) *length_out = srl_read_varint_uv_count(aTHX_ &buf, " while reading ARRAY");
             break;
 
         CASE_SRL_ITER_SCALAR:
@@ -1063,19 +1123,101 @@ read_ref:
             goto read_ref;
 
         case SRL_HDR_COPY:
-            offset = srl_read_varint_uv_offset(aTHX_ iter->pbuf, " while reading COPY tag");
-            iter->buf.pos = iter->buf.body_pos + offset;
+            srl_iterator_follow_offset(aTHX_ &buf, " while reading COPY tag");
             goto read_ref;
 
         default:
-            iter->buf.pos = orig_pos;
-            SRL_RDR_ERROR_UNEXPECTED(iter->pbuf, tag, "item tag");
+            SRL_RDR_ERROR_UNEXPECTED(&buf, tag, "item tag");
     }
 
 finally:
-    iter->buf.pos = orig_pos;
-    DEBUG_ASSERT_RDR_SANE(iter->pbuf);
+    DEBUG_ASSERT_RDR_SANE(&buf);
     return type;
+}
+
+/* Before hybrid PVLV regexps, Perl's tied FETCH copies a bare REGEXP into
+ * a string. Reference-valued qr// survives. Analyze each immutable document once
+ * on those hosts; an affected view must decode its selected value eagerly.
+ * A temporary sparse set classifies COPY/ALIAS targets without repeatedly
+ * chasing chains. A REGEXP beneath REFN is safe at its definition but can
+ * still be copied as a bare value elsewhere. PAD preserves that value type.
+ * Collect referenced offsets first, so long padding runs cannot allocate
+ * one hash entry per byte. Both passes take linear time. */
+int
+srl_iterator_requires_eager_tie(pTHX_ srl_iterator_t *iter)
+{
+#ifndef isREGEXP
+    HV *targets = NULL;
+    int pass, saw_regexp = 0;
+    int *state;
+
+    srl_iterator_require_document(aTHX_ iter);
+    state = &iter->partial_index->tie_regexp_state;
+    if (*state) return *state == 2;
+    for (pass = 0; pass < 2; pass++) {
+        srl_reader_buffer_t scan = iter->buf;
+        srl_reader_char_ptr padding = NULL;
+        UV pending = 1;
+        U8 previous = 0;
+        scan.pos = scan.body_start;
+        scan.end = iter->partial_index->end;
+        while (pending) {
+            srl_reader_char_ptr start = scan.pos;
+            U8 tag;
+            UV children = srl_reader_scan_token(aTHX_ &scan, iter->protocol_version, &tag);
+            int bare = tag == SRL_HDR_REGEXP;
+            pending--;
+            if (children > UV_MAX - pending)
+                SRL_RDR_ERROR(&scan, "Container child count overflow");
+            pending += children;
+            if (tag == SRL_HDR_PAD) {
+                if (!padding) padding = start;
+                continue;
+            }
+            if (bare) saw_regexp = 1;
+            if (saw_regexp && (tag == SRL_HDR_COPY || tag == SRL_HDR_ALIAS)) {
+                srl_reader_buffer_t reference = scan;
+                UV target;
+                reference.pos = start + 1;
+                target = srl_read_varint_uv_offset(aTHX_ &reference, " while scanning a regexp reference");
+                if (!pass) {
+                    U8 kind = scan.body_pos[target] & ~SRL_HDR_TRACK_FLAG;
+                    if (kind == SRL_HDR_REGEXP || kind == SRL_HDR_COPY ||
+                        kind == SRL_HDR_ALIAS || kind == SRL_HDR_PAD) {
+                        if (!targets) targets = (HV *)sv_2mortal((SV *)newHV());
+                        (void)hv_store(targets, (const char *)&target, sizeof(target), newSViv(0), 0);
+                    }
+                } else {
+                    SV **known = hv_fetch(targets, (const char *)&target, sizeof(target), 0);
+                    bare = known && SvTRUE(*known);
+                }
+            }
+            if (bare) {
+                UV offset;
+                if (previous != SRL_HDR_REFN) {
+                    *state = 2;
+                    return 1;
+                }
+                if (pass) {
+                    if (!padding) padding = start;
+                    do {
+                        SV **known;
+                        offset = (UV)(padding - scan.body_pos);
+                        known = hv_fetch(targets, (const char *)&offset, sizeof(offset), 0);
+                        if (known) sv_setiv(*known, 1);
+                    } while (padding++ != start);
+                }
+            }
+            padding = NULL;
+            previous = tag;
+        }
+        if (!targets) break;
+    }
+    *state = 1;
+#else
+    PERL_UNUSED_ARG(iter);
+#endif
+    return 0;
 }
 
 SV *
@@ -1083,15 +1225,7 @@ srl_iterator_decode_and_next(pTHX_ srl_iterator_t *iter)
 {
     SV *sv = srl_iterator_decode(aTHX_ iter);
 
-    /* srl_iterator_decode() leaves iter->buf.pos at the decoded tag. For an
-     * ALIAS the decoder read the alias target, so its position is just past
-     * the target: resume just past the ALIAS instead. */
-    if ((*iter->buf.pos & ~SRL_HDR_TRACK_FLAG) == SRL_HDR_ALIAS) {
-        iter->buf.pos++;
-        srl_skip_varint(aTHX_ iter->pbuf);
-    } else {
-        iter->pbuf->pos = iter->dec->pbuf->pos;
-    }
+    iter->pbuf->pos = iter->dec->pbuf->pos;
     iter->stack.ptr->idx++;
 
     DEBUG_ASSERT_RDR_SANE(iter->pbuf);
@@ -1104,14 +1238,21 @@ srl_iterator_decode_and_next(pTHX_ srl_iterator_t *iter)
 SV *
 srl_iterator_decode(pTHX_ srl_iterator_t *iter)
 {
-    U8 tag;
+    srl_reader_buffer_ptr buf;
     SV *into;
+    srl_iterator_require_document(aTHX_ iter);
     SRL_ITER_TRACE_WITH_POSITION("decode object at");
     SRL_ITER_ASSERT_EOF(iter, "serialized object");
     SRL_ITER_ASSERT_STACK(iter);
 
-    if (iter->dec) srl_clear_decoder_body_state(aTHX_ iter->dec);
-    else iter->dec = srl_build_decoder_struct(aTHX_ NULL, NULL, NULL, NULL);
+    if (iter->dec) {
+        srl_clear_decoder_body_state(aTHX_ iter->dec);
+        iter->dec->save_pos = NULL; /* a previous COPY decode may have croaked */
+    } else {
+        iter->dec = srl_build_decoder_struct(aTHX_ NULL, NULL, NULL, NULL);
+        SRL_DEC_SET_OPTION(iter->dec, SRL_F_DECODER_NO_THAW_OBJECTS);
+        iter->dec->partial_index = iter->partial_index;
+    }
 
     Copy(&iter->buf, &iter->dec->buf, 1, srl_reader_buffer_t);
     DEBUG_ASSERT_RDR_SANE(iter->dec->pbuf);
@@ -1123,21 +1264,16 @@ srl_iterator_decode(pTHX_ srl_iterator_t *iter)
     if (iter->protocol_version == 1)
         iter->dec->flags |= SRL_F_DECODER_PROTOCOL_V1;
 
-    tag = *iter->buf.pos & ~SRL_HDR_TRACK_FLAG;
-    SRL_ITER_REPORT_TAG(iter, tag);
-
-    if (tag == SRL_HDR_ALIAS) {
-        UV offset;
-        srl_reader_char_ptr orig_pos = iter->buf.pos;
-
-        iter->buf.pos++;
-        offset = srl_read_varint_uv_offset(aTHX_ iter->pbuf, " while reading ALIAS tag");
-        iter->buf.pos = orig_pos;
-
-        iter->dec->pbuf->pos = iter->dec->pbuf->body_pos + offset;
-        if (SRL_RDR_DONE(iter->dec->pbuf)) {
-            SRL_RDR_ERROR_EOF(iter->dec->pbuf, "serialized object");
-        }
+    buf = iter->dec->pbuf;
+    while (SRL_RDR_NOT_DONE(buf) && (*buf->pos & ~SRL_HDR_TRACK_FLAG) == SRL_HDR_PAD)
+        buf->pos++;
+    if (SRL_RDR_NOT_DONE(buf) && (*buf->pos & ~SRL_HDR_TRACK_FLAG) == SRL_HDR_ALIAS) {
+        /* A complete decoder replaces the containing slot when it sees ALIAS.
+         * Give an independently decoded element the same ownership model. */
+        AV *owner = (AV *)sv_2mortal((SV *)newAV());
+        SV **slot = av_fetch(owner, 0, 1);
+        srl_decode_single_value(aTHX_ iter->dec, *slot, slot);
+        return *slot;
     }
 
     into = sv_2mortal(newSV_type(SVt_NULL));
@@ -1212,7 +1348,7 @@ srl_iterator_read_refp(pTHX_ srl_iterator_t *iter, U8 *tag_out, UV *length_out)
     return refp_parsed_offset;
 }
 
-SRL_STATIC_INLINE void
+SRL_STATIC_INLINE UV
 srl_iterator_read_object(pTHX_ srl_iterator_t *iter, int is_objectv, U8 *tag_out, UV *length_out)
 {
     U8 tag;
@@ -1221,9 +1357,12 @@ srl_iterator_read_object(pTHX_ srl_iterator_t *iter, int is_objectv, U8 *tag_out
     if (is_objectv) {
         srl_skip_varint(aTHX_ iter->pbuf); /* <OFFSET-VARINT> */
     } else {
-        srl_iterator_read_stringish(aTHX_ iter, NULL, NULL); /* <STR-TAG> */
+        srl_iterator_read_stringish(aTHX_ iter->pbuf, NULL, NULL); /* <STR-TAG> */
     }
 
+    while (SRL_RDR_NOT_DONE(iter->pbuf) &&
+           srl_reader_is_reference_prefix(*iter->buf.pos & ~SRL_HDR_TRACK_FLAG))
+        iter->buf.pos++;
     SRL_ITER_ASSERT_EOF(iter, "reference tag");
     tag = *iter->buf.pos & ~SRL_HDR_TRACK_FLAG;
     SRL_ITER_REPORT_TAG(iter, tag);
@@ -1245,12 +1384,12 @@ srl_iterator_read_object(pTHX_ srl_iterator_t *iter, int is_objectv, U8 *tag_out
             break;
 
         case SRL_HDR_REFP:
-            srl_iterator_read_refp(aTHX_ iter, tag_out, length_out);
-            break;
+            return srl_iterator_read_refp(aTHX_ iter, tag_out, length_out);
 
         default:
             SRL_RDR_ERROR_UNEXPECTED(iter->pbuf, tag, "reference tag");
     }
+    return 0;
 }
 
 SRL_STATIC_INLINE UV
@@ -1273,12 +1412,22 @@ srl_iterator_read_alias(pTHX_ srl_iterator_t *iter, int *is_ref_out, U8 *tag_out
 
     switch (tag) {
         CASE_SRL_HDR_HASHREF:
-        CASE_SRL_HDR_ARRAYREF:
-        case SRL_HDR_REFN:
-        case SRL_HDR_REFP:
-            *is_ref_out = 1;
-            *length_out = 1;
+            *length_out = 2 * SRL_HDR_HASHREF_LEN_FROM_TAG(tag);
             *tag_out = tag;
+            *is_ref_out = 1;
+            break;
+        CASE_SRL_HDR_ARRAYREF:
+            *length_out = SRL_HDR_ARRAYREF_LEN_FROM_TAG(tag);
+            *tag_out = tag;
+            *is_ref_out = 1;
+            break;
+        case SRL_HDR_REFN:
+            srl_iterator_read_refn(aTHX_ iter, tag_out, length_out);
+            *is_ref_out = 1;
+            break;
+        case SRL_HDR_REFP:
+            srl_iterator_read_refp(aTHX_ iter, tag_out, length_out);
+            *is_ref_out = 1;
             break;
 
         case SRL_HDR_OBJECT:
@@ -1301,73 +1450,37 @@ srl_iterator_read_alias(pTHX_ srl_iterator_t *iter, int *is_ref_out, U8 *tag_out
     return alias_parsed_offset;
 }
 
-SRL_STATIC_INLINE void
-srl_iterator_read_stringish(pTHX_ srl_iterator_t *iter, const char **str_out, STRLEN *str_length_out)
+SRL_STATIC_INLINE int
+srl_iterator_read_stringish(pTHX_ srl_reader_buffer_t *buf, const char **str_out, STRLEN *str_length_out)
 {
+    srl_reader_buffer_t string = *buf;
+    srl_reader_char_ptr resume = NULL;
+    UV length;
     U8 tag;
-    UV length, offset;
-    srl_reader_char_ptr new_pos = NULL;
 
-    DEBUG_ASSERT_RDR_SANE(iter->pbuf);
-    SRL_ITER_ASSERT_EOF(iter, "stringish");
-
-    tag = *iter->buf.pos & ~SRL_HDR_TRACK_FLAG;
-    SRL_ITER_REPORT_TAG(iter, tag);
-    iter->buf.pos++;
+    if (SRL_RDR_DONE(&string)) SRL_RDR_ERROR_EOF(&string, "stringish");
+    tag = *string.pos++ & ~SRL_HDR_TRACK_FLAG;
+    if (tag == SRL_HDR_COPY) {
+        resume = srl_iterator_follow_offset(aTHX_ &string, " while reading COPY tag");
+        tag = *string.pos++ & ~SRL_HDR_TRACK_FLAG;
+    }
 
     switch (tag) {
         CASE_SRL_HDR_SHORT_BINARY:
             length = SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(tag);
             break;
-
         case SRL_HDR_BINARY:
-            length = srl_read_varint_uv_length(aTHX_ iter->pbuf, " while reading BINARY");
-            break;
-
         case SRL_HDR_STR_UTF8:
-            /* TODO deal with UTF8 */
-            length = srl_read_varint_uv_length(aTHX_ iter->pbuf, " while reading STR_UTF8");
+            length = srl_read_varint_uv_length(aTHX_ &string, " while reading stringish");
             break;
-
-        case SRL_HDR_COPY:
-            offset = srl_read_varint_uv_offset(aTHX_ iter->pbuf, " while reading COPY tag");
-            new_pos = iter->buf.pos;
-            iter->buf.pos = iter->buf.body_pos + offset;
-            SRL_ITER_ASSERT_EOF(iter, "stringish");
-
-            tag = *iter->buf.pos & ~SRL_HDR_TRACK_FLAG;
-            SRL_ITER_REPORT_TAG(iter, tag);
-            iter->buf.pos++;
-
-            switch (tag) {
-                CASE_SRL_HDR_SHORT_BINARY:
-                    length = SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(tag);
-                    break;
-
-                case SRL_HDR_BINARY:
-                    length = srl_read_varint_uv_length(aTHX_ iter->pbuf, " while reading BINARY");
-                    break;
-
-                case SRL_HDR_STR_UTF8:
-                    /* TODO deal with UTF8 */
-                    length = srl_read_varint_uv_length(aTHX_ iter->pbuf, " while reading STR_UTF8");
-                    break;
-
-                default:
-                    SRL_RDR_ERROR_BAD_COPY(iter->pbuf, SRL_HDR_COPY);
-            }
-
-            break;
-
         default:
-            SRL_RDR_ERROR_UNEXPECTED(iter->pbuf, tag, "stringish");
+            if (resume) SRL_RDR_ERROR_BAD_COPY(&string, SRL_HDR_COPY);
+            SRL_RDR_ERROR_UNEXPECTED(&string, tag, "stringish");
     }
 
-    SRL_RDR_ASSERT_SPACE(iter->pbuf, length, " while reading stringish");
-    if (str_out) *str_out = (const char *) iter->buf.pos;
+    SRL_RDR_ASSERT_SPACE(&string, length, " while reading stringish");
+    if (str_out) *str_out = (const char *) string.pos;
     if (str_length_out) *str_length_out = length;
-
-    /* set new bouf position */
-    if (new_pos) iter->buf.pos = new_pos;
-    else iter->buf.pos += length;
+    buf->pos = resume ? resume : string.pos + length;
+    return tag == SRL_HDR_STR_UTF8;
 }

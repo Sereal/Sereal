@@ -2515,17 +2515,87 @@ srl_read_refn(pTHX_ srl_decoder_t *dec, SV* into)
     }
 }
 
+#ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
+/* A REFP names its referent without the OBJECT that gave it its class.
+ * An OBJECT can even bless an earlier value after the selected slice.
+ * Index the first logical root once, without decoding its values. */
+SRL_STATIC_INLINE void
+srl_index_partial_objects(pTHX_ srl_decoder_t *dec)
+{
+    srl_reader_buffer_t scan = dec->buf;
+    UV pending = 1;
+    if (dec->partial_index->indexed) return;
+    scan.pos = scan.body_start;
+    scan.end = dec->partial_index->end;
+    while (pending) {
+        UV object = SRL_RDR_BODY_POS_OFS(&scan);
+        U8 tag;
+        UV children = srl_reader_scan_token(aTHX_ &scan, dec->proto_version, &tag);
+        pending--;
+        if (children > UV_MAX - pending)
+            SRL_RDR_ERROR(&scan, "Container child count overflow");
+        pending += children;
+        if (tag == SRL_HDR_OBJECT || tag == SRL_HDR_OBJECTV ||
+            tag == SRL_HDR_OBJECT_FREEZE || tag == SRL_HDR_OBJECTV_FREEZE) {
+            srl_reader_buffer_t value = scan;
+            int refn = 0;
+            while (SRL_RDR_NOT_DONE(&value)) {
+                U8 raw = *value.pos;
+                U8 kind = raw & ~SRL_HDR_TRACK_FLAG;
+                UV target = SRL_RDR_BODY_POS_OFS(&value);
+                if (raw & SRL_HDR_TRACK_FLAG) {
+                    if (!dec->partial_index->object_offsets) dec->partial_index->object_offsets = PTABLE_new();
+                    PTABLE_store(dec->partial_index->object_offsets, INT2PTR(void *, target), INT2PTR(void *, object));
+                }
+                value.pos++;
+                if (kind == SRL_HDR_PAD || (!refn && srl_reader_is_reference_prefix(kind))) continue;
+                if (!refn && kind == SRL_HDR_REFN) {
+                    refn = 1;
+                    continue;
+                }
+                if (!refn && kind == SRL_HDR_REFP) {
+                    target = srl_read_varint_uv_offset(aTHX_ &value, " while scanning a blessed reference");
+                    if (!dec->partial_index->late_objects) dec->partial_index->late_objects = PTABLE_new();
+                    PTABLE_store(dec->partial_index->late_objects, INT2PTR(void *, target), INT2PTR(void *, object));
+                }
+                break;
+            }
+        }
+    }
+    dec->partial_index->indexed = 1;
+}
+#endif
+
 SRL_STATIC_INLINE SV *
 srl_follow_refp_alias_reference(pTHX_ srl_decoder_t *dec, UV offset, int is_refn_referent)
 {
     SV* into = sv_2mortal(FRESH_SV());
     srl_reader_char_ptr orig_pos = dec->buf.pos;
     srl_reader_char_ptr new_pos = dec->buf.body_pos + offset;
+#ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
+    UV object = 0;
+#endif
 
     if (new_pos >= orig_pos) {
         SRL_RDR_ERROR(dec->pbuf, "Corrupted packed. Reference offset points forward!");
     }
 
+#ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
+    if (*new_pos & SRL_HDR_TRACK_FLAG) {
+        srl_index_partial_objects(aTHX_ dec);
+        if (dec->partial_index->object_offsets)
+            object = PTR2UV(PTABLE_fetch(dec->partial_index->object_offsets, INT2PTR(void *, offset)));
+        if (object && object < offset) {
+            SV *target;
+            dec->buf.pos = dec->buf.body_pos + object;
+            srl_read_single_value(aTHX_ dec, into, NULL);
+            dec->buf.pos = orig_pos;
+            target = (SV *) PTABLE_fetch(dec->ref_seenhash, INT2PTR(void *, offset));
+            if (!target) SRL_RDR_ERROR(dec->pbuf, "Object did not define its tracked value");
+            return target;
+        }
+    }
+#endif
     /* Remember the target before reading it, as if it had been tracked:
      * a reference inside it to the same offset (a cycle) then finds it
      * instead of reading it again until the recursion limit, and so does
@@ -2536,7 +2606,17 @@ srl_follow_refp_alias_reference(pTHX_ srl_decoder_t *dec, UV offset, int is_refn
     dec->buf.pos = new_pos;
     /* a REFP target is the referent of the original REFN, so it may be a
      * bare ARRAY or HASH tag; an ALIAS target never is */
-    srl_read_single_value_ex(aTHX_ dec, into, NULL, is_refn_referent);
+    while (new_pos < dec->buf.end && (*new_pos & ~SRL_HDR_TRACK_FLAG) == SRL_HDR_PAD)
+        new_pos++;
+    if (new_pos < dec->buf.end && (*new_pos & ~SRL_HDR_TRACK_FLAG) == SRL_HDR_ALIAS) {
+        AV *owner = (AV *)sv_2mortal((SV *)newAV());
+        SV **slot = av_store(owner, 0, SvREFCNT_inc(into));
+        srl_read_single_value_ex(aTHX_ dec, into, slot, is_refn_referent);
+        into = *slot; /* decoding an alias replaces the containing slot */
+        PTABLE_store(dec->ref_seenhash, (void *)offset, (void *)into);
+    } else {
+        srl_read_single_value_ex(aTHX_ dec, into, NULL, is_refn_referent);
+    }
     dec->buf.pos = orig_pos;
     return into;
 }
@@ -2558,6 +2638,9 @@ srl_follow_objectv_reference(pTHX_ srl_decoder_t *dec, UV offset)
     /* call srl_read_object() with read_class_name_only=1 */
     /* into and obj_tag are not used in this case */
     srl_read_object(aTHX_ dec, NULL, 0, 1);
+    /* An out-of-slice class-name definition did not schedule the ordinary
+     * OBJECT finalization that also finishes its later OBJECTV values. */
+    SRL_DEC_SET_OPTION(dec, SRL_F_DECODER_NEEDS_FINALIZE);
     av= (AV *)PTABLE_fetch(dec->ref_bless_av, (void *)offset);
     dec->buf.pos = orig_pos;
     return av;
@@ -3293,7 +3376,48 @@ srl_read_copy(pTHX_ srl_decoder_t *dec, SV* into)
 void
 srl_decode_single_value(pTHX_ srl_decoder_t *dec, SV* into, SV** container)
 {
+#ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
+    srl_reader_char_ptr start = dec->buf.pos;
+#endif
     srl_read_single_value(aTHX_ dec, into, container);
+#ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
+    if (start != dec->buf.body_start && dec->ref_seenhash->tbl_items) {
+        srl_reader_char_ptr end = dec->buf.pos;
+        srl_index_partial_objects(aTHX_ dec);
+        if (dec->partial_index->late_objects) {
+            ptable_ptr late = dec->partial_index->late_objects;
+            ptable_ptr seen = dec->ref_seenhash;
+            ptable_ptr smaller = late->tbl_items < seen->tbl_items ? late : seen;
+            PTABLE_ENTRY_t *entry;
+            PTABLE_ITER_t *it = PTABLE_iter_new_flags(smaller, PTABLE_FLAG_AUTOCLEAN);
+            AV *pending = NULL;
+            while ((entry = PTABLE_iter_next(it))) {
+                UV offset = PTR2UV(PTABLE_fetch(late, entry->key));
+                if (offset && PTABLE_fetch(seen, entry->key)) {
+                    srl_reader_char_ptr obj = dec->buf.body_pos + offset;
+                    if (obj < start || obj >= end) {
+                        if (!pending) pending = (AV *)sv_2mortal((SV *)newAV());
+                        av_push(pending, newSVuv(offset));
+                    }
+                }
+            }
+            PTABLE_iter_free(it);
+            /* Replaying a class declaration can add tracked values: finish
+             * iterating over the original table before modifying it. */
+            if (pending) {
+                SSize_t i;
+                for (i = 0; i <= av_len(pending); ++i) {
+                    SV *wrapper = sv_2mortal(FRESH_SV());
+                    dec->buf.pos = dec->buf.body_pos + SvUV(*av_fetch(pending, i, 0));
+                    srl_read_single_value(aTHX_ dec, wrapper, NULL);
+                }
+            }
+            dec->buf.pos = end;
+        }
+    }
+#endif
+    if (expect_false(SRL_DEC_HAVE_OPTION(dec, SRL_F_DECODER_NEEDS_FINALIZE)))
+        srl_finalize_structure(aTHX_ dec);
 }
 
 SRL_STATIC_INLINE void

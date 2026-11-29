@@ -66,11 +66,16 @@ srl_tie_new_tied_sv(pTHX_ srl_iterator_t *iter)
     SV *tie, *result;
     const char* tied_class_name;
     sereal_iterator_tied_t *tied;
-    U32 type = srl_iterator_info(aTHX_ iter, &count, NULL, NULL);
+    U32 type = srl_iterator_info(aTHX_ iter, &count, NULL, NULL, NULL);
 
-    if ((type & SRL_ITERATOR_INFO_REF_TO) == 0) {
+    if ((type & SRL_ITERATOR_INFO_REF_TO) == 0 || (type & SRL_ITERATOR_INFO_REGEXP)) {
         return srl_iterator_decode(aTHX_ iter);
     }
+#ifndef isREGEXP
+    if (srl_iterator_requires_eager_tie(aTHX_ iter)) {
+        return srl_iterator_decode(aTHX_ iter);
+    }
+#endif
 
     if ((type & SRL_ITERATOR_INFO_HASH) == SRL_ITERATOR_INFO_HASH) {
         sereal_iterator_tied_hash_t *hash = NULL;
@@ -222,12 +227,12 @@ DESTROY(this)
 void
 FETCH(this, key)
     sereal_iterator_tied_array_t *this;
-    I32 key;
+    IV key;
   PREINIT:
     IV idx;
     SV **svptr;
   PPCODE:
-    if (this->store != NULL && (svptr = av_fetch(this->store, key, 0)) != NULL) {
+    if (key >= I32_MIN && key < I32_MAX && this->store != NULL && (svptr = av_fetch(this->store, key, 0)) != NULL) {
         ST(0) = sv_2mortal(SvREFCNT_inc(*svptr));
         XSRETURN(1);
     }
@@ -257,11 +262,11 @@ FETCHSIZE(this)
 void
 EXISTS(this, key)
     sereal_iterator_tied_array_t *this;
-    I32 key;
+    IV key;
   PREINIT:
     IV result;
   PPCODE:
-    if (this->store != NULL && av_exists(this->store, (SSize_t) key) != 0) {
+    if (key >= I32_MIN && key < I32_MAX && this->store != NULL && av_exists(this->store, (SSize_t) key) != 0) {
         ST(0) = &PL_sv_yes;
         XSRETURN(1);
     }
@@ -273,9 +278,11 @@ EXISTS(this, key)
 void
 STORE(this, key, value)
     sereal_iterator_tied_array_t *this;
-    I32 key;
+    IV key;
     SV *value;
   CODE:
+    if (key < I32_MIN || key >= I32_MAX)
+        croak("Sereal::Path::Tie::Array index out of range");
     if (this->store == NULL)
         this->store = newAV();
 
@@ -362,7 +369,7 @@ FETCH(this, key)
     }
 
     keyname = SvPV(key, keyname_length);
-    if (srl_iterator_hash_exists(aTHX_ this->iter, keyname, keyname_length) == SRL_ITER_NOT_FOUND) {
+    if (srl_iterator_hash_exists(aTHX_ this->iter, keyname, keyname_length, SvUTF8(key)) == SRL_ITER_NOT_FOUND) {
         ST(0) = &PL_sv_undef;
     } else {
         ST(0) = srl_tie_new_tied_sv(aTHX_ this->iter);
@@ -384,7 +391,7 @@ EXISTS(this, key)
     }
 
     keyname = SvPV(key, keyname_length);
-    ST(0) = srl_iterator_hash_exists(aTHX_ this->iter, keyname, keyname_length) == SRL_ITER_NOT_FOUND
+    ST(0) = srl_iterator_hash_exists(aTHX_ this->iter, keyname, keyname_length, SvUTF8(key)) == SRL_ITER_NOT_FOUND
           ? &PL_sv_undef
           : &PL_sv_yes;
 
@@ -394,6 +401,7 @@ void
 FIRSTKEY(this)
     sereal_iterator_tied_hash_t *this;
   PREINIT:
+    int utf8;
     const char *keyname;
     STRLEN keyname_length;
   PPCODE:
@@ -407,9 +415,10 @@ FIRSTKEY(this)
 
     if (this->count > 0) {
         srl_iterator_rewind(aTHX_ this->iter, 0);
-        srl_iterator_hash_key(aTHX_ this->iter, &keyname, &keyname_length);
+        utf8 = srl_iterator_hash_key(aTHX_ this->iter, &keyname, &keyname_length);
         this->cur_idx = 1; // following call of NEXTKEY will set it to 2
         ST(0) = sv_2mortal(newSVpvn(keyname, keyname_length));
+        if (utf8) SvUTF8_on(ST(0));
         XSRETURN(1);
     }
 
@@ -423,6 +432,7 @@ NEXTKEY(this, last)
   PREINIT:
     HE *he;
     U32 stack_idx;
+    int utf8;
     const char *keyname;
     STRLEN keyname_length;
   PPCODE:
@@ -440,8 +450,9 @@ NEXTKEY(this, last)
         }
 
         srl_iterator_next(aTHX_ this->iter, this->cur_idx - stack_idx);
-        srl_iterator_hash_key(aTHX_ this->iter, &keyname, &keyname_length);
+        utf8 = srl_iterator_hash_key(aTHX_ this->iter, &keyname, &keyname_length);
         ST(0) = sv_2mortal(newSVpvn(keyname, keyname_length));
+        if (utf8) SvUTF8_on(ST(0));
         this->cur_idx += 1;
 
         if (this->store == NULL || hv_exists_ent(this->store, ST(0), 0) == 0) {

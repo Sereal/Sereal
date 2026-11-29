@@ -116,4 +116,15 @@ subtest "end of input after a reference tag" => sub {
     like($@, qr/Premature end of document/, "with an end of document error");
 };
 
+subtest "failed inspection preserves position" => sub {
+    my $iter = Sereal::Path::Iterator->new($header . "\x2c\x61a");
+    my @errors;
+    for (1 .. 2) {
+        eval { $iter->info };
+        push @errors, $@;
+    }
+    like($errors[0], qr/Premature end of document/, 'incomplete object rejected');
+    is($errors[1], $errors[0], 'repeated inspection reports the same position');
+};
+
 done_testing;

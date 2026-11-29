@@ -42,6 +42,9 @@ The stable **Perl release checks** job requires all of these to succeed:
 - Windows, including Strawberry Perl 5.24.4, with a failing `rm.exe` ahead of
   Unix utilities on PATH so the runner cannot hide that dependency.
 - Existing 32-bit and macOS builds.
+- Threaded and unthreaded ancillary source and packaged builds with
+  Encoder/Decoder 7.009 or later, including parallel bundled dependencies,
+  32-bit integers, long-double NVs and quadmath NVs.
 - Offline collector/release-tool tests and the parallel Zstd build regression.
 
 Keep all these jobs enabled. Configure branch protection to require the
@@ -82,3 +85,30 @@ its CPAN Testers results before production publication, as described in
 After publication, review the new version's non-pass reports with the same
 collector. Keep the local platform matrix and report-review records together:
 neither one substitutes for the other.
+
+## Ancillary distributions
+
+Before releasing Path, Merger or Splitter, use a fresh checkout and build
+Encoder and Decoder with the same Perl. From that checkout's `Perl/` directory,
+run:
+
+```sh
+perl author_tools/test_ancillary.pl --jobs 8 --report /tmp/ancillary-corpus.json
+```
+
+The helper builds and tests all three projects, then extracts their
+distributions into a temporary directory outside the repository and repeats
+the parallel build and tests. It uses only the selected checkout's core blibs.
+Use a fresh checkout so old archives and objects cannot mask missing files.
+The `perl-ancillary` CI job runs this check with threaded and unthreaded Perl.
+Finally, the helper runs the differential core, historical and bulk corpus
+checks. Review the report's failures and reference-Decoder rejections; see
+[`author_tools/README.ancillary.md`](author_tools/README.ancillary.md).
+
+The ancillary versions are independent of the core release version. Review
+their own changelogs and CPAN permissions before publishing. Select an unused
+developer version for each distribution and update its version fields and
+changelog before packaging. Keep the nested Path, Iterator and Tie module
+versions consistent. For the current build and packaging changes, publish
+developer releases first and review
+CPAN Testers results before stable releases.

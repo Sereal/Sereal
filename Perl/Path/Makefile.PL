@@ -1,4 +1,4 @@
-use 5.008;
+use 5.014;
 
 use strict;
 use warnings;
@@ -23,7 +23,7 @@ inc::Sereal::BuildTools::check_external_libraries_from_dir(\$libs, \$defines, \$
 # See lib/ExtUtils/MakeMaker.pm for details of how to influence
 # the contents of the Makefile that is written.
 inc::Sereal::BuildTools::WriteMakefile(
-    MIN_PERL_VERSION => '5.008',
+    MIN_PERL_VERSION => '5.014',
     META_MERGE => {
         resources => {
             repository => {
@@ -36,14 +36,14 @@ inc::Sereal::BuildTools::WriteMakefile(
         'meta-spec' => { version => 2 },
     },
     TEST_REQUIRES => {
-        'Test::More' => 0.88,
+        'Test::More' => 0.98,
         'Test::Deep' => 0,
         'Test::Exception' => 0.38,
         'Test::Differences' => 0,
         'Scalar::Util' => 0,
         'Data::Dumper' => 0,
-        'Sereal::Encoder' => '7.001_003',
-        'Sereal::Decoder' => '7.001_003',
+        'Sereal::Encoder' => '7.009',
+        'Sereal::Decoder' => '7.009',
     },
     BUILD_REQUIRES => {
         'File::Find' => 0,
@@ -64,6 +64,10 @@ inc::Sereal::BuildTools::WriteMakefile(
     INC               => '-I.', # e.g., '-I. -I/usr/include/other'
     OPTIMIZE          => inc::Sereal::BuildTools::build_optimize(),
     OBJECT            => $objects,
+    depend            => {
+        '$(BASEEXT)$(OBJ_EXT) srl_path$(OBJ_EXT)'
+            => join(' ', glob('*.h'), 'Iterator/srl_iterator.h'),
+    },
     test              => { TESTS => "t/*.t t/*/*/*.t" },
     DIR               => $subdirs,
 );

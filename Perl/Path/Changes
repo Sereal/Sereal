@@ -1,5 +1,29 @@
 Revision history for Perl extension Sereal-Path
 
+Unreleased
+  * support protocol 7 input with Encoder/Decoder 7.009 test coverage;
+    require Perl 5.14, matching the shared reader
+  * fix parallel bundled builds of Path, Iterator and Tie, including
+    standalone Tie configuration and incremental builds
+  * keep a stable document snapshot in Iterator; reset state on successful
+    set(), and preserve the previous cursor if replacement fails
+  * distinguish character and binary hash keys in Iterator, Path and Tie
+  * visit every sibling in nested union queries and retain borrowed iterators
+  * decode padded and final scalar aliases correctly; bound backward
+    lookups and report invalid cursor operations without corrupting state
+  * finalize blessings and weak references in partial decode, including
+    copied class names, frozen argument wrappers and earlier referents
+  * share a lazy sparse class index across views of an immutable document
+    so independent lookups retain classes applied elsewhere in the input
+  * limit query depth to 256 components by default (max_query_depth);
+    check numeric indices before narrowing and omit unused route formatting
+  * keep native Path and Tie objects in their creating interpreter
+  * keep generated XS code compatible with C90 on older Perl builds
+  * isolate embedded Decoder C entry points from globally loaded core
+    libraries, preventing symbol interposition across different layouts
+  * preserve bare regexps on older Perl by eagerly decoding affected Tie
+    views; keep ordinary regexp references lazy and cache the document scan
+
 6.000_001
   * treat UNDEF_DEADLY (EXTEND 0xff) as ordinary undef when reading or
     skipping a value

@@ -53,7 +53,6 @@ SV * srl_merger_finish(pTHX_ srl_merger_t *mrg, SV *user_header_src);
 /* Define what top level tag will be used. Default is SRL_F_TOPLEVEL_KEY_ARRAY */
 #define SRL_F_TOPLEVEL_KEY_SCALAR               0x00001UL
 #define SRL_F_TOPLEVEL_KEY_ARRAY                0x00002UL
-#define SRL_F_TOPLEVEL_KEY_HASH                 0x00004UL
 
 /* WARNING: SRL_F_COMPRESS_SNAPPY               0x00040UL
  *          SRL_F_COMPRESS_SNAPPY_INCREMENTAL   0x00080UL
