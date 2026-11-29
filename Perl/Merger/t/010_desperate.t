@@ -5,6 +5,7 @@ use warnings;
 use Sereal::Merger qw(SRL_TOP_LEVEL_SCALAR);
 use Sereal::Encoder qw(encode_sereal);
 use Sereal::Encoder::Constants qw(:all);
+use Sereal::Merger::Constants ();
 use File::Spec;
 
 use lib File::Spec->catdir(qw(t lib));
@@ -30,7 +31,8 @@ done_testing();
 
 sub run_tests {
   my ($extra_name, $opt_hash) = @_;
-  setup_tests(SRL_PROTOCOL_VERSION);
+  my $output_version = Sereal::Merger::Constants::SRL_PROTOCOL_VERSION();
+  setup_tests($output_version);
   foreach my $bt (@BasicTests) {
     my (undef, $expect, $name, @alternate) = @$bt;
 
@@ -40,7 +42,7 @@ sub run_tests {
     for my $x ( $expect, @alternate ) {
         $x = $x->($opt_hash) if ref($x) eq 'CODE';
         # add the header ...
-        $x = Header() . $x;
+        $x = Header($output_version) . $x;
     }
 
     my $mrg = Sereal::Merger->new({ top_level_element => SRL_TOP_LEVEL_SCALAR });

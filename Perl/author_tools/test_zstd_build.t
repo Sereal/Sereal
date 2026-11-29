@@ -181,5 +181,38 @@ chmod 0755, 'no-rm/rm' or die $!;
 if ( $ENV{SEREAL_BUILD_TEST_LOG} ) {
     copy( "$work/commands.log", $ENV{SEREAL_BUILD_TEST_LOG} ) or die $!;
 }
+
+# MakeMaker configures child distributions in the same Perl process. The
+# shared BuildTools module is cached, but MY overrides have already been
+# consumed while configuring the parent. The child must reinstall them.
+make_path('nested/child/zstd/common');
+copy( "$source/shared/zstd/Makefile.PL", 'nested/child/zstd/Makefile.PL' ) or die $!;
+write_file( 'nested/child/zstd/common/member.c', "/* nested archive fixture */\n" );
+write_file( 'nested/child/zstd/member.o',        "nested archive member\n" );
+utime time - 20, time - 20, 'nested/child/zstd/common/member.c' or die $!;
+utime time - 10, time - 10, 'nested/child/zstd/member.o'        or die $!;
+write_file( 'nested/child/link.c', "/* nested link detection fixture */\n" );
+write_file(
+    'nested/Makefile.PL',
+    "use ExtUtils::MakeMaker;\nrequire '$tools';\n"
+        . q{inc::Sereal::BuildTools::WriteMakefile(NAME => 'Sereal::NestedBuildTest',}
+        . q{ VERSION => '0.001', LICENSE => 'perl', DIR => ['child'], PM => {});}
+);
+write_file(
+    'nested/child/Makefile.PL',
+    "use ExtUtils::MakeMaker;\nrequire '$tools';\n"
+        . q{inc::Sereal::BuildTools::WriteMakefile(NAME => 'Sereal::NestedChildBuildTest',}
+        . q{ VERSION => '0.001', LICENSE => 'perl', DIR => ['zstd'], PM => {},}
+        . q{ OBJECT => 'zstd/libzstd$(OBJ_EXT)', LD => }
+        . "'$^X $work/check-archive.pl');\n"
+);
+chdir 'nested' or die $!;
+ok( run_logged( $^X, 'Makefile.PL' ), 'configure nested distributions in one Perl process' );
+like(
+    read_file('child/Makefile'), qr/^zstd\/libzstd\$\(OBJ_EXT\):/m,
+    'nested child retains the archive dependency override'
+);
+ok( run_logged( $make, '-j8' ), 'nested parallel build succeeds without a prebuilt archive' );
+ok( -f 'child/linked',          'nested child links after building its archive' );
 chdir $original_dir or die $!;
 done_testing;

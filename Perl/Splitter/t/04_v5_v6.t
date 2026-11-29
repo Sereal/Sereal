@@ -71,6 +71,17 @@ subtest "v7 LONG_DOUBLE declaration is copied into each chunk" => sub {
     is_deeply($values, [ 0.5, 0.5 ], 'LONG_DOUBLE values survive splitting');
     is(scalar @$chunks, 2, 'each value has its own chunk');
     like($_, qr/\x3e\x01\x03\x01\x02/, 'declaration copied into a chunk') for @$chunks;
+
+    # Offsets include the six-byte declaration. The tracked string begins
+    # at offset 8, after ARRAYREF_3. Exercise the output compressor, too.
+    my $text = 's' x 100;
+    my $with_refs = substr($doc, 0, 12) . "\x43\xa6\x64" . $text . "\x2f\x08\x29\x08";
+    my ($refs, $compressed) = resplit($with_refs, chunk_size => 1000, compress => SRL_ZSTD);
+    is(encoding_of($compressed->[0]), 4, 'v7 declaration and references are compressed together');
+    is_deeply($refs, [$text, $text, \$text], 'offset rewriting accounts for the declaration');
+    $refs = decode_sereal($compressed->[0]);
+    $refs->[0] = 'updated';
+    is(${$refs->[2]}, 'updated', 'rewritten REFP targets the tracked string');
 };
 
 subtest "NO and YES tags (protocol v5)" => sub {

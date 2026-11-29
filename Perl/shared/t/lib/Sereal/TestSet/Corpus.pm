@@ -8,7 +8,7 @@ use File::Spec;
 use Config;
 
 our @EXPORT_OK = qw(
-    write_packet_set read_packet has_source packet_names remove_sources
+    write_packet_set read_packet has_source source_names packet_names remove_sources
     prune_unreferenced pack_corpus unpack_corpus
 );
 
@@ -225,6 +225,21 @@ sub has_source {
         return 1 if defined($id) && $id eq $source;
     }
     return 0;
+}
+
+sub source_names {
+    my ($root) = @_;
+    if ( -f _pack_path($root) ) {
+        return sort keys %{ _load_pack_index($root)->{sources} };
+    }
+    my @names;
+    for my $line ( split /\n/, _read_file( File::Spec->catfile( $root, 'sources.tsv' ) ) ) {
+        next if $line eq '' || $line =~ /^#/;
+        my ( $id, $version, $hash ) = split /\t/, $line, 3;
+        die "invalid source index line '$line'" unless defined $hash;
+        push @names, $id;
+    }
+    return sort @names;
 }
 
 sub packet_names {

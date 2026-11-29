@@ -22,6 +22,7 @@ Iterator/miniz.h
 Iterator/ppport.h
 Iterator/ptable.h
 Iterator/qsort.h
+Iterator/SECURITY
 Iterator/snappy/csnappy.h
 Iterator/snappy/csnappy_compat.h
 Iterator/snappy/csnappy_compress.c
@@ -32,7 +33,6 @@ Iterator/srl_checksum_policy.h
 Iterator/srl_common.h
 Iterator/srl_decoder.c
 Iterator/srl_decoder.h
-Iterator/SECURITY
 Iterator/srl_float.h
 Iterator/srl_inline.h
 Iterator/srl_iterator.c
@@ -65,10 +65,12 @@ Iterator/t/110_decode_and_next.t
 Iterator/t/120_varint_overflow.t
 Iterator/t/130_v5_v6.t
 Iterator/t/140_malformed.t
+Iterator/t/150_global_decoder.t
 Iterator/typemap
 Iterator/zstd/common/allocations.h
 Iterator/zstd/common/bits.h
 Iterator/zstd/common/bitstream.h
+Iterator/zstd/common/bmi2.h
 Iterator/zstd/common/compiler.h
 Iterator/zstd/common/cpu.h
 Iterator/zstd/common/debug.c
@@ -173,6 +175,7 @@ Tie/t/001_load.t
 Tie/t/010_new.t
 Tie/t/100_tie.t
 Tie/t/110_tie_autovivify.t
+Tie/t/120_regexp.t
 Tie/Tie.xs
 Tie/typemap
 TODO

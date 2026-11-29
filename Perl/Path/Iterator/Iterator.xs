@@ -12,15 +12,20 @@ typedef srl_iterator_t * Sereal__Path__Iterator;
 MODULE = Sereal::Path::Iterator		PACKAGE = Sereal::Path::Iterator
 PROTOTYPES: DISABLE
 
-srl_iterator_t *
+void
 new(CLASS, src = NULL, opt = NULL)
     char *CLASS;
     SV *src;
     HV *opt;
-  CODE:
-    RETVAL = srl_build_iterator_struct(aTHX_ opt);
-    if (src) srl_iterator_set(aTHX_ RETVAL, src);
-  OUTPUT: RETVAL
+  PREINIT:
+    srl_iterator_t *iter;
+    SV *obj;
+  PPCODE:
+    iter = srl_build_iterator_struct(aTHX_ opt);
+    obj = sv_setref_pv(sv_newmortal(), CLASS, (void *) iter);
+    if (src) srl_iterator_set(aTHX_ iter, src);
+    ST(0) = obj;
+    XSRETURN(1);
 
 void
 DESTROY(iter)
@@ -94,18 +99,22 @@ info(iter)
   PREINIT:
     UV type;
     UV length;
-    int blessed;
+    int blessed, classname_utf8 = 0;
     const char *classname;
     STRLEN classname_length;
 
   PPCODE:
-    type = srl_iterator_info(aTHX_ iter, &length, &classname, &classname_length);
+    type = srl_iterator_info(aTHX_ iter, &length, &classname, &classname_length, &classname_utf8);
     blessed = (type & SRL_ITERATOR_INFO_BLESSED) == SRL_ITERATOR_INFO_BLESSED;
 
     EXTEND(SP, blessed ? 3 : 2);
     PUSHs(sv_2mortal(newSVuv(type)));
     PUSHs(sv_2mortal(newSVuv(length)));
-    if (blessed) PUSHs(sv_2mortal(newSVpvn(classname, classname_length)));
+    if (blessed) {
+        SV *name = sv_2mortal(newSVpvn(classname, classname_length));
+        if (classname_utf8) SvUTF8_on(name);
+        PUSHs(name);
+    }
 
 IV
 stack_depth(iter)
@@ -152,7 +161,7 @@ hash_exists(iter, name)
     STRLEN keyname_lenght;
   CODE:
     keyname = (const char*) SvPV(name, keyname_lenght);
-    RETVAL = srl_iterator_hash_exists(aTHX_ iter, keyname, keyname_lenght) == SRL_ITER_NOT_FOUND ? 0 : 1;
+    RETVAL = srl_iterator_hash_exists(aTHX_ iter, keyname, keyname_lenght, SvUTF8(name)) == SRL_ITER_NOT_FOUND ? 0 : 1;
   OUTPUT: RETVAL
 
 SV *
@@ -161,9 +170,11 @@ hash_key(iter)
   PREINIT:
     const char *keyname;
     STRLEN keyname_length;
+    int utf8;
   CODE:
-    srl_iterator_hash_key(aTHX_ iter, &keyname, &keyname_length);
+    utf8 = srl_iterator_hash_key(aTHX_ iter, &keyname, &keyname_length);
     RETVAL = newSVpvn(keyname, keyname_length);
+    if (utf8) SvUTF8_on(RETVAL);
   OUTPUT: RETVAL
 
 SV *

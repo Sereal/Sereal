@@ -57,10 +57,14 @@ t/02_big.t
 t/03_header_data_template.t
 t/04_v5_v6.t
 t/05_malformed.t
+t/lib/Sereal/BulkTest.pm
+t/lib/Sereal/TestSet.pm
+t/lib/Sereal/TestSet/Corpus.pm
 typemap
 zstd/common/allocations.h
 zstd/common/bits.h
 zstd/common/bitstream.h
+zstd/common/bmi2.h
 zstd/common/compiler.h
 zstd/common/cpu.h
 zstd/common/debug.c

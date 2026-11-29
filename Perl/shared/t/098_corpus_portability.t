@@ -9,7 +9,7 @@ use File::Temp      qw(tempdir);
 use Sereal::TestSet qw(Header short_string);
 use Sereal::Decoder;
 use Sereal::TestSet::Corpus qw(
-    write_packet_set read_packet has_source packet_names pack_corpus unpack_corpus
+    write_packet_set read_packet has_source source_names packet_names pack_corpus unpack_corpus
 );
 
 # Fixed bytes from the archive format, independent of native integer width.
@@ -55,7 +55,9 @@ my %packets = (
     binary => Header(6) . short_string("\0\xff"),
 );
 write_packet_set( $root, 'portable', '6.000_003', \%packets );
+is_deeply( [ source_names($root) ], ['portable'], 'enumerate loose corpus sources' );
 my $path = pack_corpus($root);
+is_deeply( [ source_names($root) ], ['portable'], 'enumerate packed corpus sources' );
 ok( -f $path,                                        'packed archive created' );
 ok( !-e File::Spec->catfile( $root, 'sources.tsv' ), 'packed reads do not use loose sources' );
 open my $fh, '<:raw', $path or die "Cannot open test archive: $!";

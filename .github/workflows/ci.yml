@@ -229,9 +229,9 @@ jobs:
           # mirror whose DNS is separate from the runner's Ubuntu mirrors.
           sudo sed -i 's/^Architectures: amd64$/Architectures: amd64 i386/' /etc/apt/sources.list.d/ubuntu.sources
           sudo sed -i 's|^URIs: mirror+file:/etc/apt/apt-mirrors.txt$|URIs: https://mirrors.edge.kernel.org/ubuntu|' /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get update -o APT::Update::Error-Mode=any
+          sudo apt-get update -o Acquire::Retries=3 -o APT::Update::Error-Mode=any
           grep -q '^URIs: https://mirrors.edge.kernel.org/ubuntu$' /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
             gcc-multilib libc6-dev-i386 libcrypt-dev:i386
           cpanm --notest App::perlbrew Devel::PatchPerl
 
@@ -276,6 +276,9 @@ jobs:
 
       - name: Build and test
         run: ./travis/perl.sh
+
+      - name: Test ancillary distributions on 32-bit Perl
+        run: perl Perl/author_tools/test_ancillary.pl --jobs 8
 
   perl-wide-nv:
     name: Perl 5.44.0 (${{ matrix.nv }})
@@ -327,6 +330,37 @@ jobs:
       - name: Build and test
         run: ./travis/perl.sh
 
+      - name: Test ancillary distributions with wider NVs
+        run: perl Perl/author_tools/test_ancillary.pl --jobs 8
+
+  perl-ancillary:
+    name: Perl ancillary ${{ matrix.perl }} (${{ matrix.perl-threaded && 'threaded' || 'unthreaded' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        perl: ['5.14', '5.36.3', '5.44']
+        perl-threaded: [false, true]
+    env:
+      SEREAL_USE_BUNDLED_LIBS: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: ${{ matrix.perl }}
+          multi-thread: ${{ matrix.perl-threaded }}
+      - name: Build and test core libraries
+        run: ./travis/perl.sh
+      - name: Test ancillary source and packaged builds in parallel
+        run: perl Perl/author_tools/test_ancillary.pl --jobs 8 --report "$RUNNER_TEMP/ancillary-corpus.json"
+      - name: Show reproducible corpus failures
+        if: failure()
+        run: |
+          if test -f "$RUNNER_TEMP/ancillary-corpus.json"; then
+            cat "$RUNNER_TEMP/ancillary-corpus.json"
+          fi
+
   perl-tooling:
     name: Perl maintenance tools
     runs-on: ubuntu-latest
@@ -347,7 +381,7 @@ jobs:
   perl-release-checks:
     name: Perl release checks
     if: always()
-    needs: [perl, perl-macos, perl-windows, perl-32, perl-wide-nv, perl-tooling]
+    needs: [perl, perl-macos, perl-windows, perl-32, perl-wide-nv, perl-tooling, perl-ancillary]
     runs-on: ubuntu-latest
     steps:
       - name: Require every Perl configuration to pass

@@ -154,13 +154,28 @@ S_perl_hash_murmur_hash_64b (const unsigned char * const seed, const unsigned ch
 }
 #endif
 
-/* hash function has to return 4 bytes long value i.e. U32 */
-
-#if PTRSIZE == 8
-#   define STRTABLE_HASH(str, len) S_perl_hash_murmur_hash_64a(PERL_HASH_SEED, (U8*) (str), (len))
+SRL_STATIC_INLINE U32
+STRTABLE_hash(pTHX_ const U8 *str, STRLEN len)
+{
+#ifdef PERL_HASH_SEED_BYTES
+    const U8 *seed = (const U8 *)PERL_HASH_SEED;
+    U8 padded[8] = {0};
+    /* Some Perl hash configurations supply only four seed bytes. */
+    if (PERL_HASH_SEED_BYTES < sizeof(padded)) {
+        memcpy(padded, seed, PERL_HASH_SEED_BYTES);
+        seed = padded;
+    }
 #else
-#   define STRTABLE_HASH(str, len) S_perl_hash_murmur_hash_64b(PERL_HASH_SEED, (U8*) (str), (len))
+    /* Older Perls supply a UV. Both Murmur variants read eight bytes. */
+    const U64TYPE native_seed = PERL_HASH_SEED;
+    const U8 *seed = (const U8 *)&native_seed;
 #endif
+#if PTRSIZE == 8
+    return S_perl_hash_murmur_hash_64a(seed, str, len);
+#else
+    return S_perl_hash_murmur_hash_64b(seed, str, len);
+#endif
+}
 
 #define STRTABLE_MAX_STR_SIZE 0xFFFFFFFF
 #define STRTABLE_ENTRY_STR(tbl, ent) ((tbl)->buf->body_pos + (ent)->offset)
@@ -173,7 +188,7 @@ S_perl_hash_murmur_hash_64b (const unsigned char * const seed, const unsigned ch
 
 #define STRTABLE_ASSERT_ENTRY_STR(tbl, ent, str, len) STMT_START {                         \
     assert((ent)->length == (len));                                                        \
-    assert((ent)->hash == STRTABLE_HASH((str), (len)));                                    \
+    assert((ent)->hash == STRTABLE_hash(aTHX_ (str), (len)));                              \
     assert(memcmp((char *) STRTABLE_ENTRY_STR((tbl), (ent)), (char*) (str), (len)) == 0); \
 } STMT_END
 
@@ -225,7 +240,7 @@ SRL_STATIC_INLINE STRTABLE_t * STRTABLE_new_size(const srl_buffer_t *buf, const 
 /* Caller has to fill offset field in returned STRTABLE_ENTRY_t.
  * Such approach shows better performance, BODY_POS_OFS() seems to be quite expensive
  * to calculate it on every call of STRTABLE_insert */
-SRL_STATIC_INLINE STRTABLE_ENTRY_t * STRTABLE_insert(STRTABLE_t *tbl, const unsigned char *str, U32 len, int *ok);
+SRL_STATIC_INLINE STRTABLE_ENTRY_t * STRTABLE_insert(pTHX_ STRTABLE_t *tbl, const unsigned char *str, U32 len, int *ok);
 
 SRL_STATIC_INLINE void STRTABLE_grow(STRTABLE_t *tbl);
 SRL_STATIC_INLINE void STRTABLE_clear(STRTABLE_t *tbl);
@@ -257,11 +272,11 @@ STRTABLE_new_size(const srl_buffer_t *buf, const U8 size_base2_exponent)
 
 /* lookup key, return if found, otherwise store */
 SRL_STATIC_INLINE STRTABLE_ENTRY_t *
-STRTABLE_insert(STRTABLE_t *tbl, const unsigned char *str, U32 len, int *ok)
+STRTABLE_insert(pTHX_ STRTABLE_t *tbl, const unsigned char *str, U32 len, int *ok)
 {
     UV entry;
     STRTABLE_ENTRY_t *tblent;
-    const U32 hash = STRTABLE_HASH(str, len);
+    const U32 hash = STRTABLE_hash(aTHX_ str, len);
 
     assert(len <= STRTABLE_MAX_STR_SIZE);
     *ok = 0;

@@ -29,6 +29,7 @@ struct srl_iterator {
     srl_stack_t stack;
     srl_stack_ptr pstack;
     SV *document;
+    struct srl_partial_index *partial_index; /* shared by all views of this document */
     struct srl_decoder *dec;
     U8 protocol_version;                /* of the current document */
     srl_checksum_config_t checksum;     /* how to treat checksummed documents */
@@ -61,6 +62,12 @@ void srl_iterator_rewind(pTHX_ srl_iterator_t *iter, UV n);
 
 UV srl_iterator_eof(pTHX_ srl_iterator_t *iter);
 
+SRL_STATIC_INLINE void
+srl_iterator_require_document(pTHX_ srl_iterator_t *iter)
+{
+    if (expect_false(!iter->document)) croak("Sereal::Path::Iterator: No document set");
+}
+
 /* expose stack status */
 SRL_STATIC_INLINE IV
 srl_iterator_stack_depth(pTHX_ srl_iterator_t *iter)
@@ -71,34 +78,31 @@ srl_iterator_stack_depth(pTHX_ srl_iterator_t *iter)
 SRL_STATIC_INLINE U32
 srl_iterator_stack_length(pTHX_ srl_iterator_t *iter)
 {
+    srl_iterator_require_document(aTHX_ iter);
     return iter->stack.ptr->length;
 }
 
 SRL_STATIC_INLINE U32
 srl_iterator_stack_index(pTHX_ srl_iterator_t *iter)
 {
+    srl_iterator_require_document(aTHX_ iter);
     return iter->stack.ptr->idx;
 }
 
 /* information about current object */
-U32 srl_iterator_info(pTHX_ srl_iterator_t *iter, UV *length_out, const char **classname_out, STRLEN *classname_lenght_out);
+U32 srl_iterator_info(pTHX_ srl_iterator_t *iter, UV *length_out, const char **classname_out, STRLEN *classname_lenght_out, int *classname_utf8);
 
 /* array parsing */
-void srl_iterator_array_goto(pTHX_ srl_iterator_t *iter, I32 idx);
-IV srl_iterator_array_exists(pTHX_ srl_iterator_t *iter, I32 idx);
-
-SRL_STATIC_INLINE I32
-srl_iterator_normalize_idx(pTHX_ I32 idx, UV length)
-{
-    return idx < 0 ? length + idx : idx;
-}
+void srl_iterator_array_goto(pTHX_ srl_iterator_t *iter, IV idx);
+IV srl_iterator_array_exists(pTHX_ srl_iterator_t *iter, IV idx);
 
 /* hash parsing */
-void srl_iterator_hash_key(pTHX_ srl_iterator_t *iter, const char **keyname, STRLEN *keyname_length_out);
-IV srl_iterator_hash_exists(pTHX_ srl_iterator_t *iter, const char *name, STRLEN name_len);
+int srl_iterator_hash_key(pTHX_ srl_iterator_t *iter, const char **keyname, STRLEN *keyname_length_out);
+IV srl_iterator_hash_exists(pTHX_ srl_iterator_t *iter, const char *name, STRLEN name_len, int name_utf8);
 
 SV * srl_iterator_decode(pTHX_ srl_iterator_t *iter); /* return mortalized SV */
 SV * srl_iterator_decode_and_next(pTHX_ srl_iterator_t *iter); /* return mortalized SV */
+int srl_iterator_requires_eager_tie(pTHX_ srl_iterator_t *iter);
 
 #define SRL_ITER_NOT_FOUND (-1)
 

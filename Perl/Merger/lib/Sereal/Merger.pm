@@ -73,13 +73,16 @@ rejected: it is intended primarily for decoder tests, and a compliant encoder
 must never emit that tag. The same bytes inside a string payload remain
 ordinary data.
 
-The Sereal protocol version emitted by the merger is the most recent one
-(currently 6) by default; see L</protocol_version>.
+The merger emits protocol version 6 by default, and accepts input through
+protocol version 7; see L</protocol_version>.
 
-Input documents may use any protocol version up to the current one, and may
-be compressed with Snappy, Zlib or Zstd. Protocol version 6 documents may
+Input documents may use protocol versions 1 through 7, and may
+be compressed with Snappy, Zlib or Zstd. Protocol version 6 and 7 documents may
 carry a keyed checksum, which is verified according to the checksum options
 below, exactly as L<Sereal::Decoder> does.
+
+Native C<LONG_DOUBLE> payloads require a compatible platform layout.
+Protocol 7 layout declarations are validated before merging.
 
 =head1 CLASS METHODS
 
@@ -87,17 +90,15 @@ below, exactly as L<Sereal::Decoder> does.
 
 Constructor. Optionally takes a hash reference as first parameter. This hash
 reference may contain any number of options that influence the behaviour of the
-encoder.
-
-Currently, the following options are recognized, none of them are on
-by default.
+merger. The supported options and their defaults are listed below.
 
 =head3 compress
 
 If this option provided and true, compression of the document body is enabled.
 Three compression techniques are supported and can be enabled by setting
 C<compress> to the respective named constants (exportable from the
-C<Sereal::Merger> module): Snappy (named constant: C<SRL_SNAPPY>), Zlib
+C<Sereal::Merger> module): Snappy (named constant: C<SRL_SNAPPY>, protocol
+version 2 or later), Zlib
 (C<SRL_ZLIB>, protocol version 3 or later) and Zstd (C<SRL_ZSTD>, protocol
 version 4 or later). For your convenience, there is also a C<SRL_UNCOMPRESSED>
 constant. A body that does not get smaller is left uncompressed.
@@ -126,24 +127,28 @@ If this is option is enabled/true then Sereal will use a hash to encode
 duplicates of strings during merging. This has a performance and memory penalty
 during merging so it defaults to off.  On the other hand, data structures with
 many duplicated strings will see a significant reduction in the size of the
-encoded form. Currently only strings longer than 3 characters will be deduped,
-however this may change in the future.
+encoded form. Currently only strings whose encoded form exceeds 3 bytes,
+including the tag and length prefix, are eligible for deduplication;
+this threshold may change in the future. Tracked strings that can be referenced
+remain separate, so deduplication preserves reference identity.
 
 =head3 protocol_version
 
-Specifies the version of the Sereal protocol to emit. Valid are integers
-between 1 and the current version. If not specified, the most recent protocol
-version will be used.
+Specifies the version of the Sereal protocol to emit. Valid values are
+integers from 1 through 6; the default is 6. Version 7 input is converted
+to the selected output version, including converting portable floating-point
+payloads to the legacy representation where necessary.
 
 Input tags that the chosen version lacks are rewritten where an equivalent
 exists: NEG_VARINT becomes ZIGZAG and v-strings lose their v-string magic
 below version 6, YES and NO become TRUE and FALSE below version 5, and
 CANONICAL_UNDEF becomes UNDEF below version 3. FLOAT_128 values cannot be
-merged into output below version 5.
+merged into output below version 5. Frozen objects require output version 2
+or later.
 
 =head3 checksum_policy, checksum_key, checksum_mode, checksum_key_v1, checksum_key_v2, checksum_key_v3
 
-These control how checksummed (protocol version 6) input documents are
+These control how checksummed (protocol version 6 or 7) input documents are
 authenticated. They accept the same values and follow the same defaults as
 L<Sereal::Decoder>, including its package defaults, the shared C<$Sereal::*>
 defaults, and the corresponding environment variables. With the default
@@ -154,45 +159,58 @@ The merged output carries no checksum.
 
 =head3 top_level_element
 
-This option specifies what objects will be used as top level container for merged documents. There are three available options:
+This option specifies what objects will be used as top level container for merged documents. The supported options are:
 
 =over 4
 
-SCALAR - not really a coninter. Mostly used for testing purposes.
+SCALAR - a single-document mode, mostly used for testing purposes.
+Append exactly one document before calling C<finish>.
 Exported as SRL_TOP_LEVEL_SCALAR.
 
 =back
 
 =over 4
 
-ARRAY - default option. The result of merging is eqvivalent to:
-
-    my @data = (...documents...);
-    my $encoded = encoder_sereal([ @data ]);
+ARRAY - the default. The merged document decodes to an array containing
+each appended document's root value.
 
 Exported as SRL_TOP_LEVEL_ARRAY.
 
 =back
 
+The exported C<SRL_TOP_LEVEL_HASH> constant is reserved; selecting it throws
+an exception because hash output is unsupported.
+
 =head1 INSTANCE METHODS
 
 =head2 append
 
-Merge provided Sereal document. If the document is invalid, the method throws
-exception. However, it's garanteed that the result of previos merging operation
-will not be affected.
+Merge the supplied Sereal document. If it cannot be merged, the method throws
+an exception and preserves the previously merged documents.
 
 =head2 append_all
 
-Same as C<append>, but expects ArrayRef as input. If ArrayRef contains invalid
-Sereal document an excetion is thrown. However, it's garanteed that
-C<Sereal::Merger> preserves consistent internal state. Merging operation can be
-continued. The index where merging failed to be obtained via
-C<elements_merged>.
+Call C<append> for each document in an array reference. If an element fails,
+earlier successful appends remain available and merging can continue.
+C<elements_merged> is a cumulative count: record it before C<append_all>,
+then subtract that value from the count after failure to obtain the
+zero-based index of the failing element in this batch.
 
 =head2 finish
 
-Finalize merging operation. The output of this function is valid Sereal document.
+Return the merged Sereal document without consuming the current state.
+Repeated calls return equivalent documents. In the default array mode,
+further C<append> calls are allowed.
+
+For output versions 2 through 6, an optional encoded header document
+supplies the output user-header value. It must be uncompressed and carry no
+checksum.
+Encode that document using the same C<protocol_version> as the merger
+(default 6), rather than the Encoder default of 7.
+
+The complete output header must fit in the merger's 1,024-byte reserved
+space. The serialized body of the supplied header document may therefore
+contain at most 1,016 bytes; larger headers raise an exception.
 
 =head2 elements_merged
 

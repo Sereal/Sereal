@@ -188,11 +188,11 @@ sub update_constants {
     foreach my $mod_suffix (qw(Encoder Decoder Merger Splitter Path)) {
         my %module_define = %define;
 
-        # These modules copy wire payloads while rewriting documents. Their
-        # constants must match the v6 ceiling in srl_reader_header.h; using the
-        # Encoder/Decoder maximum would advertise conversions they do not make.
+        # Merger reads v7 but emits at most v6, converting portable floats
+        # to legacy native payloads. Path and Splitter read the current
+        # protocol, and Splitter preserves that version in its chunks.
         $module_define{SRL_PROTOCOL_VERSION} = 6
-            unless $mod_suffix eq 'Encoder' || $mod_suffix eq 'Decoder';
+            if $mod_suffix eq 'Merger';
         my $defines =
             Data::Dumper->new( [ \%module_define ], ['*DEFINE'] )->Sortkeys(1)->Useqq(1)->Indent(1)
             ->Dump;

@@ -68,6 +68,10 @@ subtest "v7 LONG_DOUBLE uses its declaration during partial decode" => sub {
     is($spi->decode(), 0.5, 'decode declared LONG_DOUBLE');
     $spi->next();
     is($spi->decode(), 'after', 'step over declared LONG_DOUBLE');
+    $spi->set("=\xF3rl\x07\x00\x41\x24" . $native);
+    $spi->step_in;
+    ok(!eval { $spi->decode; 1 }, 'replacement cannot inherit a previous declaration');
+    like($@, qr/LONG_DOUBLE requires a declaration/, 'new declaration state is used');
 };
 
 subtest "UNDEF_DEADLY is an ordinary undef" => sub {
@@ -134,6 +138,11 @@ subtest "checksummed documents (protocol v6)" => sub {
     ok(!eval { Sereal::Path::Iterator->new($tampered, { checksum_key_v3 => $key, checksum_policy => 'die' }); 1 },
        'tampered document is rejected');
     like($@, qr/checksum verification failed/, 'with the checksum error');
+    ok(!eval { $spi->set($tampered); 1 }, 'failed authentication rejects replacement');
+    is_deeply($spi->decode, { b => 2 }, 'verified document and position survive failed replacement');
+    $doc = $tampered;
+    is_deeply($spi->decode, { b => 2 }, 'verified snapshot survives alteration of input scalar');
+    $doc = Sereal::Encoder->new({ checksum_key_v3 => $key })->encode([ 'a', { b => 2 } ]);
 
     my @warnings = warnings_of(sub {
         local $Sereal::DefaultKey;

@@ -1,6 +1,7 @@
 #!perl
 use strict;
 use warnings;
+use Config ();
 
 use Test::More;
 use Data::Dumper;
@@ -89,6 +90,17 @@ subtest "go to non existent indexes", sub {
     $spi->step_in();
     dies_ok(sub { $spi->array_goto(0) },  'expect array_goto to die on 0th index');
     dies_ok(sub { $spi->array_goto(-1) }, 'expect array_goto to die on -1th index');
+};
+
+subtest "wide indices do not wrap into the array" => sub {
+    plan skip_all => 'requires 64-bit IVs' unless $Config::Config{ivsize} >= 8;
+    my $it = Sereal::Path::Iterator->new(encode_sereal([10, 12]));
+    $it->step_in;
+    for my $index (4294967296, -4294967296) {
+        ok(!$it->array_exists($index), 'wide index misses');
+        ok(!eval { $it->array_goto($index); 1 }, 'wide goto rejected');
+        is($it->decode, 10, 'failed goto preserves position');
+    }
 };
 
 done_testing();

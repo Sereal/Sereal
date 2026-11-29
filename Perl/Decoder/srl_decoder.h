@@ -9,6 +9,31 @@
 typedef struct PTABLE * ptable_ptr;
 typedef struct srl_decoder srl_decoder_t;
 
+#ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
+/* The Path family embeds a decoder with private state. A globally loaded core
+ * Decoder must not interpose its entry points on this different layout. */
+#define srl_validate_header_version_pv_len srl_p_validate_header_version_pv_len
+#define srl_get_sereal_checksum            srl_p_get_sereal_checksum
+#define srl_validate_sereal_checksum       srl_p_validate_sereal_checksum
+#define srl_build_decoder_struct           srl_p_build_decoder_struct
+#define srl_decode_into                    srl_p_decode_into
+#define srl_decode_header_into             srl_p_decode_header_into
+#define srl_decode_all_into                srl_p_decode_all_into
+#define srl_decode_single_value            srl_p_decode_single_value
+#define srl_destroy_decoder                srl_p_destroy_decoder
+#define srl_clear_decoder_body_state       srl_p_clear_decoder_body_state
+#define srl_decoder_destructor_hook        srl_p_destructor_hook
+
+struct srl_partial_index {
+    UV owners;
+    srl_reader_char_ptr end;            /* full document, even during a bounded COPY */
+    ptable_ptr object_offsets;          /* tracked offset -> enclosing OBJECT */
+    ptable_ptr late_objects;            /* tracked offset -> later OBJECT wrapping a REFP */
+    int indexed;
+    int tie_regexp_state;               /* 0 unchecked, 1 lazy-safe, 2 needs eager Tie on old Perl */
+};
+#endif
+
 struct srl_decoder {
     srl_reader_buffer_t buf;
     srl_reader_buffer_ptr pbuf;
@@ -21,6 +46,9 @@ struct srl_decoder {
     UV max_string_length;               /* Configured maximum length of the string */
     UV max_uncompressed_size;           /* Configured maximum size for uncompressed data */
     ptable_ptr ref_seenhash;            /* ptr table for avoiding circular refs */
+#ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
+    struct srl_partial_index *partial_index; /* borrowed from the immutable Iterator document */
+#endif
     ptable_ptr ref_thawhash;            /* ptr table for tracking which objects need to be thawed.
                                            key: AV* from thaw args
                                            value: mortal AV, [ HV *class_stash, SV *ref, ... ]

@@ -52,4 +52,35 @@ subtest "reset document", sub {
     is($spi->decode(), 100, 'decode 100');
 };
 
+subtest "replace document after descending" => sub {
+    my $src = encode_sereal([100]);
+    my $it = Sereal::Path::Iterator->new($src);
+    $it->step_in;
+    $src = encode_sereal([200]);
+    is($it->decode, 100, 'retains snapshot of original scalar');
+    ok(!eval { $it->set('invalid'); 1 }, 'invalid replacement rejected');
+    is($it->decode, 100, 'failed set retains current position');
+    for (1 .. 3) {
+        $it->set($src);
+        is($it->stack_depth, 0, 'successful set starts at root');
+        is_deeply($it->decode, [200], 'replacement decoded');
+    }
+};
+
+subtest "navigation requires a document" => sub {
+    my $it = Sereal::Path::Iterator->new;
+    ok($it->eof, 'empty iterator starts at EOF');
+    for my $method (qw(reset next rewind step_in step_out decode info stack_index stack_length hash_key disjoin unite)) {
+        ok(!eval { $it->$method(); 1 }, "$method rejects an empty iterator");
+        like($@, qr/No document set/, "$method reports missing document");
+    }
+    $it->set(encode_sereal([42]));
+    $it->step_in;
+    ok(!eval { $it->unite; 1 }, 'unite requires a disjoin boundary');
+    is($it->decode, 42, 'failed unite preserves position');
+    $it->disjoin;
+    $it->unite;
+    is($it->decode, 42, 'unite restores disjoint position');
+};
+
 done_testing();

@@ -122,4 +122,31 @@ subtest "truncated input" => sub {
     }
 };
 
+{
+    my $doc = Header(6) . chr(SRL_HDR_ARRAYREF_LOW + 2) . chr(SRL_HDR_SHORT_BINARY_LOW + 3)
+            . 'Foo' . chr(SRL_HDR_OBJECT) . chr(SRL_HDR_COPY) . chr(2) . chr(SRL_HDR_ARRAYREF_LOW);
+    my $result = decode_sereal(merge_docs({}, $doc));
+    isa_ok($result->[0][1], 'Foo');
+    is_deeply($result->[0][1], bless([], 'Foo'), 'object with COPY classname retains its payload');
+
+    {
+        no warnings 'once';
+        local *Foo::THAW = sub { my ($class, $format, @args) = @_; return bless [ @args ], $class };
+        my $doc = Header(6) . chr(SRL_HDR_ARRAYREF_LOW + 2) . chr(SRL_HDR_SHORT_BINARY_LOW + 3)
+                . 'Foo' . chr(SRL_HDR_OBJECT_FREEZE) . chr(SRL_HDR_COPY) . chr(2)
+                . chr(SRL_HDR_REFN) . chr(SRL_HDR_ARRAY) . chr(1) . chr(7);
+        my $result = decode_sereal(merge_docs({}, $doc));
+        isa_ok($result->[0][1], 'Foo');
+        is_deeply($result->[0][1], bless([7], 'Foo'), 'THAW receives the frozen payload');
+    }
+
+    my $frozen = Header(6) . chr(SRL_HDR_OBJECT_FREEZE) . chr(SRL_HDR_SHORT_BINARY_LOW + 3)
+               . 'Foo' . chr(SRL_HDR_ARRAYREF_LOW);
+    ok(!eval { merge_docs({ protocol_version => 1 }, $frozen); 1 }, 'v1 rejects frozen objects');
+    like($@, qr/OBJECT_FREEZE requires protocol version 2/, 'explains output version restriction');
+
+    my $pad = Header(6) . chr(SRL_HDR_PAD | SRL_HDR_TRACK_FLAG) . chr(1);
+    is_deeply(decode_sereal(merge_docs({}, $pad)), [ 1 ], 'tracked PAD advances to the next value');
+}
+
 done_testing();
