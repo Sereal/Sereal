@@ -764,6 +764,9 @@ srl_iterator_rewind(pTHX_ srl_iterator_t *iter, UV n)
         srl_stack_pop_nocheck(stack);
     }
 
+    /* The popped child's REFP/ALIAS/OBJECT resume offset no longer applies */
+    /* once the current level restarts at its first element. */
+    iter->stack.ptr->end = 0;
     iter->stack.ptr->idx = 0;
     iter->buf.pos = iter->buf.body_pos + iter->stack.ptr->first;
 

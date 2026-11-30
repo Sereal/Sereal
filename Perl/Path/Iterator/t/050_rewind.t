@@ -61,4 +61,20 @@ subtest "rewind with step out", sub {
     is($spi->decode(), 100, 'decode 100');
 };
 
+subtest "rewind out of REFP then step over a nested container", sub {
+    my $a = [ 100 ];
+    my $spi = Sereal::Path::Iterator->new(encode_sereal(
+        [ $a, [ $a, [ 200 ], [ 300 ] ] ],
+    ));
+
+    $spi->step_in();
+    $spi->next();
+    $spi->step_in();    # inner array, idx 0 is a REFP to $a
+    $spi->step_in();    # follow the REFP into $a
+
+    lives_ok(sub { $spi->rewind(1) }, 'expect rewind to live');
+    lives_ok(sub { $spi->array_goto(2) }, 'expect array_goto to live');
+    is_deeply($spi->decode(), [ 300 ], 'decode [ 300 ]');
+};
+
 done_testing();

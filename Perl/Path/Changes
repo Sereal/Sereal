@@ -23,6 +23,8 @@ Unreleased
     libraries, preventing symbol interposition across different layouts
   * preserve bare regexps on older Perl by eagerly decoding affected Tie
     views; keep ordinary regexp references lazy and cache the document scan
+  * clear a stale shared-reference offset on rewind so union queries visit
+    every item after a REFP
 
 6.000_001
   * treat UNDEF_DEADLY (EXTEND 0xff) as ordinary undef when reading or
