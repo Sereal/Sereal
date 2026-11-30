@@ -25,6 +25,7 @@ Unreleased
     views; keep ordinary regexp references lazy and cache the document scan
   * clear a stale shared-reference offset on rewind so union queries visit
     every item after a REFP
+  * accept whitespace around indexes in array union lists such as $[0, 2]
 
 6.000_001
   * treat UNDEF_DEADLY (EXTEND 0xff) as ordinary undef when reading or

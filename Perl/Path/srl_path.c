@@ -387,7 +387,13 @@ srl_parse_array_list(pTHX_ srl_path_t *path, int expr_idx, SV *route,
                    (int) list_len, list, srl_iterator_stack_length(aTHX_ iter), depth);
 
     while (next_item_in_list(list, list_len, &item, &item_len)) {
-        if (!parse_index(item, item_len, &idx)) continue;
+        /* allow whitespace around indexes, e.g. [0, 2] */
+        const char *num = item;
+        STRLEN num_len = item_len;
+        while (num_len && isSPACE(*num)) { num++; num_len--; }
+        while (num_len && isSPACE(num[num_len - 1])) num_len--;
+
+        if (!parse_index(num, num_len, &idx)) continue;
         SRL_PATH_TRACE("scan for item=%d in array at depth=%"IVdf,
                        idx, srl_iterator_stack_depth(aTHX_ iter));
 
