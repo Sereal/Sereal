@@ -85,6 +85,14 @@ for my $distribution (qw(Path Merger Splitter)) {
 
     # Exercise incremental recursion as well as the first parallel build.
     run( @make, "-j$jobs" );
+
+    if ( $distribution eq 'Path' ) {
+
+        # A direct Tie build after the parent's must retarget Iterator.
+        chdir 'Tie' or die "Cannot enter Tie after the parent build: $!";
+        run( $^X, 'Makefile.PL' );
+        build_and_test();
+    }
 }
 
 chdir $original or die "Cannot return to $original: $!";
