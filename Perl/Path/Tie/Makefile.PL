@@ -22,18 +22,10 @@ if ($in_source_repo) {
 # A direct build from Tie/ still needs Iterator's generated source links
 # and Makefile before its own compilation can start in parallel. Path's
 # Makefile.PL configures Iterator into Path's blib first; a later direct
-# Tie build must retarget Iterator to Tie's blib, or Tie's tests cannot
-# load Sereal::Path::Iterator.
-sub iterator_targets_tie {
-    open my $fh, '<', '../Iterator/Makefile' or return 0;
-    while (<$fh>) {
-        return 1 if m{^INST_LIB\s*=\s*\.\./Tie/blib/lib\s*$};
-    }
-    return 0;
-}
-
+# Tie configuration must refresh both destinations and the current Perl
+# and environment settings. Ordinary make runs remain incremental.
 my $configured_by_path = do { no warnings 'once'; @ExtUtils::MakeMaker::Parent };
-if ( $configured_by_path ? !-f '../Iterator/Makefile' : !iterator_targets_tie() ) {
+if ( !$configured_by_path || !-f '../Iterator/Makefile' ) {
     my $directory = getcwd();
     chdir '../Iterator' or die "Cannot enter Iterator: $!";
     my $status = system( $^X, 'Makefile.PL',
@@ -100,8 +92,8 @@ inc::Sereal::BuildTools::WriteMakefile(
     OPTIMIZE      => inc::Sereal::BuildTools::build_optimize(),
     OBJECT        => $objects,
     depend        => {
-        '$(BASEEXT)$(OBJ_EXT)' => join(' ', glob('*.h')),
+        '$(BASEEXT)$(OBJ_EXT)' => join( ' ', glob('*.h') ),
     },
-    test          => { TESTS => "t/*.t t/*/*/*.t" },
-    DIR           => $subdirs,
+    test => { TESTS => "t/*.t t/*/*/*.t" },
+    DIR  => $subdirs,
 );
