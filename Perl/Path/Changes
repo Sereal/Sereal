@@ -27,6 +27,7 @@ Unreleased
     every item after a REFP
   * accept whitespace around indexes in array union lists such as $[0, 2]
   * retarget a stale Iterator build to Tie's blib for standalone Tie builds
+    and refresh its XS destination and environment settings on reconfiguration
 
 6.000_001
   * treat UNDEF_DEADLY (EXTEND 0xff) as ordinary undef when reading or

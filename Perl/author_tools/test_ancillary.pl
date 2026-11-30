@@ -71,6 +71,30 @@ for my $distribution (qw(Path Merger Splitter)) {
         chdir "$distname/Tie" or die "Cannot enter standalone Tie: $!";
         run( $^X, 'Makefile.PL' );
         build_and_test();
+
+        # Reconfiguring standalone must refresh Iterator's build settings.
+        {
+            local $ENV{DEBUG} = 5;
+            run( $^X, 'Makefile.PL' );
+            for my $file ( 'Makefile', '../Iterator/Makefile' ) {
+                open my $fh, '<', $file or die "Cannot read $file: $!";
+                my ($defines) = grep { /^DEFINE\s*=/ } <$fh>;
+                close $fh or die "Cannot close $file: $!";
+                die "$file did not adopt DEBUG=5\n"
+                    unless defined $defines && $defines =~ /(?:^|\s)-DDEBUG=5(?:\s|$)/;
+            }
+        }
+
+        # A matching Perl-module destination can conceal a stale XS path.
+        chdir '../Iterator' or die "Cannot enter Iterator: $!";
+        run( $^X, 'Makefile.PL', 'INST_LIB=../Tie/blib/lib', 'INST_ARCHLIB=blib/arch' );
+        chdir '../Tie' or die "Cannot return to Tie: $!";
+        File::Path::remove_tree('blib');
+        run( $^X, 'Makefile.PL' );
+        build_and_test();
+        my $iterator_xs = "blib/arch/auto/Sereal/Path/Iterator/Iterator.$Config{dlext}";
+        die "Iterator XS library was not installed into Tie's blib: $iterator_xs\n"
+            unless -f $iterator_xs;
         chdir $workspace or die "Cannot return to $workspace: $!";
 
         # A second extraction gives the parent a genuinely clean build.
