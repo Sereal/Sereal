@@ -212,4 +212,23 @@ foreach (@data) {
     }
 }
 
+# union items after a shared reference (REFP): rewinding out of the
+# referenced container must not leave a stale resume offset behind
+{
+    my $h = { x => 1 };
+    my $hash_doc = encode_sereal(
+        [ $h, { a => $h, c => { y => 1 }, d => { x => 2 } } ],
+        { canonical => 1 },
+    );
+    my $array_doc = encode_sereal(
+        [ $h, [ $h, { y => 1 }, { x => 2 } ] ],
+        { canonical => 1 },
+    );
+
+    is_deeply([ Sereal::Path->new($hash_doc)->values('$[1][a,d].x') ], [ 1, 2 ],
+              'hash union over a shared reference');
+    is_deeply([ Sereal::Path->new($array_doc)->values('$[1][0,2].x') ], [ 1, 2 ],
+              'array union over a shared reference');
+}
+
 done_testing();
