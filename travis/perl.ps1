@@ -23,6 +23,18 @@ Run-Command 'perl' @('-V')
 Run-Command 'cpanm' @('--notest', 'Test::Deep', 'Test::Differences',
     'Test::Exception', 'Test::LongString', 'Test::Warn')
 
+# Check the trace definitions with the native MSVC preprocessor as well as
+# the compiler used by Perl. Syntax-only fixtures require no SDK headers.
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$visualStudio = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
+if ($LASTEXITCODE -ne 0 -or !$visualStudio) {
+    throw 'Could not locate the MSVC tools for trace syntax checks'
+}
+$toolVersion = (Get-Content (Join-Path $visualStudio 'VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt')).Trim()
+$env:SEREAL_TRACE_MSVC = Join-Path $visualStudio "VC/Tools/MSVC/$toolVersion/bin/Hostx64/x64/cl.exe"
+Run-Command 'perl' @('Perl/author_tools/test_ancillary_trace.t')
+Run-Command 'perl' @('Perl/author_tools/test_csnappy.t')
+
 $make = (& perl -MConfig -e 'print $Config{make}').Trim()
 if ($LASTEXITCODE -ne 0 -or !$make) {
     throw 'Could not determine the make command for this Perl'

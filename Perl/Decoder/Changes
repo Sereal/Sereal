@@ -11,6 +11,10 @@ Revision history for Perl extension Sereal-Decoder
 ****************************************************************
 
 Unreleased
+    * Compare bundled Snappy literal lengths as unsigned values so large
+      lengths are checked against the available input correctly (PR #100).
+    * Use the configured archiver for bundled Zstd, including configure-time
+      AR settings and recursive make command-line overrides (PR #288).
     * Finalize object blessings and weak references in the internal
       single-value decoding helper used by Sereal::Path::Iterator.
     * Preserve shared build overrides during nested MakeMaker

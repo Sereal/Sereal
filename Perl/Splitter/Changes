@@ -1,6 +1,7 @@
 Revision history for Perl extension Sereal-Splitter
 
 Unreleased
+  * use standard variadic trace macros accepted by MSVC (PR #172)
   * support protocol 7 input, including portable floats, declarations and
     compressed chunks; test against Encoder/Decoder 7.009
   * require Perl 5.14 to match the shared reader

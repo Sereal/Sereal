@@ -225,12 +225,12 @@ jobs:
           sudo cloud-init status --wait
           sudo dpkg --add-architecture i386
           # The Noble runner's deb822 sources may list only amd64. Add i386
-          # there too so apt can find libcrypt-dev:i386. Use a signed Ubuntu
-          # mirror whose DNS is separate from the runner's Ubuntu mirrors.
+          # there too so apt can find libcrypt-dev:i386. Use Ubuntu's primary
+          # archive directly instead of depending on a third-party mirror.
           sudo sed -i 's/^Architectures: amd64$/Architectures: amd64 i386/' /etc/apt/sources.list.d/ubuntu.sources
-          sudo sed -i 's|^URIs: mirror+file:/etc/apt/apt-mirrors.txt$|URIs: https://mirrors.edge.kernel.org/ubuntu|' /etc/apt/sources.list.d/ubuntu.sources
+          sudo sed -i 's|^URIs: mirror+file:/etc/apt/apt-mirrors.txt$|URIs: https://archive.ubuntu.com/ubuntu|' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get update -o Acquire::Retries=3 -o APT::Update::Error-Mode=any
-          grep -q '^URIs: https://mirrors.edge.kernel.org/ubuntu$' /etc/apt/sources.list.d/ubuntu.sources
+          grep -q '^URIs: https://archive.ubuntu.com/ubuntu$' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
             gcc-multilib libc6-dev-i386 libcrypt-dev:i386
           cpanm --notest App::perlbrew Devel::PatchPerl
@@ -354,11 +354,25 @@ jobs:
         run: ./travis/perl.sh
       - name: Test ancillary source and packaged builds in parallel
         run: perl Perl/author_tools/test_ancillary.pl --jobs 8 --report "$RUNNER_TEMP/ancillary-corpus.json"
+      - name: Test Path with tracing enabled
+        if: matrix.perl == '5.36.3' && matrix.perl-threaded
+        env:
+          DEBUG: '5'
+        run: |
+          export PERL5LIB="$PWD/Perl/Decoder/blib/lib:$PWD/Perl/Decoder/blib/arch:$PWD/Perl/Encoder/blib/lib:$PWD/Perl/Encoder/blib/arch"
+          cd Perl/Path
+          make clean > "$RUNNER_TEMP/path-trace.log" 2>&1
+          perl Makefile.PL >> "$RUNNER_TEMP/path-trace.log" 2>&1
+          make -j8 >> "$RUNNER_TEMP/path-trace.log" 2>&1
+          make test >> "$RUNNER_TEMP/path-trace.log" 2>&1
       - name: Show reproducible corpus failures
         if: failure()
         run: |
           if test -f "$RUNNER_TEMP/ancillary-corpus.json"; then
             cat "$RUNNER_TEMP/ancillary-corpus.json"
+          fi
+          if test -f "$RUNNER_TEMP/path-trace.log"; then
+            tail -n 200 "$RUNNER_TEMP/path-trace.log"
           fi
 
   perl-tooling:
@@ -377,6 +391,8 @@ jobs:
         run: |
           prove -v cpantesters/t/*.t
           perl author_tools/test_zstd_build.t
+          perl author_tools/test_csnappy.t
+          perl author_tools/test_ancillary_trace.t
 
   perl-release-checks:
     name: Perl release checks

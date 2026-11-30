@@ -14,8 +14,8 @@ extern "C" {
 
 #include <stdlib.h>
 
-/*#define SRL_SPLITTER_TRACE(msg, args...) warn((msg), args) */
-#define SRL_SPLITTER_TRACE(msg, args...)
+/*#define SRL_SPLITTER_TRACE(...) warn(__VA_ARGS__) */
+#define SRL_SPLITTER_TRACE(...)
 
 #if !defined(HAVE_CSNAPPY)
 # include "snappy/csnappy_decompress.c"

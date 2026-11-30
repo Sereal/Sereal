@@ -1,6 +1,7 @@
 Revision history for Perl extension Sereal-Merger
 
 Unreleased
+  * use standard variadic trace macros accepted by MSVC
   * test against Encoder/Decoder 7.009; require Perl 5.14 to match the
     shared reader; keep default and maximum output protocol at 6
   * preserve the final byte in v1 output and make finish() repeatable;

@@ -25,10 +25,13 @@
 } STMT_END
 
 #ifdef TRACE_STACK
-#   define SRL_STACK_TRACE(msg, args...)                                      \
-        fprintf(stderr, "%s:%d:%s(): "msg"\n", __FILE__, __LINE__, __func__, args)
+#   define SRL_STACK_TRACE(...) STMT_START {                                 \
+        fprintf(stderr, "%s:%d:%s(): ", __FILE__, __LINE__, __func__);          \
+        fprintf(stderr, __VA_ARGS__);                                        \
+        fputc('\n', stderr);                                                 \
+    } STMT_END
 #else
-#   define SRL_STACK_TRACE(msg, args...)
+#   define SRL_STACK_TRACE(...)
 #endif
 
 #define SRL_STACK_SIZE(stack)  (((stack)->end - (stack)->begin) + 1)
