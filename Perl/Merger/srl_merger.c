@@ -61,8 +61,8 @@ extern "C" {
                                          ? srl_init_tracked_offsets(aTHX_ mrg)            \
                                          : (mrg)->tracked_offsets)
 
-/*#define SRL_MERGER_TRACE(msg, args...) warn((msg), args) */
-#define SRL_MERGER_TRACE(msg, args...)
+/*#define SRL_MERGER_TRACE(...) warn(__VA_ARGS__) */
+#define SRL_MERGER_TRACE(...)
 
 #define SRL_REPORT_CURRENT_TAG(mrg, tag) STMT_START {                \
     SRL_MERGER_TRACE(                                                \

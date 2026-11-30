@@ -11,6 +11,8 @@ Revision history for Perl extension Sereal-Encoder
 ****************************************************************
 
 Unreleased
+    * Use the configured archiver for bundled Zstd, including configure-time
+      AR settings and recursive make command-line overrides (PR #288).
     * Preserve shared build overrides during nested MakeMaker
       configuration, fixing ancillary parallel bundled builds.
 

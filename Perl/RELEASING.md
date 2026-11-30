@@ -86,6 +86,14 @@ After publication, review the new version's non-pass reports with the same
 collector. Keep the local platform matrix and report-review records together:
 neither one substitutes for the other.
 
+## Bundled Zstd builds
+
+For cross-compilation, bundled Zstd defaults to the selected Perl's
+`Config{ar}`. Set `AR` while running `perl Makefile.PL`, or pass `AR=...`
+to that command, to select a different archiver at configuration time.
+At build time use `make AR=...` so the override reaches recursive builds.
+A direct make in the bundled Zstd directory also honors environment `AR`.
+
 ## Ancillary distributions
 
 Before releasing Path, Merger or Splitter, use a fresh checkout and build

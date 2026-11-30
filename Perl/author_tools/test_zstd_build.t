@@ -89,7 +89,7 @@ $tools =~ s/(['\\])/\\$1/g;
 write_file(
     "$work/Makefile.PL",
     "use ExtUtils::MakeMaker;\nrequire '$tools';\n"
-        . "WriteMakefile(NAME => 'Sereal::ZstdBuildTest', VERSION => '0.001', "
+        . "inc::Sereal::BuildTools::WriteMakefile(NAME => 'Sereal::ZstdBuildTest', VERSION => '0.001', LICENSE => 'perl', "
         . q{DIR => ['zstd', 'other'], PM => {}, OBJECT => 'zstd/libzstd$(OBJ_EXT)', LD => }
         . "'$^X $work/check-archive.pl');\n"
 );
@@ -214,5 +214,59 @@ like(
 );
 ok( run_logged( $make, '-j8' ), 'nested parallel build succeeds without a prebuilt archive' );
 ok( -f 'child/linked',          'nested child links after building its archive' );
+
+# Exercise archiver selection through the real parent MakeMaker rules.
+chdir $work or die $!;
+for my $name (qw(configured command)) {
+    write_file(
+        "$work/$name-ar.pl",
+        "use strict; use warnings;\n"
+            . "open my \$log, '>>', '$work/selected-ar.log' or die \$!;\n"
+            . "print {\$log} '$name' . qq(\\n); close \$log or die \$!;\n"
+            . "exec 'ar', \@ARGV; die \$!;\n"
+    );
+}
+{
+    local $ENV{AR} = "$^X $work/configured-ar.pl";
+    ok( run_logged( $^X, 'Makefile.PL' ), 'configure parent and child with environment AR' );
+}
+write_file( 'zstd/member.o', "archive member after cleanup\n" );
+utime time - 20, time - 20, 'zstd/common/member.c' or die $!;
+utime time - 10, time - 10, 'zstd/member.o'        or die $!;
+ok( run_logged( $make, '-j8' ), 'recursive build uses configured archiver without environment AR' );
+is( read_file('selected-ar.log'), "configured\n", 'configured wrapper actually ran' );
+unlink 'zstd/libzstd.o' or die $!;
+ok(
+    run_logged( $make, '-j8', "AR=$^X $work/command-ar.pl" ),
+    'make command-line AR overrides configured archiver recursively'
+);
+is( read_file('selected-ar.log'), "configured\ncommand\n", 'command-line wrapper actually ran' );
+{
+    local $ENV{AR} = "$^X $work/configured-ar.pl";
+    ok(
+        run_logged( $^X, 'Makefile.PL', "AR=$^X $work/command-ar.pl" ),
+        'configure command-line AR overrides environment AR'
+    );
+}
+unlink 'zstd/libzstd.o' or die $!;
+ok( run_logged( $make, '-j8' ), 'configured parent forwards its command-line selection to child' );
+is(
+    read_file('selected-ar.log'), "configured\ncommand\ncommand\n",
+    'parent-selected wrapper actually ran'
+);
+{
+    local $ENV{AR} = "$^X $work/configured-ar.pl";
+    unlink 'zstd/libzstd.o' or die $!;
+    ok( run_logged( $make, '-C', 'zstd' ), 'direct child make honors environment AR' );
+    unlink 'zstd/libzstd.o' or die $!;
+    ok(
+        run_logged( $make, '-C', 'zstd', "AR=$^X $work/command-ar.pl" ),
+        'direct child command-line AR overrides environment'
+    );
+}
+is(
+    read_file('selected-ar.log'), "configured\ncommand\ncommand\nconfigured\ncommand\n",
+    'direct child archiver precedence is correct'
+);
 chdir $original_dir or die $!;
 done_testing;

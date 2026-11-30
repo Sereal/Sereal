@@ -57,10 +57,13 @@ extern "C" {
 #include "srl_reader_error.h"
 
 #ifdef TRACE_SRL_PATH
-#   define SRL_PATH_TRACE(msg, args...) \
-        fprintf(stderr, "%s:%d:%s(): "msg"\n", __FILE__, __LINE__, __func__, ## args)
+#   define SRL_PATH_TRACE(...) STMT_START {                                  \
+        fprintf(stderr, "%s:%d:%s(): ", __FILE__, __LINE__, __func__);          \
+        fprintf(stderr, __VA_ARGS__);                                        \
+        fputc('\n', stderr);                                                 \
+    } STMT_END
 #else
-#   define SRL_PATH_TRACE(msg, args...)
+#   define SRL_PATH_TRACE(...)
 #endif
 
 #define CLEAR_RESULTS(p) STMT_START {   \
@@ -93,7 +96,7 @@ SRL_STATIC_INLINE int parse_index(const char *str, STRLEN len, int *out);
 SRL_STATIC_INLINE int * is_range(const char *str, STRLEN len, int *out);
 SRL_STATIC_INLINE int next_item_in_list(const char *list, STRLEN list_len,
                                         const char **item_out, STRLEN *item_len_out);
-SRL_STATIC_INLINE void print_route(SV *route, const char *str);
+SRL_STATIC_INLINE void print_route(pTHX_ SV *route, const char *str);
 
 srl_path_t *
 srl_build_path_struct(pTHX_ HV *opt)
@@ -198,7 +201,7 @@ srl_parse_next(pTHX_ srl_path_t *path, int expr_idx, SV *route)
     if (srl_iterator_eof(aTHX_ iter)) return;
     if (expr_idx > av_len(path->expr)) { /* scaned entiry expr */
         SV *res;
-        print_route(route, "to decode");
+        print_route(aTHX_ route, "to decode");
         res = srl_iterator_decode(aTHX_ iter);
         SvREFCNT_inc(res);
         av_push(path->results, res); /* TODO store route if needed */
@@ -475,7 +478,7 @@ run_until(pTHX_ srl_path_t *path, UV expected_depth, U32 expected_idx)
 
     idx = srl_iterator_stack_index(aTHX_ iter);
     if (expected_idx < idx) {
-        croak("run_until: expected_idx < idx (%"UVuf" < %"IVdf")", (UV)expected_idx, idx);
+        croak("run_until: expected_idx < idx (%"UVuf" < %u)", (UV)expected_idx, idx);
     }
 
     srl_iterator_next(aTHX_ iter, expected_idx - idx);
@@ -567,7 +570,7 @@ next_item_in_list(const char *list, STRLEN list_len, const char **item_out, STRL
 }
 
 SRL_STATIC_INLINE void
-print_route(SV *route, const char *str)
+print_route(pTHX_ SV *route, const char *str)
 {
 #ifdef TRACE_SRL_PATH
     STRLEN len;

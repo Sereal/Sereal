@@ -17,6 +17,8 @@ from the the Encoder and Decoder changelogs:
 ****************************************************************
 
 Unreleased
+    * Fix a bundled Snappy signed/unsigned length comparison and Zstd
+      archiver selection for cross-compilation.
     * Fix nested ancillary builds and finalization of partially decoded
       objects used by Sereal::Path::Iterator.
     * Add ancillary source, distribution and core-corpus CI checks.

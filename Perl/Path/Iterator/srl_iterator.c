@@ -118,20 +118,18 @@ extern "C" {
 #define SRL_ITER_ERRORf3(fmt, var1, var2, var3) croak(SRL_ITER_BASE_ERROR_FORMAT fmt,  SRL_ITER_BASE_ERROR_ARGS, (var1), (var2), (var3))
 
 #ifdef TRACE_ITERATOR
-#   define SRL_ITER_TRACE(msg, args...) STMT_START {                                \
-        fprintf(                                                                    \
-            stderr,                                                                 \
-            "%s%s:%d:%s(): "msg"\n",                                                \
-            srl_debug_tabulator(iter),                                              \
-            __FILE__, __LINE__, __func__, ## args                                   \
-        );                                                                          \
+#   define SRL_ITER_TRACE(...) STMT_START {                                      \
+        fprintf(stderr, "%s%s:%d:%s(): ", srl_debug_tabulator(iter),                \
+                __FILE__, __LINE__, __func__);                                    \
+        fprintf(stderr, __VA_ARGS__);                                            \
+        fputc('\n', stderr);                                                     \
     } STMT_END
 
-#   define SRL_ITER_TRACE_WITH_POSITION(msg, args...) STMT_START {                  \
-        SRL_ITER_TRACE(                                                             \
-            "%s"msg" (ofs %"UVuf" body_ofs %"UVuf")",                               \
-            srl_debug_tabulator(iter),                                              \
-            ## args,                                                                \
+#   define SRL_ITER_TRACE_WITH_POSITION(...) STMT_START {                       \
+        fprintf(stderr, "%s%s:%d:%s(): %s", srl_debug_tabulator(iter),              \
+                __FILE__, __LINE__, __func__, srl_debug_tabulator(iter));          \
+        fprintf(stderr, __VA_ARGS__);                                            \
+        fprintf(stderr, " (ofs %"UVuf" body_ofs %"UVuf")\n",                     \
             (UV) SRL_RDR_POS_OFS((iter)->pbuf),                                     \
             (UV) SRL_RDR_BODY_POS_OFS((iter)->pbuf)                                 \
         );                                                                          \
@@ -169,8 +167,8 @@ extern "C" {
         }                                                                           \
     } STMT_END
 #else
-#   define SRL_ITER_TRACE(msg, args...)
-#   define SRL_ITER_TRACE_WITH_POSITION(msg, args...)
+#   define SRL_ITER_TRACE(...)
+#   define SRL_ITER_TRACE_WITH_POSITION(...)
 #   define SRL_ITER_REPORT_TAG(iter, tag)
 #   define SRL_ITER_REPORT_STACK_STATE(iter)
 #endif
@@ -236,7 +234,7 @@ SRL_STATIC_INLINE UV   srl_iterator_read_alias(pTHX_ srl_iterator_t *iter, int *
 UV srl_iterator_eof(pTHX_ srl_iterator_t *iter)     { return !iter->document || SRL_RDR_DONE(iter->pbuf); }
 
 SRL_STATIC_INLINE const char *
-srl_debug_tabulator(pTHX_ srl_iterator_t *iter)
+srl_debug_tabulator(srl_iterator_t *iter)
 {
     int i = 0;
     static char buf[1024];
@@ -807,11 +805,11 @@ srl_iterator_array_exists(pTHX_ srl_iterator_t *iter, IV idx)
 
     SRL_ITER_ASSERT_STACK(iter);
     /* SRL_ITER_ASSERT_ARRAY_ON_STACK(iter); */ /* do not require array to be on stack */
-    SRL_ITER_TRACE_WITH_POSITION("idx=%d", idx);
+    SRL_ITER_TRACE_WITH_POSITION("idx=%"IVdf, idx);
 
     nidx = idx < 0 ? idx + (IV) length : idx;
     if (nidx < 0 || (UV)nidx >= length) {
-        SRL_ITER_TRACE("Index is out of range, idx=%d nidx=%d length=%u", idx, nidx, length);
+        SRL_ITER_TRACE("Index is out of range, idx=%"IVdf" nidx=%"IVdf" length=%u", idx, nidx, length);
         return SRL_ITER_NOT_FOUND;
     }
 

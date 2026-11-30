@@ -34,6 +34,7 @@ else {
     push @source_files, @S_files;
 }
 my $is_gcc = ( $Config{cc} =~ /gcc/ || $Config{gccversion} );
+my $ar     = defined $ENV{AR} && length $ENV{AR} ? $ENV{AR} : ( $Config{ar} || 'ar' );
 my @targets;
 my @o_files;
 foreach my $source_file (@source_files) {
@@ -74,7 +75,9 @@ CPPFLAGS+= -I. -I./common -DXXH_NAMESPACE=ZSTD_
 CFLAGS  ?= -O3
 CFLAGS  += } . $zstd_cflags . q{
 CFLAGS  += $(MOREFLAGS)
-AR       = ar
+ifneq ($(filter default undefined,$(origin AR)),)
+AR       = } . $ar . q{
+endif
 ARFLAGS  = rcs
 RM       = } . qq{"$^X" -MExtUtils::Command -e rm_f --} . q{
 

@@ -12,8 +12,15 @@ cpanm Test::Warn
 # Exclude Test::MemoryGrowth on Perl 5.30, including dependency self-tests.
 if [[ "${SEREAL_CI_SKIP_MEMORY_GROWTH:-0}" != 1 ]] &&
     perl -e 'exit($] >= 5.030 && $] < 5.031 ? 1 : 0)'; then
-    cpanm Test::MemoryGrowth
+    # Its five-call counter self-test can mistake ordinary allocator
+    # expansion for growth on older threaded Perls. Install the helper
+    # without its self-tests; Sereal's memory-growth regression runs below.
+    cpanm --verbose --notest Test::MemoryGrowth
+    perl -MTest::MemoryGrowth -e 1
 fi
+
+perl Perl/author_tools/test_csnappy.t
+perl Perl/author_tools/test_ancillary_trace.t
 
 pushd Perl/Decoder
 perl Makefile.PL

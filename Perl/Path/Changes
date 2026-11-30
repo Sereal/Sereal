@@ -1,6 +1,8 @@
 Revision history for Perl extension Sereal-Path
 
 Unreleased
+  * use standard variadic trace macros, including format-only calls,
+    without evaluating disabled trace arguments
   * support protocol 7 input with Encoder/Decoder 7.009 test coverage;
     require Perl 5.14, matching the shared reader
   * fix parallel bundled builds of Path, Iterator and Tie, including

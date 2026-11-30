@@ -267,7 +267,12 @@ sub WriteMakefile {
     require ExtUtils::MakeMaker;
 
     #Original by Alexandr Ciornii, modified by Yves Orton
-    my %params       = @_;
+    my %params = @_;
+
+    # At build time use make AR=...; MakeMaker's normal AR assignment
+    # takes precedence over an environment value supplied only to make.
+    $params{AR} = $ENV{AR}
+        if !exists $params{AR} && defined $ENV{AR} && length $ENV{AR};
     my $eumm_version = $ExtUtils::MakeMaker::VERSION;
     $eumm_version = eval $eumm_version;
     die "EXTRA_META is deprecated" if exists $params{EXTRA_META};
@@ -341,7 +346,7 @@ sub _postamble {
     # Let the child make check its source dependencies on every build.
     $text .= <<'MAKE_FRAG' if grep { $_ eq 'zstd' } @{ $self->{DIR} || [] };
 zstd/libzstd$(OBJ_EXT): zstd/Makefile FORCE
-	cd zstd && $(MAKE) all
+	cd zstd && $(MAKE) all "AR=$(AR)"
 MAKE_FRAG
     return $text;
 }
