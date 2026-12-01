@@ -23,6 +23,9 @@ Revision history for Perl extension Sereal-Encoder
       AR settings and recursive make command-line overrides (PR #288).
     * Preserve shared build overrides during nested MakeMaker
       configuration, fixing ancillary parallel bundled builds.
+    * Use Test::More and Test2 for string comparison and warning checks.
+      Keep Test::Deep as an optional additional comparison and remove
+      unused Test::Differences and Test::LongString prerequisites.
 
 7.009
     * Fix string deduplication builds on threaded Perl 5.14 and 5.16.

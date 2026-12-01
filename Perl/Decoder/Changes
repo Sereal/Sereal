@@ -29,6 +29,8 @@ Revision history for Perl extension Sereal-Decoder
       single-value decoding helper used by Sereal::Path::Iterator.
     * Preserve shared build overrides during nested MakeMaker
       configuration, fixing ancillary parallel bundled builds.
+    * Use Test2 for warning checks and remove unused external test
+      helper prerequisites.
 
 7.009
     * Make the Zstd re-entrancy test independent of hash order and

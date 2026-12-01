@@ -6,7 +6,6 @@ use warnings;
 use Data::Dumper;
 use File::Spec;
 use Test::More;
-use Test::LongString;
 
 use Exporter;
 our @ISA         = qw(Exporter);
@@ -104,7 +103,7 @@ sub run_bulk_tests {
 
                 my $struct_dd = Data::Dumper->new( [$struct] )->Sortkeys(1)->Dump();
                 my $undump_dd = Data::Dumper->new( [$undump] )->Sortkeys(1)->Dump();
-                $ok = is_string( $undump_dd, $struct_dd )
+                $ok = is( $undump_dd, $struct_dd, 'decoded structure matches its source' )
                     or diag $struct_dd;
                 return $ok;
             } );

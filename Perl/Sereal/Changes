@@ -30,6 +30,8 @@ from the the Encoder and Decoder changelogs:
     * Fix nested ancillary builds and finalization of partially decoded
       objects used by Sereal::Path::Iterator.
     * Add ancillary source, distribution and core-corpus CI checks.
+    * Reuse Test::More and Test2 in the shared test suite instead of
+      requiring additional test-helper distributions.
 
 7.009
     * Fix Encoder builds on threaded Perl 5.14 and 5.16.
