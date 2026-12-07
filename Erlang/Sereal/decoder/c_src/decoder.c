@@ -12,6 +12,7 @@
 
 #include "snappy/csnappy_decompress.c"
 #include "miniz.h"
+#include "zstd/zstd.h"
 
 #include "uthash.h"
 #include "float128.h"
@@ -765,6 +766,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         int encoding_flags;
 
         int is_zlib_encoded = 0;
+        int is_zstd_encoded = 0;
         int is_snappy_encoded = 0;
         int is_snappyincr_encoded = 0;
 
@@ -805,10 +807,6 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
             if (errorMsg == NULL)
                 errorMsg = "Sereal document type is not valid for its protocol version";
             encoding_flags = -1;
-        } else if ( encoding_flags == SRL_PROTOCOL_ENCODING_ZSTD && version >= 4 ) {
-            if (errorMsg == NULL)
-                errorMsg = "Zstd-compressed Sereal documents are not supported";
-            encoding_flags = -1;
         } else if (  ( encoding_flags == SRL_PROTOCOL_ENCODING_SNAPPY && version != 1 && !is_checksummed )
                   || ( encoding_flags == SRL_PROTOCOL_ENCODING_ZLIB && version < 3 ) ) {
             /* type 1 exists only in v1, zlib only from v3 */
@@ -835,6 +833,13 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
             case SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL:
                 debug_print("Encoding is Snappy Incr\n");            
                 is_snappy_encoded = is_snappyincr_encoded = 1;            
+                break;
+
+            case SRL_PROTOCOL_ENCODING_ZSTD:
+                if (version < 4) {
+                    errorMsg = "Sereal document type is not valid for its protocol version";
+                }
+                is_zstd_encoded = 1;
                 break;
 
             case SRL_PROTOCOL_ENCODING_ZLIB:
@@ -952,6 +957,42 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                     curr,
                     new_input
              );
+
+        } else if (is_zstd_encoded) {
+
+             /* <compressed length varint> <zstd frame declaring its content size> */
+             ErlNifUInt64 compressed_len;
+             if (  !read_varint(decoder, &compressed_len)
+                || compressed_len > (ErlNifUInt64) (decoder->len - decoder->pos) ) {
+                 return dec_error(decoder, "Zstd length overruns the document");
+             }
+             const unsigned char *frame = decoder->buffer + decoder->pos;
+             unsigned long long content = ZSTD_getFrameContentSize(frame, (size_t) compressed_len);
+             if (content == 0 || content >= ZSTD_CONTENTSIZE_ERROR) {
+                 return dec_error(decoder, "Invalid zstd frame or unknown uncompressed size");
+             }
+             /* a block of at most 128 KiB costs at least 4 bytes, so a frame
+              * expands at most 32768 times: refuse larger claims up front */
+             if (content > compressed_len * 32768 + 65536 || content > INT_MAX) {
+                 return dec_error(decoder, "Zstd uncompressed size is implausibly large");
+             }
+
+             ErlNifBinary uncompressed;
+             if (!enif_alloc_binary((size_t) content, &uncompressed)) {
+                 return dec_error(decoder, "Allocation of the zstd output failed");
+             }
+             size_t got = ZSTD_decompress(uncompressed.data, (size_t) content, frame, (size_t) compressed_len);
+             if (ZSTD_isError(got) || got != content) {
+                 enif_release_binary(&uncompressed);
+                 return dec_error(decoder, "Zstd decompression of Sereal packet payload failed");
+             }
+
+             decoder->pos = 0;
+             decoder->len = (int) content;
+             decoder->body_pos = compressed_body_pos;
+
+             ERL_NIF_TERM new_input = enif_make_binary(env, &uncompressed);
+             return enif_make_tuple5(env, st->atom_partial, argv[1], objs, curr, new_input);
 
         } else if (is_zlib_encoded) {
 
