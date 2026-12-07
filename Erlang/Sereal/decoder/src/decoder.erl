@@ -1,6 +1,6 @@
 -module(decoder).
 
--export([deserealize/2]).
+-export([deserealize/2, prepare_checksum_key/2]).
 
 -define(NOT_LOADED, not_loaded(?LINE)).
 
@@ -25,6 +25,7 @@ priv_dir() ->
     end.
 
 deserealize(Data, Opts) when is_binary(Data), is_list(Opts) ->
+    warn_unauthenticated(Data, Opts),
     case nif_decoder_init(Data, Opts) of
         {error, _} = Error ->
             throw(Error);
@@ -72,10 +73,35 @@ decode_loop(Data, Decoder, Objs, Curr) ->
             ESereal
     end.
 
+%% A 16-byte checksum key derived from arbitrary secrets, as Perl's
+%% prepare_checksum_key, Go's PrepareChecksumKey and Java's prepareKey do.
+prepare_checksum_key(Key, OptKey) ->
+    nif_prepare_checksum_key(Key, OptKey).
+
+%% The spec asks for a warning when a protected document (types 8-12,
+%% protocol 6+) is decoded without verifying it.
+warn_unauthenticated(<<_:4/binary, VT, _/binary>>, Opts) when VT band 16#80 =/= 0, VT band 15 >= 6 ->
+    Policy = proplists:get_value(checksum_policy, Opts, verify_if_available),
+    HasKey = lists:keymember(checksum_key, 1, Opts),
+    if
+        Policy =:= ignore_warn ->
+            logger:warning("Ignoring Sereal checksum authentication by request");
+        Policy =:= verify_if_available, not HasKey ->
+            logger:warning("Decoding checksummed Sereal document without authentication: "
+                           "no checksum_key is configured");
+        true ->
+            ok
+    end;
+warn_unauthenticated(_, _) ->
+    ok.
+
 not_loaded(Line) ->
     erlang:nif_error({not_loaded, [{module, ?MODULE}, {line, Line}]}).
 
 nif_decoder_init(_, _) ->
+    ?NOT_LOADED.
+
+nif_prepare_checksum_key(_, _) ->
     ?NOT_LOADED.
 
 nif_decoder_iterate(_, _, _, _) ->

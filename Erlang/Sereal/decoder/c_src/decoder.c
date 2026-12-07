@@ -15,12 +15,27 @@
 
 #include "uthash.h"
 #include "float128.h"
+
+/* srl_siphash.h is written against Perl's headers */
+#include <stdint.h>
+#define U64TYPE uint64_t
+#define SRL_STATIC_INLINE static inline
+#include "srl_siphash.h"
 #include <math.h>
+#include <limits.h>
 
 #define STACK_SIZE_INCR 64
 #define NUM_BUF_LEN 32
 
 #define DECODE_ARRAYREF_TO_LIST 1
+
+/* checksum policies, with the names Perl, Go and Java share */
+enum {
+    CHECKSUM_VERIFY_IF_AVAILABLE,   /* verify with a key, else decode unauthenticated */
+    CHECKSUM_DIE,                   /* a protected document must verify */
+    CHECKSUM_REQUIRE_KEY,           /* as die, and refuse unprotected documents */
+    CHECKSUM_IGNORE                 /* check the envelope framing only */
+};
 
 #if WINDOWS || WIN32
 #define snprintf  _snprintf
@@ -89,6 +104,11 @@ typedef struct {
     ErlNifEnv*   ref_env;
     int          decl_done;    /* v7 declaration prefix has been read */
     int          value_start;  /* body offset of the first value; offsets may not point before it */
+    int          jump_depth;   /* COPY/OBJECTV jumps not yet returned from */
+
+    int           checksum_policy;
+    int           has_checksum_key;
+    unsigned char checksum_key[16];
 
     size_t       bytes_per_iter;
     int          options;
@@ -99,6 +119,22 @@ typedef struct {
 
 ErlNifUInt64 srl_read_varint_int64_nocheck(Decoder *d);
 ERL_NIF_TERM dec_error(Decoder* d, const char* atom);
+
+/* read a varint in the main loop, or fail the decode */
+#define READ_VARINT_OR_FAIL(dst)                                            \
+    do { ErlNifUInt64 v_;                                                   \
+         if (!read_varint(decoder, &v_)) {                                  \
+             result = dec_error(decoder, "Truncated or overlong varint");   \
+             goto done;                                                     \
+         }                                                                  \
+         (dst) = v_; } while (0)
+
+/* fail unless n more bytes remain */
+#define REQUIRE_BYTES(n, what)                                              \
+    do { if ((ErlNifUInt64) (n) > (ErlNifUInt64) (decoder->len - decoder->pos)) { \
+             result = dec_error(decoder, what " overruns the document");    \
+             goto done;                                                     \
+         } } while (0)
 
 #define REQUIRE_VERSION(v, name)                                                \
     do { if (decoder->version < (v)) {                                          \
@@ -180,6 +216,71 @@ static const char *read_declarations(Decoder *d) {
     d->decl_done = 1;
     d->value_start = d->pos - d->body_pos;
     return NULL;
+}
+
+/* The keyed checksum envelope (protocol v6+), read right after the header
+ * suffix and verified before any framing is interpreted:
+ *   <TYPE-U8> <TAG-LENGTH-VARINT> <TAG> <PAYLOAD-LENGTH-VARINT> <PAYLOAD>
+ * The SipHash input is the packet up to the tag, then the payload length
+ * varint and the payload. */
+static const char *read_checksum_envelope(Decoder *d) {
+    if (d->pos >= d->len)
+        return "Truncated Sereal checksum envelope";
+    unsigned char type = d->buffer[d->pos++];
+    size_t expected = type == 0 ? 8 : type <= 2 ? 16 : 0;
+    ErlNifUInt64 tag_len, payload_len;
+    if (!read_varint(d, &tag_len) || tag_len > (ErlNifUInt64) (d->len - d->pos))
+        return "Sereal checksum length exceeds the available input";
+    if (expected && tag_len != expected)
+        return "Invalid checksum length for its checksum type";
+    const unsigned char *tag = d->buffer + d->pos;
+    size_t prefix_len = d->pos;
+    d->pos += (int) tag_len;
+    int plen_start = d->pos;
+    if (!read_varint(d, &payload_len))
+        return "Truncated checksummed payload length";
+    /* the payload must be exactly the rest of the document */
+    if (payload_len != (ErlNifUInt64) (d->len - d->pos))
+        return "Checksummed payload length does not match the document";
+
+    int strict = d->checksum_policy == CHECKSUM_DIE || d->checksum_policy == CHECKSUM_REQUIRE_KEY;
+    int have_key = expected && d->has_checksum_key;
+    if (strict && !expected)
+        return "Unsupported Sereal checksum type";
+    if (strict && !have_key)
+        return "Checksummed Sereal document requires a checksum_key";
+    if (!have_key || d->checksum_policy == CHECKSUM_IGNORE)
+        return NULL;
+
+    srl_siphash_ctx sip;
+    unsigned char actual[16];
+    unsigned char mismatch = 0;
+    size_t i;
+    srl_siphash_init(&sip, d->checksum_key, type);
+    srl_siphash_update(&sip, d->buffer, prefix_len);
+    srl_siphash_update(&sip, d->buffer + plen_start, (size_t) (d->len - plen_start));
+    if (expected == 16) {
+        srl_siphash_final128(&sip, actual);
+    } else {
+        srl_u64 digest = srl_siphash_final64(&sip);
+        for (i = 0; i < 8; i++)
+            actual[i] = (unsigned char) (digest >> (8 * i));
+    }
+    for (i = 0; i < expected; i++)
+        mismatch |= actual[i] ^ tag[i];
+    return mismatch ? "Sereal packet checksum verification failed" : NULL;
+}
+
+/* prepare_checksum_key(Key, OptKey): the 16-byte key Perl's
+ * prepare_checksum_key, Go and Java derive from arbitrary secrets */
+static ERL_NIF_TERM prepare_checksum_key(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
+    ErlNifBinary key, opt, out;
+    if (argc != 2 || !enif_inspect_iolist_as_binary(env, argv[0], &key)
+                  || !enif_inspect_iolist_as_binary(env, argv[1], &opt)
+                  || !enif_alloc_binary(16, &out))
+        return enif_make_badarg(env);
+    srl_siphash_prepare_key(key.data, key.size, opt.data, opt.size, out.data);
+    return enif_make_binary(env, &out);
 }
 
 static void put_utf8(unsigned char *o, int *n, ErlNifUInt64 v) {
@@ -289,7 +390,8 @@ unload(ErlNifEnv* env, void* priv)
 static ErlNifFunc funcs[] =
 {
     {"nif_decoder_init",    2, decoder_init},
-    {"nif_decoder_iterate", 4, decoder_iterate}
+    {"nif_decoder_iterate", 4, decoder_iterate},
+    {"nif_prepare_checksum_key", 2, prepare_checksum_key}
 };
 
 ERL_NIF_INIT(decoder, funcs, &load, &reload, &upgrade, &unload);
@@ -333,6 +435,9 @@ decoder_new(ErlNifEnv* env)
     result->version = 0;
     result->decl_done = 0;
     result->value_start = 0;
+    result->jump_depth = 0;
+    result->checksum_policy = CHECKSUM_VERIFY_IF_AVAILABLE;
+    result->has_checksum_key = 0;
     result->atoms = st;
 
     result->bytes_per_iter = 4096;
@@ -584,11 +689,33 @@ decoder_init(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         } else if ( !enif_compare(tuple[0] , st->atom_arrayref_to_list) ) {
             decoder->options |= DECODE_ARRAYREF_TO_LIST;
 
+        } else if ( arity == 2 && enif_is_identical(tuple[0], enif_make_atom(env, "checksum_key")) ) {
+            ErlNifBinary key;
+            if (!enif_inspect_binary(env, tuple[1], &key) || key.size != 16) {
+                return parse_error( st, env, "checksum_key must be a 16-byte binary (see sereal:prepare_checksum_key/1)", option );
+            }
+            memcpy(decoder->checksum_key, key.data, 16);
+            decoder->has_checksum_key = 1;
+
+        } else if ( arity == 2 && enif_is_identical(tuple[0], enif_make_atom(env, "checksum_policy")) ) {
+            if      (enif_is_identical(tuple[1], enif_make_atom(env, "verify_if_available"))) decoder->checksum_policy = CHECKSUM_VERIFY_IF_AVAILABLE;
+            else if (enif_is_identical(tuple[1], enif_make_atom(env, "die")))                 decoder->checksum_policy = CHECKSUM_DIE;
+            else if (enif_is_identical(tuple[1], enif_make_atom(env, "require_key")))         decoder->checksum_policy = CHECKSUM_REQUIRE_KEY;
+            else if (  enif_is_identical(tuple[1], enif_make_atom(env, "ignore"))
+                    || enif_is_identical(tuple[1], enif_make_atom(env, "ignore_warn")))       decoder->checksum_policy = CHECKSUM_IGNORE;
+            else {
+                return parse_error( st, env, "Unknown checksum_policy", option );
+            }
+
         } else {
             return parse_error( st, env, "Not supported option: ", tuple[0] );
         }
     }
 
+
+    if (decoder->checksum_policy == CHECKSUM_REQUIRE_KEY && !decoder->has_checksum_key) {
+        return make_error(st, env, "checksum_policy require_key needs a checksum_key");
+    }
 
     return decoder_iterate( env
                           , sizeof(arguments) / sizeof(arguments[0]) 
@@ -619,7 +746,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     size_t start = decoder->pos;
     debug_print("Starting parsing from pos: %zu\n", start);
 
-    ErlNifSInt64 header_size;
+    ErlNifUInt64 header_size;
 
     /* First time: check header */
     if(! decoder->header_parsed ) {
@@ -653,7 +780,8 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
         }
 
-        version_encoding = decoder->buffer[SRL_MAGIC_STRLEN];
+        /* too short to hold a version byte: version 0, reported below */
+        version_encoding = decoder->len > SRL_MAGIC_STRLEN ? decoder->buffer[SRL_MAGIC_STRLEN] : 0;
         version = version_encoding & SRL_PROTOCOL_VERSION_MASK;
         encoding_flags = version_encoding & SRL_PROTOCOL_ENCODING_MASK;
 
@@ -665,17 +793,23 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         }
         decoder->version = version;
 
+        int is_checksummed = 0;
+        if ( (encoding_flags & SRL_PROTOCOL_ENCODING_CHECKSUM) && version >= 6 ) {
+            /* types 8-12: the keyed-checksum forms of types 0-4, whose
+             * envelope follows the header suffix */
+            is_checksummed = 1;
+            encoding_flags &= ~SRL_PROTOCOL_ENCODING_CHECKSUM;
+        }
+
         if ( encoding_flags & SRL_PROTOCOL_ENCODING_CHECKSUM ) {
-            /* types 8-12 wrap the document in a keyed checksum; refuse them
-             * rather than decode a document whose checksum is unverified */
             if (errorMsg == NULL)
-                errorMsg = "Keyed checksum Sereal documents are not supported";
+                errorMsg = "Sereal document type is not valid for its protocol version";
             encoding_flags = -1;
         } else if ( encoding_flags == SRL_PROTOCOL_ENCODING_ZSTD && version >= 4 ) {
             if (errorMsg == NULL)
                 errorMsg = "Zstd-compressed Sereal documents are not supported";
             encoding_flags = -1;
-        } else if (  ( encoding_flags == SRL_PROTOCOL_ENCODING_SNAPPY && version != 1 )
+        } else if (  ( encoding_flags == SRL_PROTOCOL_ENCODING_SNAPPY && version != 1 && !is_checksummed )
                   || ( encoding_flags == SRL_PROTOCOL_ENCODING_ZLIB && version < 3 ) ) {
             /* type 1 exists only in v1, zlib only from v3 */
             if (errorMsg == NULL)
@@ -721,12 +855,22 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         // move after magic string and protocol version
         decoder->pos += SRL_MAGIC_STRLEN + 1;
     
-        header_size = srl_read_varint_int64_nocheck(decoder);
+        if (!read_varint(decoder, &header_size) || header_size > (ErlNifUInt64) (decoder->len - decoder->pos)) {
+            return dec_error(decoder, "Sereal header suffix overruns the document");
+        }
 
         debug_print("header size: %lu, d->pos = %d\n", header_size, decoder->pos);
     
         //TODO: add code for processing the header
         decoder->pos += header_size;
+
+        if (is_checksummed) {
+            const char *msg = read_checksum_envelope(decoder);
+            if (msg != NULL)
+                return dec_error(decoder, msg);
+        } else if (decoder->checksum_policy == CHECKSUM_REQUIRE_KEY) {
+            return dec_error(decoder, "checksum_policy require_key refuses an unprotected document");
+        }
 
         /* v1 offsets are absolute: in a compressed v1 document they count as
          * if the decompressed body followed the header directly */
@@ -746,7 +890,11 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
         if (is_snappy_encoded) {
             if (is_snappyincr_encoded) {
-                compressed_len = srl_read_varint_int64_nocheck(decoder);
+                ErlNifUInt64 framed;
+                if (!read_varint(decoder, &framed) || framed > (ErlNifUInt64) (decoder->len - decoder->pos)) {
+                    return dec_error(decoder, "Snappy length overruns the document");
+                }
+                compressed_len = framed;
             } else {
                 compressed_len = decoder->len - decoder->pos;
             }            
@@ -762,18 +910,25 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                 compressed_len,
                 &uncompressed_len
             );
-            if (header_len == CSNAPPY_E_HEADER_BAD) {
+            /* Snappy expands at most about 21 times; refuse larger claims
+             * before allocating */
+            if (  header_len == CSNAPPY_E_HEADER_BAD
+               || (ErlNifUInt64) uncompressed_len > (ErlNifUInt64) compressed_len * 32 + 64
+               || uncompressed_len > INT_MAX ) {
                 return dec_error(decoder, "Invalid Snappy header in Snappy-compressed Sereal packet");
             }
 
             /* allocate a new buffer for uncompressed data*/
-            enif_alloc_binary((size_t) uncompressed_len, &uncompressed);
+            if (!enif_alloc_binary((size_t) uncompressed_len, &uncompressed)) {
+                return dec_error(decoder, "Allocation of the Snappy output failed");
+            }
 
             decompress_ok = csnappy_decompress_noheader((char *) (old_pos + header_len),
                 compressed_len - header_len,
                 (char *) uncompressed.data,
                 &uncompressed_len);
             if ( decompress_ok != 0 ) {
+                enif_release_binary(&uncompressed);
                 return dec_error(decoder, "Snappy decompression of Sereal packet payload failed");
             }
              debug_print(" decompress OK: %s\n", uncompressed.data);
@@ -800,8 +955,15 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
         } else if (is_zlib_encoded) {
 
-             ErlNifSInt64 uncompressed_len = srl_read_varint_int64_nocheck(decoder);
-             ErlNifSInt64 compressed_len = srl_read_varint_int64_nocheck(decoder);
+             ErlNifUInt64 uncompressed_len, compressed_len;
+             /* zlib expands at most 1032 times: refuse larger claims before
+              * allocating, and require the compressed bytes to be present */
+             if (  !read_varint(decoder, &uncompressed_len) || !read_varint(decoder, &compressed_len)
+                || compressed_len > (ErlNifUInt64) (decoder->len - decoder->pos)
+                || uncompressed_len > compressed_len * 1032 + 64
+                || uncompressed_len > INT_MAX ) {
+                 return dec_error(decoder, "Invalid zlib lengths in Sereal header");
+             }
 
              // decoder->pos is now at start of compressed payload
              debug_print("unzipping\n");
@@ -813,7 +975,9 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
              ErlNifBinary uncompressed;
 
              /* allocate a new buffer for uncompressed data*/
-             enif_alloc_binary((size_t) uncompressed_len, &uncompressed);
+             if (!enif_alloc_binary((size_t) uncompressed_len, &uncompressed)) {
+                 return dec_error(decoder, "Allocation of the zlib output failed");
+             }
 
              unsigned char *compressed = (unsigned char * ) (decoder->buffer + decoder->pos * sizeof(unsigned char) );
 
@@ -825,7 +989,8 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                                            );
 
              debug_print(" decompress OK: %i\n", decompress_ok);
-             if (decompress_ok != Z_OK) { 
+             if (decompress_ok != Z_OK || tmp != uncompressed_len) {
+                 enif_release_binary(&uncompressed);
                  return dec_error(decoder, "ZLIB decompression of Sereal packet payload failed");
              }
 
@@ -933,6 +1098,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
         if ( dec_current(decoder) == ST_JUMP_FROM_ZERO ) {
             status_stack_pop(decoder, ST_JUMP_FROM_ZERO);
+            decoder->jump_depth--;
             int jump;
             jump = ref_stack_pop(decoder);
             debug_print("JUMPING TO %d\n", jump);
@@ -1104,6 +1270,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                     debug_print("SHORT_BINARY of len %d, d->pos = %d\n", len, decoder->pos);
                     status_stack_pop(decoder, ST_VALUE);
 
+                    REQUIRE_BYTES(len, "SHORT_BINARY");
                     val  = enif_make_sub_binary(decoder->env, decoder->input, decoder->pos, len);
                     curr = enif_make_list_cell(env, val, curr);
                     
@@ -1160,7 +1327,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         status_stack_pop(decoder, ST_VALUE);
                         decoder->pos++;
 
-                        int64_value = srl_read_varint_int64_nocheck(decoder);
+                        READ_VARINT_OR_FAIL(int64_value);
 
                         /* VARINT is unsigned: values above INT64_MAX stay positive */
                         val  = enif_make_uint64(decoder->env, (ErlNifUInt64) int64_value);
@@ -1175,7 +1342,8 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         status_stack_pop(decoder, ST_VALUE);
                         decoder->pos++;
 
-                        ErlNifUInt64 _value = srl_read_varint_int64_nocheck(decoder);
+                        ErlNifUInt64 _value;
+                        READ_VARINT_OR_FAIL(_value);
                         
                         /* even values are non-negative; odd n is -(n >> 1) - 1, which
                          * reaches INT64_MIN without overflow */
@@ -1249,8 +1417,13 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         status_stack_pop(decoder, ST_VALUE);
                         decoder->pos++;
                         
-                        int64_value = srl_read_varint_int64_nocheck(decoder);
+                        READ_VARINT_OR_FAIL(int64_value);
                         
+                        if (int64_value < 0) {
+                            result = dec_error(decoder, "String length out of range");
+                            goto done;
+                        }
+                        REQUIRE_BYTES(int64_value, "String");
                         val  = enif_make_sub_binary(decoder->env, decoder->input, decoder->pos, int64_value);
                         curr = enif_make_list_cell(env, val, curr);
                         
@@ -1264,8 +1437,13 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         status_stack_pop(decoder, ST_VALUE);
                         decoder->pos++;
                         
-                        int64_value = srl_read_varint_int64_nocheck(decoder);
+                        READ_VARINT_OR_FAIL(int64_value);
 
+                        if (int64_value < 0) {
+                            result = dec_error(decoder, "String length out of range");
+                            goto done;
+                        }
+                        REQUIRE_BYTES(int64_value, "String");
                         val  = enif_make_sub_binary(decoder->env, decoder->input, decoder->pos, int64_value);
                         curr = enif_make_list_cell(env, val, curr);
                         
@@ -1283,7 +1461,11 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         status_stack_pop(decoder, ST_VALUE);
                         decoder->pos++;
 
-                        int64_value = (int)srl_read_varint_int64_nocheck(decoder);
+                        READ_VARINT_OR_FAIL(int64_value);
+                        if (int64_value < 0 || int64_value > INT_MAX) {
+                            result = dec_error(decoder, "REFP offset out of range");
+                            goto done;
+                        }
                         debug_print("REFP, MUST LOOK FOR %d\n", (int)int64_value);
                         
                         struct reference_struct *ref_s;
@@ -1325,8 +1507,14 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         status_stack_push(decoder, ST_HASH_CLOSE);
                         
                         // read the hash length
-                        int64_value = srl_read_varint_int64_nocheck(decoder);
+                        READ_VARINT_OR_FAIL(int64_value);
                         debug_print("HASH: %ld pairs\n", int64_value);
+                        /* every pair takes at least two bytes: a larger count is
+                         * a lie that would only grow the state stack */
+                        if (int64_value < 0 || int64_value > (decoder->len - decoder->pos) / 2) {
+                            result = dec_error(decoder, "HASH count exceeds the document");
+                            goto done;
+                        }
 
                         while (int64_value-- > 0) {
                             status_stack_push(decoder, ST_HASH_PAIR);
@@ -1349,7 +1537,12 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         status_stack_push(decoder, ST_ARRAY_CLOSE);
 
                         // read the array length
-                        int64_value = srl_read_varint_int64_nocheck(decoder);
+                        READ_VARINT_OR_FAIL(int64_value);
+                        /* every element takes at least one byte */
+                        if (int64_value < 0 || int64_value > decoder->len - decoder->pos) {
+                            result = dec_error(decoder, "ARRAY count exceeds the document");
+                            goto done;
+                        }
                         while (int64_value-- > 0) {
                             status_stack_push(decoder, ST_VALUE);
                         }
@@ -1379,6 +1572,11 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                             result = dec_error(decoder, "OBJECTV class offset out of range");
                             goto done;
                         }
+                        if (decoder->jump_depth > 0) {
+                            result = dec_error(decoder, "OBJECTV inside a COPY is not allowed");
+                            goto done;
+                        }
+                        decoder->jump_depth++;
                         status_stack_push(decoder, tag == SRL_HDR_OBJECTV ? ST_WRAP_OBJECT : ST_WRAP_FROZEN);
                         status_stack_push(decoder, ST_VALUE);
                         ref_stack_push(decoder, decoder->pos);
@@ -1393,18 +1591,27 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
                         // no break, we handle ALIAS like COPY
 
-                    case SRL_HDR_COPY:
+                    case SRL_HDR_COPY: {
                         debug_print("COPY, d->pos = %d\n", decoder->pos);
+                        int copy_tag_pos = decoder->pos;
                         status_stack_pop(decoder, ST_VALUE);
                         decoder->pos++;
 
-                        int64_value = srl_read_varint_int64_nocheck(decoder);
+                        READ_VARINT_OR_FAIL(int64_value);
                         debug_print("COPY, MUST JUMP TO %d + %d\n", decoder->body_pos, (int)int64_value);
 
-                        if (int64_value < decoder->value_start || (int)int64_value + decoder->body_pos >= decoder->len) {
+                        /* the target must come before this tag, and may not itself
+                         * jump: otherwise a COPY can expand itself forever */
+                        if (  int64_value < decoder->value_start
+                           || (int)int64_value + decoder->body_pos >= copy_tag_pos ) {
                             result = dec_error(decoder, "COPY offset out of range");
                             goto done;
                         }
+                        if (decoder->jump_depth > 0) {
+                            result = dec_error(decoder, "COPY inside a COPY is not allowed");
+                            goto done;
+                        }
+                        decoder->jump_depth++;
                         debug_print("THEN WE'LL JUMP TO HERE: %d\n", decoder->pos);
                         ref_stack_push(decoder, decoder->pos);
 
@@ -1416,6 +1623,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         status_stack_push(decoder, ST_VALUE);
 
                         break;
+                    }
 
                     case SRL_HDR_WEAKEN:
                         debug_print("WEAKEN - ignored, d->pos = %d\n", decoder->pos);

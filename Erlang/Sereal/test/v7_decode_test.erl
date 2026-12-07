@@ -50,7 +50,8 @@ float128_test() ->
     ?assertEqual(0.5, ok(<<?V7 "38" "0000000000000000" "000000000000fe3f">>)).
 
 rejection_test_() ->
-    [?_assertEqual('Keyed checksum Sereal documents are not supported', err(<<"3df3726c870001">>)),
+    [%% a checksum envelope (type 8) whose tag length runs past the end
+     ?_assertEqual('Sereal checksum length exceeds the available input', err(<<"3df3726c870001">>)),
      ?_assertEqual('Unsupported Sereal versions/protocol', err(<<"3df3726c080001">>)),
      ?_assertEqual('YES and NO needs a newer Sereal protocol', err(<<"3df3726c040035">>)),
      ?_assertEqual('NEG_VARINT needs a newer Sereal protocol', err(<<"3df3726c05003c01">>)),

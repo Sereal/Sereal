@@ -1,0 +1,26 @@
+-module(malformed_test).
+-include_lib("eunit/include/eunit.hrl").
+
+%% Malformed documents must fail with an error, not hang or crash the VM.
+
+err(Hex) -> {error, {_, Msg}} = (catch sereal:decode(binary:decode_hex(Hex))), Msg.
+
+copy_test_() ->
+    [%% [x, COPY 1] where offset 1 is the array holding the COPY itself
+     ?_assertEqual('COPY inside a COPY is not allowed', err(<<"3df3726c03004261782f01">>)),
+     %% COPY pointing at itself
+     ?_assertEqual('COPY offset out of range', err(<<"3df3726c03002f01">>)),
+     %% found by fuzzing: a mutated Perl v2 Snappy document that used to spin
+     ?_assertMatch(_, err(<<"3D73726C2200DB01EC02405865616761696E28AB28666974656D20310907E4320907003309070034090700350907003609070037090700380907043967093F00300D0800310D0800320D0800330D0800340D0800350D0800360D0800370D0800380D080D5000320D5000320D5000320D5000320D5000320D5000320D5000320D5000320D5000320D5000320D5000330D5000330D5000330D5000330D5000330D5000330D5000330D5000330D5000330D5000330D50B0343061732702CEBB6166220000003F636E65672185016175256174016362696721FFC7AFA025646C6973742909">>))].
+
+truncation_test_() ->
+    [?_assertEqual('String overruns the document', err(<<"3df3726c0300260a6162">>)),
+     ?_assertEqual('SHORT_BINARY overruns the document', err(<<"3df3726c030065616263">>)),
+     ?_assertEqual('Truncated or overlong varint', err(<<"3df3726c030020ff">>)),
+     ?_assertEqual('ARRAY count exceeds the document', err(<<"3df3726c03002bffffffff0f01">>)),
+     ?_assertEqual('HASH count exceeds the document', err(<<"3df3726c03002a0501">>)),
+     ?_assertEqual('Sereal header suffix overruns the document', err(<<"3df3726c03ff0101">>)),
+     %% zlib claiming a 4 GiB body from a few bytes
+     ?_assertEqual('Invalid zlib lengths in Sereal header', err(<<"3df3726c330080808080100500">>)),
+     ?_assertEqual('Invalid Snappy header in Snappy-compressed Sereal packet',
+                   err(<<"3df3726c230005ffffffff0f00">>))].
