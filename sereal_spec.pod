@@ -1126,14 +1126,18 @@ and rejects v7 native LONG_DOUBLE values.
 
 =item Erlang (C<Erlang/Sereal/>)
 
-Decodes portable values from wire versions 1 through 7 and writes v3.
-Reads raw, Snappy and zlib documents, including all three keyed checksum
-types in v6 and v7. Use C<sereal:prepare_checksum_key/1,2> to derive a key
-compatible with Perl and pass C<{checksum_key, Key}> to the decoder.
-C<{checksum_policy, require_key}> requires a verified checksum. The decoder
-rejects zstd documents. Perl objects and regular expressions can be read
-as tagged Erlang tuples. Elixir applications can use this library as a
-local Mix path dependency.
+Decodes portable values from wire versions 1 through 7. Reads raw, Snappy,
+zlib and Zstd documents and verifies all three keyed checksum types in v6
+and v7. Use C<sereal:prepare_checksum_key/1,2> to derive a key compatible
+with Perl and pass C<{checksum_key, Key}> to the decoder.
+C<{checksum_policy, require_key}> requires a verified checksum. Perl objects
+and regular expressions can be read as tagged Erlang tuples.
+
+Writes v3 by default. Pass C<{protocol, N}> to C<sereal:encode/2> to select
+v3 through v7. The writer supports raw, Snappy and zlib output. Zstd and keyed
+checksums are available only when decoding. Elixir applications can use this
+library as a local Mix path dependency. Pass C<{utf8_binaries}> to encode
+valid UTF-8 binaries containing non-ASCII characters as C<STR_UTF8>.
 
 =item Objective-C (C<objC/>)
 
