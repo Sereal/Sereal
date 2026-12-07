@@ -22,8 +22,9 @@ perl_test_() ->
      %% v1 offsets count from the document start, also after decompression
      ?_assertEqual(lists:duplicate(41, <<"abc">>),
                    ok(<<"3d73726c21009300a70118282b2963616263fe0400fe04007e0400">>)),
-     ?_assertEqual('Zstd-compressed Sereal documents are not supported',
-                   err(<<"3df3726c4700940028b52ffd20cc5d000020282bc8010100450a1001">>))].
+     %% zstd (Perl writes the frame content size Sereal requires)
+     ?_assertEqual(lists:duplicate(200, 1),
+                   ok(<<"3df3726c4700940028b52ffd20cc5d000020282bc8010100450a1001">>))].
 
 -ifdef(SEREAL_MAP_SUPPORT).
 objects_test() ->

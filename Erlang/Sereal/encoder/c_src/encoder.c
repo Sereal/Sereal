@@ -24,6 +24,9 @@ typedef struct {
 
     int zlib_level;
     int snappy_level;
+
+    int version;        /* protocol version written, {protocol, N}; 3 by default */
+    int utf8_binaries;  /* {utf8_binaries}: write UTF-8 text binaries as STR_UTF8 */
     
     int bytes_per_iteration;
 
@@ -53,10 +56,46 @@ static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEn
 
 static void encoder_destroy(ErlNifEnv* env, void* obj);
 
-/* The version this encoder writes. It must not follow SRL_PROTOCOL_VERSION
- * from the shared header, which moves with Perl: the body is v3-era (ZIGZAG,
- * TRUE/FALSE, native-order DOUBLE) and zlib needs v3. */
+/* The version this encoder writes unless {protocol, N} asks for another.
+ * It must not follow SRL_PROTOCOL_VERSION from the shared header, which moves
+ * with Perl. v3 is the oldest that allows zlib; later versions change only
+ * how negative integers, booleans and doubles are written. */
 #define SRL_ERLANG_PROTOCOL_VERSION 3
+
+static int host_is_le(void) {
+    const unsigned short one = 1;
+    return *(const unsigned char *) &one == 1;
+}
+
+/* Valid UTF-8 (no overlongs, surrogates or code points past U+10FFFF) with
+ * at least one non-ASCII character: text that Perl should see as characters.
+ * Pure ASCII stays BINARY, as Perl writes it. */
+static int is_utf8_text(const unsigned char *p, size_t n) {
+    size_t i = 0;
+    int wide = 0;
+    while (i < n) {
+        unsigned char c = p[i];
+        size_t len;
+        unsigned int cp;
+        if (c < 0x80) { i++; continue; }
+        wide = 1;
+        if      (c >= 0xC2 && c <= 0xDF) { len = 2; cp = c & 0x1F; }
+        else if (c >= 0xE0 && c <= 0xEF) { len = 3; cp = c & 0x0F; }
+        else if (c >= 0xF0 && c <= 0xF4) { len = 4; cp = c & 0x07; }
+        else return 0;
+        if (i + len > n) return 0;
+        size_t k;
+        for (k = 1; k < len; k++) {
+            if ((p[i + k] & 0xC0) != 0x80) return 0;
+            cp = (cp << 6) | (p[i + k] & 0x3F);
+        }
+        if (  (len == 3 && cp < 0x800) || (len == 4 && (cp < 0x10000 || cp > 0x10FFFF))
+           || (cp >= 0xD800 && cp <= 0xDFFF) )
+            return 0;
+        i += len;
+    }
+    return wide;
+}
 
 enum TAGS {
     SMALL_POS,
@@ -247,6 +286,14 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                     return PARSE_ERROR( "Failed to extract integer value" );
                 }
 
+                if (encoder_data->version >= 6) {
+                    /* v6+: NEG_VARINT holds the magnitude, 1 .. 2**63 */
+                    write_byte(encoder_data, SRL_HDR_NEG_VARINT);
+                    encode_varint((ErlNifUInt64) -(int64Value + 1) + 1);
+                    write_bytes(encoder_data, buffer);
+                    break;
+                }
+
                 write_byte(encoder_data, SRL_HDR_ZIGZAG);
 
                 /* a. convert to zigzag format: 2*|n| - 1 for negative n, computed
@@ -282,7 +329,15 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                 write_byte(encoder_data, SRL_HDR_DOUBLE);
 
                 charPtr = (char*) &dblValue;
-                write_n_bytes(encoder_data, charPtr, 8);
+                if (encoder_data->version >= 7 && !host_is_le()) {
+                    /* v7 doubles are little endian on every host */
+                    char le[8];
+                    int i;
+                    for (i = 0; i < 8; i++) le[i] = charPtr[7 - i];
+                    write_n_bytes(encoder_data, le, 8);
+                } else {
+                    write_n_bytes(encoder_data, charPtr, 8);
+                }
 
                 break;
 
@@ -295,9 +350,16 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
                 debug_print("matched_type = BOOLEAN\n");
 
-                charValue = !enif_compare(term, sereal_constants->atom_true)
-                          ? SRL_HDR_TRUE
-                          : SRL_HDR_FALSE;
+                /* v5+ has YES and NO, the booleans Perl 5.36+ and the other
+                 * ports read as true and false */
+                if (encoder_data->version >= 5)
+                    charValue = !enif_compare(term, sereal_constants->atom_true)
+                              ? SRL_HDR_YES
+                              : SRL_HDR_NO;
+                else
+                    charValue = !enif_compare(term, sereal_constants->atom_true)
+                              ? SRL_HDR_TRUE
+                              : SRL_HDR_FALSE;
 
                 write_byte(encoder_data, charValue);
 
@@ -310,8 +372,13 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                     return PARSE_ERROR( "Ill-formed binary: failed to read" );
                 }
 
+                if ( encoder_data->utf8_binaries && is_utf8_text(binValue.data, binValue.size) ) {
+                    write_byte(encoder_data, SRL_HDR_STR_UTF8);
+                    encode_varint(binValue.size);
+                    write_bytes(encoder_data, buffer);
+
                 /* default BINARY tag */
-                if ( binValue.size <= 31 ) {
+                } else if ( binValue.size <= 31 ) {
                     write_byte(encoder_data, binValue.size + SRL_HDR_SHORT_BINARY_LOW);
 
                 } else {
@@ -711,6 +778,18 @@ static ERL_NIF_TERM parse_options(ErlNifEnv *env, SerealConstants *sereal_consta
                                    "Compression level should be an integer between 0 and 9" );
             }
 
+        } else if ( arity == 2 && enif_is_identical(option[0], enif_make_atom(env, "protocol")) ) {
+
+            int version;
+            if ( !enif_get_int(env, option[1], &version) || version < 3 || version > 7 ) {
+                return make_error( sereal_constants, env, "protocol should be an integer from 3 to 7" );
+            }
+            encoder_data->version = version;
+
+        } else if ( arity == 1 && enif_is_identical(option[0], enif_make_atom(env, "utf8_binaries")) ) {
+
+            encoder_data->utf8_binaries = 1;
+
         } else if ( !enif_compare(option[0], sereal_constants->atom_snappy) ) {
 
             if(arity == 1) {
@@ -767,7 +846,7 @@ static void write_header(ErlNifEnv* env, EncoderData* encoder_data) {
     }
     
     debug_print("Writing protocol version\n");
-    buffer[4] = SRL_ERLANG_PROTOCOL_VERSION;
+    buffer[4] = encoder_data->version;
 
     if ( encoder_data->zlib_level != -1 ) {
         buffer[4] |= SRL_PROTOCOL_ENCODING_ZLIB;
@@ -867,6 +946,8 @@ static int init_encoder_data(EncoderData* encoder_data){
     encoder_data->index   = 0;
     encoder_data->options = 0;
     encoder_data->zlib_level = encoder_data->snappy_level = -1;
+    encoder_data->version = SRL_ERLANG_PROTOCOL_VERSION;
+    encoder_data->utf8_binaries = 0;
     encoder_data->bytes_per_iteration = DEFAULT_BYTES_PER_ITERATION;
 
     return 1;
