@@ -15,6 +15,12 @@
 
 #include "uthash.h"
 #include "float128.h"
+
+/* srl_siphash.h is written against Perl's headers */
+#include <stdint.h>
+#define U64TYPE uint64_t
+#define SRL_STATIC_INLINE static inline
+#include "srl_siphash.h"
 #include <math.h>
 #include <limits.h>
 
@@ -22,6 +28,14 @@
 #define NUM_BUF_LEN 32
 
 #define DECODE_ARRAYREF_TO_LIST 1
+
+/* checksum policies, with the names Perl, Go and Java share */
+enum {
+    CHECKSUM_VERIFY_IF_AVAILABLE,   /* verify with a key, else decode unauthenticated */
+    CHECKSUM_DIE,                   /* a protected document must verify */
+    CHECKSUM_REQUIRE_KEY,           /* as die, and refuse unprotected documents */
+    CHECKSUM_IGNORE                 /* check the envelope framing only */
+};
 
 #if WINDOWS || WIN32
 #define snprintf  _snprintf
@@ -91,6 +105,10 @@ typedef struct {
     int          decl_done;    /* v7 declaration prefix has been read */
     int          value_start;  /* body offset of the first value; offsets may not point before it */
     int          jump_depth;   /* COPY/OBJECTV jumps not yet returned from */
+
+    int           checksum_policy;
+    int           has_checksum_key;
+    unsigned char checksum_key[16];
 
     size_t       bytes_per_iter;
     int          options;
@@ -200,6 +218,71 @@ static const char *read_declarations(Decoder *d) {
     return NULL;
 }
 
+/* The keyed checksum envelope (protocol v6+), read right after the header
+ * suffix and verified before any framing is interpreted:
+ *   <TYPE-U8> <TAG-LENGTH-VARINT> <TAG> <PAYLOAD-LENGTH-VARINT> <PAYLOAD>
+ * The SipHash input is the packet up to the tag, then the payload length
+ * varint and the payload. */
+static const char *read_checksum_envelope(Decoder *d) {
+    if (d->pos >= d->len)
+        return "Truncated Sereal checksum envelope";
+    unsigned char type = d->buffer[d->pos++];
+    size_t expected = type == 0 ? 8 : type <= 2 ? 16 : 0;
+    ErlNifUInt64 tag_len, payload_len;
+    if (!read_varint(d, &tag_len) || tag_len > (ErlNifUInt64) (d->len - d->pos))
+        return "Sereal checksum length exceeds the available input";
+    if (expected && tag_len != expected)
+        return "Invalid checksum length for its checksum type";
+    const unsigned char *tag = d->buffer + d->pos;
+    size_t prefix_len = d->pos;
+    d->pos += (int) tag_len;
+    int plen_start = d->pos;
+    if (!read_varint(d, &payload_len))
+        return "Truncated checksummed payload length";
+    /* the payload must be exactly the rest of the document */
+    if (payload_len != (ErlNifUInt64) (d->len - d->pos))
+        return "Checksummed payload length does not match the document";
+
+    int strict = d->checksum_policy == CHECKSUM_DIE || d->checksum_policy == CHECKSUM_REQUIRE_KEY;
+    int have_key = expected && d->has_checksum_key;
+    if (strict && !expected)
+        return "Unsupported Sereal checksum type";
+    if (strict && !have_key)
+        return "Checksummed Sereal document requires a checksum_key";
+    if (!have_key || d->checksum_policy == CHECKSUM_IGNORE)
+        return NULL;
+
+    srl_siphash_ctx sip;
+    unsigned char actual[16];
+    unsigned char mismatch = 0;
+    size_t i;
+    srl_siphash_init(&sip, d->checksum_key, type);
+    srl_siphash_update(&sip, d->buffer, prefix_len);
+    srl_siphash_update(&sip, d->buffer + plen_start, (size_t) (d->len - plen_start));
+    if (expected == 16) {
+        srl_siphash_final128(&sip, actual);
+    } else {
+        srl_u64 digest = srl_siphash_final64(&sip);
+        for (i = 0; i < 8; i++)
+            actual[i] = (unsigned char) (digest >> (8 * i));
+    }
+    for (i = 0; i < expected; i++)
+        mismatch |= actual[i] ^ tag[i];
+    return mismatch ? "Sereal packet checksum verification failed" : NULL;
+}
+
+/* prepare_checksum_key(Key, OptKey): the 16-byte key Perl's
+ * prepare_checksum_key, Go and Java derive from arbitrary secrets */
+static ERL_NIF_TERM prepare_checksum_key(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
+    ErlNifBinary key, opt, out;
+    if (argc != 2 || !enif_inspect_iolist_as_binary(env, argv[0], &key)
+                  || !enif_inspect_iolist_as_binary(env, argv[1], &opt)
+                  || !enif_alloc_binary(16, &out))
+        return enif_make_badarg(env);
+    srl_siphash_prepare_key(key.data, key.size, opt.data, opt.size, out.data);
+    return enif_make_binary(env, &out);
+}
+
 static void put_utf8(unsigned char *o, int *n, ErlNifUInt64 v) {
     if (v < 0x80) { o[(*n)++] = v; }
     else if (v < 0x800) { o[(*n)++] = 0xC0 | (v >> 6); o[(*n)++] = 0x80 | (v & 0x3F); }
@@ -307,7 +390,8 @@ unload(ErlNifEnv* env, void* priv)
 static ErlNifFunc funcs[] =
 {
     {"nif_decoder_init",    2, decoder_init},
-    {"nif_decoder_iterate", 4, decoder_iterate}
+    {"nif_decoder_iterate", 4, decoder_iterate},
+    {"nif_prepare_checksum_key", 2, prepare_checksum_key}
 };
 
 ERL_NIF_INIT(decoder, funcs, &load, &reload, &upgrade, &unload);
@@ -352,6 +436,8 @@ decoder_new(ErlNifEnv* env)
     result->decl_done = 0;
     result->value_start = 0;
     result->jump_depth = 0;
+    result->checksum_policy = CHECKSUM_VERIFY_IF_AVAILABLE;
+    result->has_checksum_key = 0;
     result->atoms = st;
 
     result->bytes_per_iter = 4096;
@@ -603,11 +689,33 @@ decoder_init(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         } else if ( !enif_compare(tuple[0] , st->atom_arrayref_to_list) ) {
             decoder->options |= DECODE_ARRAYREF_TO_LIST;
 
+        } else if ( arity == 2 && enif_is_identical(tuple[0], enif_make_atom(env, "checksum_key")) ) {
+            ErlNifBinary key;
+            if (!enif_inspect_binary(env, tuple[1], &key) || key.size != 16) {
+                return parse_error( st, env, "checksum_key must be a 16-byte binary (see sereal:prepare_checksum_key/1)", option );
+            }
+            memcpy(decoder->checksum_key, key.data, 16);
+            decoder->has_checksum_key = 1;
+
+        } else if ( arity == 2 && enif_is_identical(tuple[0], enif_make_atom(env, "checksum_policy")) ) {
+            if      (enif_is_identical(tuple[1], enif_make_atom(env, "verify_if_available"))) decoder->checksum_policy = CHECKSUM_VERIFY_IF_AVAILABLE;
+            else if (enif_is_identical(tuple[1], enif_make_atom(env, "die")))                 decoder->checksum_policy = CHECKSUM_DIE;
+            else if (enif_is_identical(tuple[1], enif_make_atom(env, "require_key")))         decoder->checksum_policy = CHECKSUM_REQUIRE_KEY;
+            else if (  enif_is_identical(tuple[1], enif_make_atom(env, "ignore"))
+                    || enif_is_identical(tuple[1], enif_make_atom(env, "ignore_warn")))       decoder->checksum_policy = CHECKSUM_IGNORE;
+            else {
+                return parse_error( st, env, "Unknown checksum_policy", option );
+            }
+
         } else {
             return parse_error( st, env, "Not supported option: ", tuple[0] );
         }
     }
 
+
+    if (decoder->checksum_policy == CHECKSUM_REQUIRE_KEY && !decoder->has_checksum_key) {
+        return make_error(st, env, "checksum_policy require_key needs a checksum_key");
+    }
 
     return decoder_iterate( env
                           , sizeof(arguments) / sizeof(arguments[0]) 
@@ -685,17 +793,23 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         }
         decoder->version = version;
 
+        int is_checksummed = 0;
+        if ( (encoding_flags & SRL_PROTOCOL_ENCODING_CHECKSUM) && version >= 6 ) {
+            /* types 8-12: the keyed-checksum forms of types 0-4, whose
+             * envelope follows the header suffix */
+            is_checksummed = 1;
+            encoding_flags &= ~SRL_PROTOCOL_ENCODING_CHECKSUM;
+        }
+
         if ( encoding_flags & SRL_PROTOCOL_ENCODING_CHECKSUM ) {
-            /* types 8-12 wrap the document in a keyed checksum; refuse them
-             * rather than decode a document whose checksum is unverified */
             if (errorMsg == NULL)
-                errorMsg = "Keyed checksum Sereal documents are not supported";
+                errorMsg = "Sereal document type is not valid for its protocol version";
             encoding_flags = -1;
         } else if ( encoding_flags == SRL_PROTOCOL_ENCODING_ZSTD && version >= 4 ) {
             if (errorMsg == NULL)
                 errorMsg = "Zstd-compressed Sereal documents are not supported";
             encoding_flags = -1;
-        } else if (  ( encoding_flags == SRL_PROTOCOL_ENCODING_SNAPPY && version != 1 )
+        } else if (  ( encoding_flags == SRL_PROTOCOL_ENCODING_SNAPPY && version != 1 && !is_checksummed )
                   || ( encoding_flags == SRL_PROTOCOL_ENCODING_ZLIB && version < 3 ) ) {
             /* type 1 exists only in v1, zlib only from v3 */
             if (errorMsg == NULL)
@@ -749,6 +863,14 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     
         //TODO: add code for processing the header
         decoder->pos += header_size;
+
+        if (is_checksummed) {
+            const char *msg = read_checksum_envelope(decoder);
+            if (msg != NULL)
+                return dec_error(decoder, msg);
+        } else if (decoder->checksum_policy == CHECKSUM_REQUIRE_KEY) {
+            return dec_error(decoder, "checksum_policy require_key refuses an unprotected document");
+        }
 
         /* v1 offsets are absolute: in a compressed v1 document they count as
          * if the decompressed body followed the header directly */
