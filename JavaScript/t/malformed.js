@@ -135,5 +135,140 @@ var VALID_COPY = "4261612f02";
     ok(res === "ok", "reused decoder: read then decodes 999 levels", res);
 })();
 
+var V7 = "3df3726c0700";
+decodes("4261612f07", ["a", "a"], "v1 COPY uses a document offset", "3d73726c0100");
+decodes("4261612f02", ["a", "a"], "v2 COPY uses a body offset", "3d73726c0200");
+decodes("44220000003f350034", [0.5, true, 0, false], "v5 portable values", "3df3726c0500");
+ok(decode("3cc300", V7) === -67, "v7 negative varint");
+ok(decode("20ffffffffffffffffff01", V7) === BigInt("18446744073709551615"), "lossless 64-bit varint");
+ok(decode("21ffffffffffffffffff01", V7) === BigInt("-9223372036854775808"), "lossless 64-bit zigzag");
+ok(decode("2702cebb", V7) === "λ", "STR_UTF8 decodes UTF-8 rather than Latin-1");
+ok(decode("38200102030405060708090a0b0c0d0e0f", V7) instanceof Sereal.Float128, "v7 preserves FLOAT_128 bytes");
+ok(decode("3e26067636352e3636", V7).value === "AB", "v7 reads Perl v-strings");
+decodes("3e01030102104261612f08", ["a", "a"], "v7 declaration preserves wire offsets", V7);
+rejects("01", /version/, "future version rejected", "3df3726c0800");
+rejects("3c00", /magnitude/, "zero NEG_VARINT rejected", V7);
+rejects("3c43", /version/, "NEG_VARINT requires v6", "3df3726c0500");
+rejects("01", /checksumKey/, "checksummed packets require a key", "3df3726c8700");
+
+var key = new CtxUint8Array(16);
+for (var index = 0; index < key.length; index++) key[index] = index;
+ok(Buffer.from(Sereal.Checksum.digest(key, 0, new CtxUint8Array(0))).toString("hex") === "310e0edd47db6f72",
+    "SipHash-2-4 reference vector");
+var authenticated = new Sereal.Decoder({ checksumKey: key, requireChecksum: true });
+rejectsWith(function () { authenticated.decodeDocument(new Sereal.Encoder().encode(1)); }, /required/,
+    "required checksum rejects an unsigned packet");
+for (var checksumType = 0; checksumType <= 2; checksumType++) {
+    ["raw", "snappy", "zlib"].forEach(function (codec) {
+        var wire = new Sereal.Encoder(7, codec, { checksumKey: key, checksumType: checksumType }).encode([1, -67, "λ"]);
+        var document = authenticated.decodeDocument(wire);
+        ok(document.header.checksum_type === checksumType && JSON.stringify(document.body) === '[1,-67,"λ"]',
+            "verifies v7 " + codec + " checksum type " + checksumType);
+        wire[wire.length - 1] ^= 1;
+        rejectsWith(function () { authenticated.decodeDocument(wire); }, /verification failed/,
+            "rejects a changed " + codec + " payload for checksum type " + checksumType);
+    });
+}
+rejects("3e0103017f1001", /LONG_DOUBLE/, "opaque LONG_DOUBLE declaration rejected", V7);
+rejects("39", /CANONICAL_UNDEF requires protocol version 3/, "CANONICAL_UNDEF requires v3", "3d73726c0200");
+decodes("423925", [undefined, null], "CANONICAL_UNDEF in v3", "3df3726c0300");
+rejects("510102", /hash key/, "integer hash key rejected");
+// REGEXP "a.c" with modifiers: i, m and s map directly, the rest are refused
+(function () {
+    var re = decode("3163612e636173");
+    ok(re instanceof vm.runInContext("RegExp", ctx) && re.dotAll && re.source === "a.c", "REGEXP with the s modifier");
+})();
+rejects("3163612e636175", /modifiers 'u'/, "REGEXP charset modifier rejected");
+rejects("3163612e636167", /modifiers 'g'/, "REGEXP JavaScript-only flag rejected");
+rejects("3163612e63627878", /modifiers 'xx'/, "REGEXP x modifier rejected");
+rejects("5141616101", /hash key/, "array hash key rejected");
+
+for (var protocol = 1; protocol <= 7; protocol++) {
+    ["raw"].concat(protocol >= 3 ? ["zlib"] : []).forEach(function (codec) {
+        var shared = ["λ", true, BigInt("18446744073709551615"), -67];
+        var value = { left: shared, right: shared };
+        value.self = value;
+        var wire = new Sereal.Encoder(protocol, codec).encode(value);
+        var document = new Sereal.Decoder().decodeDocument(wire);
+        var actual = document.body;
+        ok(document.header.version === protocol && actual.self === actual && actual.left === actual.right &&
+            actual.left[0] === "λ" && actual.left[1] === true && actual.left[2] === shared[2] && actual.left[3] === -67,
+            "v" + protocol + " " + codec + " round trip preserves integers, UTF-8 and reference identity");
+    });
+}
+
+var typed = new Sereal.Decoder({binaryAsUint8Array: true});
+var mixedBytes = new CtxUint8Array(Buffer.from(V7 + "51616b4361e92702c3a92f02", "hex"));
+var mixed = typed.decodeDocument(mixedBytes).body.k;
+ok(mixed[0] instanceof CtxUint8Array && mixed[0][0] === 233 && mixed[1] === "é" &&
+    mixed[2] instanceof CtxUint8Array && mixed[2][0] === 107, "binary values retain bytes and binary keys remain property names");
+mixedBytes.fill(0);
+ok(mixed[0][0] === 233, "decoded binary values own their bytes");
+var blob = new CtxUint8Array(64);
+blob[63] = 255;
+var binaryWire = new Sereal.Encoder().encode(blob);
+ok(typed.decodeDocument(binaryWire).body[63] === 255 &&
+    new Sereal.Decoder().decodeDocument(binaryWire).body.charCodeAt(63) === 255,
+    "long binary values support typed bytes and the default Latin-1 mapping");
+var typedRegex = typed.decodeDocument(new CtxUint8Array(Buffer.from(V7 + "3161616169", "hex"))).body;
+ok(typedRegex.test("A"), "binary regexp patterns remain text");
+var objects = typed.decodeDocument(new CtxUint8Array(Buffer.from(V7 + "422c6141402d0340", "hex"))).body;
+ok(objects[0].name === "A" && objects[1].name === "A", "binary class names support OBJECT and OBJECTV");
+rejectsWith(function () { new Sereal.Decoder({checksumKey: "0123456789abcdef"}); }, /16 bytes/,
+    "a checksum key must be a byte array");
+[-1, 0.5, Infinity, NaN].forEach(function (limit) {
+    rejectsWith(function () { new Sereal.Decoder({maxUncompressedSize: limit}); }, /safe integer/,
+        "invalid uncompressed size limit " + limit);
+});
+
+var native = require("../build/sereal.js");
+var hasZstd = typeof require("zlib").zstdDecompressSync === "function";
+function rejectsIn(port, fn, re, name) {
+    try {
+        fn();
+        ok(false, name, "no exception");
+    } catch (e) {
+        ok(e instanceof port.SerealException && re.test(e.msg), name, e.msg || e.message);
+    }
+}
+[[Sereal, "browser"], [native, "Node"]].forEach(function (env) {
+    var port = env[0], platform = env[1];
+    var codecs = ["snappy", "zlib"];
+    if (platform === "Node" && hasZstd) codecs.push("zstd");
+    codecs.forEach(function (codec) {
+        var wire = new port.Encoder(7, codec).encode("bounded");
+        ok(new port.Decoder({maxUncompressedSize: 9}).decodeDocument(wire).body === "bounded",
+            platform + " " + codec + " accepts a body at the byte limit");
+        rejectsIn(port, function () { new port.Decoder({maxUncompressedSize: 8}).decodeDocument(wire); },
+            /maxUncompressedSize/, platform + " " + codec + " checks the output limit");
+        if (codec === "zlib") {
+            wire[6]--;
+            rejectsIn(port, function () { new port.Decoder().decodeDocument(wire); }, /length|larger|buffer/i,
+                platform + " zlib enforces the declared length during inflation");
+            wire[6]++;
+            wire[wire.length - 1] ^= 1;
+            rejectsIn(port, function () { new port.Decoder().decodeDocument(wire); }, /check/,
+                platform + " zlib validates the stream checksum");
+        }
+    });
+});
+rejectsWith(function () { new Sereal.Encoder(7, "zstd").encode(1); }, /native Zstd/,
+    "browser reports missing native Zstd");
+if (hasZstd) {
+    [1, 1000, 150000].forEach(function (size) {
+        var bytes = new Uint8Array(size);
+        var packet = new native.Encoder(4, "zstd").encode(bytes);
+        var doc = new native.Decoder({binaryAsUint8Array: true}).decodeDocument(packet);
+        ok(doc.body.length === size && doc.header.type === 4 && doc.header.body_uncompressed_length >= size,
+            "Zstd frame content size for " + size + " input bytes");
+    });
+    var zlib = require("zlib");
+    var params = {};
+    params[zlib.constants.ZSTD_c_contentSizeFlag] = 0;
+    var sizeless = zlib.zstdCompressSync(Buffer.from([1]), {params: params});
+    var sizelessDoc = Buffer.concat([Buffer.from([61, 243, 114, 108, 68, 0, sizeless.length]), sizeless]);
+    rejectsIn(native, function () { new native.Decoder().decodeDocument(sizelessDoc); },
+        /frame content size/, "Zstd requires a frame content size");
+}
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");

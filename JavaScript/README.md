@@ -1,14 +1,83 @@
-Sereal implementation in JavaScript
-===================================
+# Sereal for JavaScript
 
-Supports up to Sereal v3.0
+Read and write portable Sereal documents in wire versions 1 through 7.
+In Node.js, load the CommonJS module. In a browser, load
+`build/sereal.js` as a script to get the same `Sereal` namespace.
 
-Example can be run at example/index.html, please run it using a web server (http) and open the console to see the results
-
-Usage
+```javascript
+const Sereal = require("./build/sereal.js");
+const bytes = new Sereal.Encoder().encode({ answer: 42 });
+const document = new Sereal.Decoder().decodeDocument(bytes);
+console.log(document.body.answer);  // 42
 ```
-var dec = new Sereal.Decoder();
-var doc = dec.decodeDocument(bytes);  // DataReader, or any data object that can be passed into DataReader (e.g. Uint8Array)
-var data = doc.body;
-console.log(data);
+
+## Compression
+
+`new Sereal.Encoder()` writes version 7 with raw framing. Pass the wire
+version and compression name to choose another format.
+
+| Compression | Wire versions | Node.js | Browser |
+| --- | --- | --- | --- |
+| `"raw"` | 1–7 | Built in | Built in |
+| `"snappy"` | 1–7 | Built in | Built in |
+| `"zlib"` | 3–7 | Native zlib | Load the bundled `libs/zlib-0.2.0/zlib.min.js` first |
+| `"zstd"` | 4–7 | Requires native Zstd in `node:zlib` | Unsupported |
+
+Both encoder and decoder support the combinations in the table. The
+Snappy encoder uses incremental framing (type 2) in every version. The
+decoder also accepts type 1 in v1 and in checksum envelopes. Zstd uses
+a single frame with a declared content size. Node added its Zstd API in
+versions 22.15.0 and 23.8.0. [Node.js zlib documentation](https://nodejs.org/api/zlib.html#zlibzstdcompresssyncbuffer-options)
+
+The decoder limits the uncompressed size of a compressed body to 256 MiB
+by default. Use `new Sereal.Decoder({maxUncompressedSize: bytes})` to
+choose a limit in bytes. Zero rejects all nonempty compressed bodies.
+Raw documents and header metadata are outside this limit.
+
+## JavaScript and Perl values
+
+The encoder accepts strings, `Uint8Array` (including Node buffers),
+booleans, numbers and `null`. It uses `WeakMap` to preserve shared arrays,
+plain objects and cycles. Use `BigInt` for integers outside the safe
+`Number` range. Decoding those integers requires runtime `BigInt` support.
+
+The decoder maps UTF-8 strings to JavaScript text. Binary strings decode
+to Latin-1 text by default. To preserve the distinction through a read
+and write, use `new Sereal.Decoder({binaryAsUint8Array: true})`. Binary
+values then decode to independent byte arrays. Hash keys, class names and
+regular expression patterns use JavaScript strings in both modes.
+
+`Sereal.Float128` retains the 16 wire bytes. `Sereal.VString` retains
+the Perl v-string spelling and its string value. Perl objects decode to
+data wrappers. The decoder rejects native `LONG_DOUBLE` values and opaque
+`LONG_DOUBLE` declarations. Floats use little-endian byte order in every
+version. This excludes v1 to v6 documents from big-endian producers.
+Perl regular expressions become `RegExp` objects with the `i`, `m` and
+`s` flags. The decoder rejects other modifiers. Perl-only pattern syntax
+may match differently.
+
+## Keyed checksums
+
+Versions 6 and 7 support keyed checksums with every supported codec.
+Pass a 16-byte `Uint8Array` key to both ends.
+
+```javascript
+const key = Sereal.Checksum.prepareKey(secretBytes, saltBytes);
+const encoder = new Sereal.Encoder(7, "snappy", { checksumKey: key });
+const decoder = new Sereal.Decoder({ checksumKey: key, requireChecksum: true });
+const value = decoder.decodeDocument(encoder.encode("hello")).body;
 ```
+
+The encoder defaults to wire checksum type 2. Set `checksumType` to
+select type 0 or 1. The decoder checks protected documents before
+decompressing or interpreting their contents. Set `requireChecksum` to
+require verification for every document.
+
+## Development
+
+Regenerate the checked-in bundle and declarations with TypeScript 1.8.10
+using `tsc --declaration -p JavaScript` from the repository root. Run
+`node JavaScript/t/malformed.js` and `node JavaScript/t/snappy.js` to
+test the bundle. `JavaScript/t/perl_interop.js` checks both directions
+against Perl when `SEREAL_PERL` names a Perl command that can load Sereal
+7.011 or later. Run it with a Zstd-capable Node to include that codec.
