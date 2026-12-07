@@ -1,7 +1,10 @@
 import os
 import re
 import zlib
+from collections import namedtuple
+from hmac import compare_digest
 
+from sereal import checksum
 from sereal import constants as const
 from sereal import reader
 from sereal import exception
@@ -22,8 +25,50 @@ except ImportError:
     _snappy = None
 
 
+Float128 = namedtuple('Float128', 'wire_bytes')
+VString = namedtuple('VString', 'spelling value')
+PerlRegexp = namedtuple('PerlRegexp', 'pattern modifiers')
+_VSTRING = re.compile(r'v?[0-9_]*(?:\.[0-9][0-9_]*)*\Z')
+
+
+class PerlObject:
+    def __init__(self, classname, data=None, frozen=False, scalar=False):
+        self.classname = classname
+        self.data = data
+        self.frozen = frozen
+        self.scalar = scalar
+
+
+class PerlReference:
+    def __init__(self, value=None):
+        self.value = value
+
+
+def _validate_modifiers(modifiers):
+    if not isinstance(modifiers, bytes) or len(modifiers) > const.SRL_SHORT_BINARY_LEN:
+        raise exception.SrlError('bad regexp: expected short binary modifiers')
+    if any(c not in b'msixpndlua' for c in modifiers):
+        raise exception.SrlError('bad regexp: unsupported flag')
+    charset = bytes(c for c in modifiers if c in b'dlua')
+    if charset not in (b'', b'd', b'l', b'u', b'a', b'aa'):
+        raise exception.SrlError('bad regexp: conflicting character set modifiers')
+
+
+def _vstring_components(spelling):
+    if not isinstance(spelling, str) or not spelling or not _VSTRING.match(spelling):
+        raise exception.SrlError('bad v-string spelling')
+    components = []
+    for component in spelling.lstrip('v').split('.'):
+        value = 0
+        for digit in component.replace('_', ''):
+            value = (10 * value + int(digit)) & ((1 << 64) - 1)
+        components.append(value)
+    return components
+
+
 class SrlDecoder(object):
-    def __init__(self, object_factory=None, **settings):
+    def __init__(self, object_factory=None, *, preserve_regexps=False, preserve_references=False,
+                 checksum_key=None, require_checksum=False, **settings):
         super(SrlDecoder, self).__init__()
 
         # default decode behaviour settings
@@ -47,37 +92,63 @@ class SrlDecoder(object):
         self.reader = None
         self.tracked_items = {}
         self.perl_compatible = False
-        self.body_offset = 0
+        self.offset_base = 0
+        self.value_start = 0
         self.copy_depth = 0
         self.depth = 0
         self.object_factory = object_factory if object_factory is not None else self._default_object_factory
+        self.preserve_regexps = preserve_regexps
+        self.preserve_references = preserve_references
+        checksum.check_key(checksum_key)
+        if require_checksum and checksum_key is None:
+            raise ValueError('require_checksum needs a checksum_key')
+        self.checksum_key = checksum_key
+        self.require_checksum = require_checksum
+        self.protected = False
 
     def decode(self, byte_str):
+        self._start_document(byte_str, read_metadata=False)
+        return self._decode_body()
+
+    def decode_with_header(self, byte_str):
+        metadata = self._start_document(byte_str, read_metadata=True)
+        return metadata, self._decode_body()
+
+    def _start_document(self, byte_str, read_metadata):
         self.reader = reader.SrlDocumentReader(byte_str)
         self.tracked_items = {}
+        self.blessed_items = {}
+        self.scalar_references = {}
         self.copy_depth = 0
         self.depth = 0
 
-        self._decode_header()
-        self.body_offset = self.reader.tell()
-        return self._decode_body()
+        return self._decode_header(read_metadata)
 
-    def _decode_header(self):
-        magic = self.reader.read_uint32()
-
-        if (hex(magic) != const.SRL_MAGIC_STRING_HIGHBIT_UINT_LE):
+    def _decode_header(self, read_metadata):
+        magic = hex(self.reader.read_uint32())
+        if magic not in (const.SRL_MAGIC_STRING_UINT_LE, const.SRL_MAGIC_STRING_HIGHBIT_UINT_LE):
             raise exception.SrlError('bad header: invalid magic string')
 
         doc_version_type = self.reader.read_uint8()
         doc_version = (doc_version_type & 15)
         doc_type = (doc_version_type >> 4) & 15
 
-        if doc_version not in [3, 4]:
+        if not 1 <= doc_version <= 7:
             raise exception.SrlError('bad header: unsupported protocol version {}'.format(doc_version))
+        expected_magic = const.SRL_MAGIC_STRING_UINT_LE if doc_version < 3 else const.SRL_MAGIC_STRING_HIGHBIT_UINT_LE
+        if magic != expected_magic:
+            raise exception.SrlError('bad header: invalid magic string for protocol version {}'.format(doc_version))
 
-        if doc_type == const.SRL_ENCODING_RAW or doc_type == const.SRL_ENCODING_ZLIB:
+        self.protected = doc_version >= 6 and 8 <= doc_type <= 12
+        if self.protected:
+            doc_type -= 8
+        elif self.require_checksum:
+            raise exception.SrlError('a keyed checksum is required')
+        if doc_type == const.SRL_ENCODING_RAW:
             pass
-        elif doc_type == const.SRL_ENCODING_SNAPPY_INCREMENTAL:
+        elif doc_type == const.SRL_ENCODING_ZLIB and doc_version >= 3:
+            pass
+        elif doc_type == const.SRL_ENCODING_SNAPPY_INCREMENTAL or (doc_type == const.SRL_ENCODING_SNAPPY and (doc_version == 1 or self.protected)):
             if _snappy is None:
                 raise exception.SrlError('bad header: unsupported document type {} (snappy library not installed)'.format(doc_type))
         elif doc_type == const.SRL_ENCODING_ZSTD:
@@ -89,12 +160,49 @@ class SrlDecoder(object):
             raise exception.SrlError('bad header: unsupported document type {}'.format(doc_type))
 
         header_suffix_size = self.reader.read_varint()
-        if header_suffix_size:
-            # Skipping the suffix.
-            self.reader.read_bin(header_suffix_size)
+        suffix_start = self.reader.tell()
+        if header_suffix_size > self.reader.remaining():
+            raise exception.SrlError('unexpected end of input in header suffix')
+        self.reader.seek(header_suffix_size)
+        if self.protected:
+            self._verify_checksum()
 
         self.header['version'] = doc_version
         self.header['type'] = doc_type
+        if read_metadata and doc_version >= 2 and header_suffix_size:
+            document = self.reader
+            suffix = document.contents()[suffix_start:suffix_start + header_suffix_size]
+            if suffix[0] & 1:
+                self.reader = reader.SrlDocumentReader(suffix[1:])
+                self.offset_base = -1
+                self.value_start = 0
+                try:
+                    return self._decode_bytes()
+                finally:
+                    self.reader = document
+                    self.tracked_items = {}
+                    self.blessed_items = {}
+                    self.scalar_references = {}
+
+    def _verify_checksum(self):
+        if self.checksum_key is None:
+            raise exception.SrlError('keyed checksum envelope requires a checksum_key')
+        checksum_type = self.reader.read_uint8()
+        if checksum_type >= len(checksum.TAG_LENGTHS):
+            raise exception.SrlError('unsupported checksum type {}'.format(checksum_type))
+        tag_length = self.reader.read_varint()
+        if tag_length != checksum.TAG_LENGTHS[checksum_type]:
+            raise exception.SrlError('invalid checksum length')
+        tag_start = self.reader.tell()
+        tag = self.reader.read_bin(tag_length)
+        tag_end = self.reader.tell()
+        payload_length = self.reader.read_varint()
+        if payload_length != self.reader.remaining():
+            raise exception.SrlError('checksummed payload length mismatch')
+        data = self.reader.contents()
+        actual = checksum.digest(self.checksum_key, checksum_type, data[:tag_start], data[tag_end:])
+        if not compare_digest(tag, actual):
+            raise exception.SrlError('checksum verification failed')
 
     def _read_compressed_slice(self, compressed_len, codec_name):
         if compressed_len == 0:
@@ -161,41 +269,83 @@ class SrlDecoder(object):
             raise exception.SrlError('bad zstd payload: missing or empty frame content size')
         self._check_uncompressed_limit(expected_size, 'zstd')
         try:
-            uncompressed = _zstandard.ZstdDecompressor().decompress(compressed_data, max_output_size=expected_size)
+            decomp = _zstandard.ZstdDecompressor()
+            if self.protected:
+                uncompressed = decomp.decompress(compressed_data, max_output_size=expected_size, allow_extra_data=False)
+            else:
+                uncompressed = decomp.decompress(compressed_data, max_output_size=expected_size)
         except _zstandard.ZstdError as e:
             raise exception.SrlError('bad zstd payload: {}'.format(e))
         if len(uncompressed) != expected_size:
             raise exception.SrlError('bad zstd payload: uncompressed size mismatch')
         return uncompressed
 
-    def _decompress_snappy(self):
-        """Decompress a type-2 Sereal incremental snappy payload (<compressed_len><blob>)."""
-        compressed_len = self.reader.read_varint()
+    def _decompress_snappy(self, doc_type):
+        if doc_type == const.SRL_ENCODING_SNAPPY:
+            compressed_len = self.reader.remaining()
+        else:
+            compressed_len = self.reader.read_varint()
         compressed_data = self._read_compressed_slice(compressed_len, 'snappy')
+        expected_size = reader.SrlDocumentReader(compressed_data).read_varint()
+        self._check_uncompressed_limit(expected_size, 'snappy')
         try:
             uncompressed = _snappy.uncompress(compressed_data)
         except Exception as e:
             raise exception.SrlError('bad snappy payload: {}'.format(e))
-        self._check_uncompressed_limit(len(uncompressed), 'snappy')
+        if len(uncompressed) != expected_size:
+            raise exception.SrlError('bad snappy payload: uncompressed size mismatch')
         return uncompressed
 
     def _decode_body(self):
         doc_type = self.header['type']
+        doc_version = self.header['version']
+        header_size = self.reader.tell()
+        self.offset_base = 0 if doc_version == 1 else header_size - 1
         if doc_type != const.SRL_ENCODING_RAW:
             if doc_type == const.SRL_ENCODING_ZLIB:
                 uncompressed = self._decompress_zlib()
             elif doc_type == const.SRL_ENCODING_ZSTD:
                 uncompressed = self._decompress_zstd()
-            elif doc_type == const.SRL_ENCODING_SNAPPY_INCREMENTAL:
-                uncompressed = self._decompress_snappy()
+            elif doc_type in (const.SRL_ENCODING_SNAPPY, const.SRL_ENCODING_SNAPPY_INCREMENTAL):
+                uncompressed = self._decompress_snappy(doc_type)
             else:
                 raise exception.SrlError('bad header: unsupported document type {}'.format(doc_type))
-            # Offsets inside a decompressed body are 1-based from the start of the decompressed buffer.
+            self._check_payload_end()
             self.reader = reader.SrlDocumentReader(uncompressed)
-            self.body_offset = 0
-        return self._decode_bytes()
+            # V1 offsets include the header even when only the decompressed body remains.
+            self.offset_base = -header_size if doc_version == 1 else -1
+        if doc_version == 7:
+            self._read_declaration()
+        self.value_start = self.reader.tell()
+        value = self._decode_bytes()
+        self._check_payload_end()
+        return value
 
-    def _decode_tag(self, tag):
+    def _check_payload_end(self):
+        if self.protected and self.reader.remaining():
+            raise exception.SrlError('checksummed payload contains trailing bytes')
+
+    def _read_declaration(self):
+        if self.reader.remaining() < 2:
+            return
+        start = self.reader.tell()
+        if (self.reader.read_uint8(), self.reader.read_uint8()) != (const.SRL_TYPE_EXTEND, const.SRL_EXT_DECLARE):
+            self.reader.seek(start, os.SEEK_SET)
+            return
+        payload = reader.SrlDocumentReader(self.reader.read_bin(self.reader.read_varint()))
+        kind = payload.read_varint()
+        if kind != 1 or payload.remaining() != 2:
+            raise exception.SrlError('bad declaration: unsupported kind or descriptor length')
+        format_id = payload.read_uint8() & 0x7f
+        storage_size = payload.read_uint8()
+        if format_id not in (1, 2, 3, 4, 127) or storage_size == 0:
+            raise exception.SrlError('bad declaration: invalid native LONG_DOUBLE descriptor')
+
+    def _require_version(self, min_version, name):
+        if self.header['version'] < min_version:
+            raise exception.SrlError('{} requires protocol version {}'.format(name, min_version))
+
+    def _decode_tag(self, tag, track_pos, perl_object):
         if tag >= const.SRL_TYPE_POS_0 and tag < const.SRL_TYPE_POS_0 + 16:
             return int(tag)
 
@@ -208,11 +358,28 @@ class SrlDecoder(object):
         elif tag == const.SRL_TYPE_DOUBLE:
             return self.reader.read_double()
 
+        elif tag == const.SRL_TYPE_FLOAT_128:
+            self._require_version(5, 'FLOAT_128')
+            return Float128(self.reader.read_bin(16))
+
+        elif tag == const.SRL_TYPE_LONG_DOUBLE:
+            raise exception.SrlError('native LONG_DOUBLE is unsupported')
+
         elif tag == const.SRL_TYPE_VARINT:
             return self.reader.read_varint()
 
         elif tag == const.SRL_TYPE_ZIGZAG:
             return self._decode_zigzag()
+
+        elif tag == const.SRL_TYPE_NEG_VARINT:
+            self._require_version(6, 'NEG_VARINT')
+            magnitude = self.reader.read_varint()
+            if not 0 < magnitude <= 1 << 63:
+                raise exception.SrlError('bad NEG_VARINT: magnitude out of range')
+            return -magnitude
+
+        elif tag == const.SRL_TYPE_EXTEND:
+            return self._decode_extend()
 
         elif tag == const.SRL_TYPE_UNDEF:
             return None
@@ -224,41 +391,37 @@ class SrlDecoder(object):
             return self._decode_str_utf8()
 
         elif tag == const.SRL_TYPE_REFN:
-            return self._decode_refn(tag)
+            return self._decode_bytes(perl_object=perl_object, as_referent=True)
 
         elif tag == const.SRL_TYPE_REFP:
             return self._decode_refp()
 
         elif tag == const.SRL_TYPE_HASH:
             ln = self.reader.read_varint()
-            return self._decode_hash(ln)
+            return self._decode_hash(ln, track_pos)
 
         elif tag == const.SRL_TYPE_ARRAY:
             ln = self.reader.read_varint()
-            return self._decode_array(ln)
+            return self._decode_array(ln, track_pos)
 
-        elif tag == const.SRL_TYPE_OBJECT:
-            return self._decode_object()
-
-        elif tag == const.SRL_TYPE_OBJECTV:
-            return self._decode_objectv()
+        elif tag in (const.SRL_TYPE_OBJECT, const.SRL_TYPE_OBJECTV):
+            return self._decode_object(tag, track_pos, frozen=False)
 
         elif tag == const.SRL_TYPE_ALIAS:
-            return self._decode_refp()
+            return self._decode_refp(alias=True)
 
         elif tag == const.SRL_TYPE_WEAKEN:
             return self._decode_bytes()
 
-        elif tag == const.SRL_TYPE_OBJECT_FREEZE:
-            return self._decode_object()
-
-        elif tag == const.SRL_TYPE_OBJECTV_FREEZE:
-            return self._decode_objectv()
+        elif tag in (const.SRL_TYPE_OBJECT_FREEZE, const.SRL_TYPE_OBJECTV_FREEZE):
+            self._require_version(2, 'OBJECT_FREEZE')
+            return self._decode_object(tag, track_pos, frozen=True)
 
         elif tag == const.SRL_TYPE_REGEXP:
             return self._decode_regexp()
 
         elif tag == const.SRL_TYPE_CANONICAL_UNDEF:
+            self._require_version(3, 'CANONICAL_UNDEF')
             return None
 
         elif tag == const.SRL_TYPE_FALSE:
@@ -267,16 +430,20 @@ class SrlDecoder(object):
         elif tag == const.SRL_TYPE_TRUE:
             return True
 
+        elif tag in (const.SRL_TYPE_NO, const.SRL_TYPE_YES):
+            self._require_version(5, 'NO and YES')
+            return tag == const.SRL_TYPE_YES
+
         elif tag == const.SRL_TYPE_COPY:
             return self._get_copy()
 
         elif tag >= const.SRL_TYPE_ARRAYREF_0 and tag < const.SRL_TYPE_ARRAYREF_0 + 16:
             ln = tag & 15
-            return self._decode_array(ln)
+            return self._decode_array(ln, track_pos)
 
         elif tag >= const.SRL_TYPE_HASHREF_0 and tag < const.SRL_TYPE_HASHREF_0 + 16:
             ln = tag & 15
-            return self._decode_hash(ln)
+            return self._decode_hash(ln, track_pos)
 
         elif tag >= const.SRL_TYPE_SHORT_BINARY_0 and tag < const.SRL_TYPE_SHORT_BINARY_0 + 32:
             # Note: self.reader.read_str() automatically decodes as utf-8.
@@ -286,7 +453,7 @@ class SrlDecoder(object):
         else:
             raise exception.SrlError('bad tag: unsupported tag {}'.format(tag))
 
-    def _decode_bytes(self, force_track_pos=False):
+    def _decode_bytes(self, force_track_pos=False, perl_object=None, as_referent=False):
         track_pos = None
         tag = self.reader.read_uint8()
         while (tag & ~const.SRL_TRACK_BIT) == const.SRL_TYPE_PAD:
@@ -294,27 +461,45 @@ class SrlDecoder(object):
 
         if (tag & const.SRL_TRACK_BIT) != 0 or force_track_pos:
             tag = tag & ~const.SRL_TRACK_BIT
-            track_pos = self.reader.tell() - self.body_offset
+            track_pos = self.reader.tell() - 1 - self.offset_base
+            if perl_object is not None and not self.copy_depth:
+                self.blessed_items[track_pos] = perl_object
+
+        cell = None
+        bare_referent = tag in (const.SRL_TYPE_ARRAY, const.SRL_TYPE_HASH, const.SRL_TYPE_REGEXP)
+        if perl_object is not None and as_referent and not bare_referent:
+            perl_object.scalar = True
+            perl_object = None
+            as_referent = False
+        if self.preserve_references and (as_referent or track_pos is not None):
+            # A bare array, hash or regexp already maps to a Python reference type.
+            if not bare_referent:
+                cell = PerlReference()
+                if track_pos is not None and not self.copy_depth:
+                    self.scalar_references[track_pos] = cell
 
         self.depth += 1
         if self.depth > const.SRL_MAX_RECURSION_DEPTH:
             raise exception.SrlError('bad document: nesting deeper than {}'.format(const.SRL_MAX_RECURSION_DEPTH))
-        item = self._decode_tag(tag)
+        item = self._decode_tag(tag, track_pos, perl_object)
         self.depth -= 1
 
-        return self._track_item(track_pos, item)
+        self._track_item(track_pos, item)
+        if cell is not None:
+            cell.value = item
+            if as_referent:
+                return cell
+        return item
 
     def _get_copy(self):
         if self.copy_depth > 0:
             raise exception.SrlError('bad nested copy tag: recursive copy tag found')
 
         tag_pos = self.reader.tell() - 1
-        copy_pos = self.reader.read_varint()
-        copy_pos += self.body_offset-1
-
-        # offsets are 1-based from the body start and must point before the tag
-        if copy_pos < self.body_offset or copy_pos >= tag_pos:
-            raise exception.SrlError('bad copy tag: offset {} is not before the copy tag'.format(copy_pos - self.body_offset + 1))
+        offset = self.reader.read_varint()
+        copy_pos = offset + self.offset_base
+        if copy_pos < self.value_start or copy_pos >= tag_pos:
+            raise exception.SrlError('bad copy tag: offset {} is not before the copy tag'.format(offset))
 
         curr_pos = self.reader.tell()
 
@@ -326,22 +511,24 @@ class SrlDecoder(object):
 
         return copy
 
-    def _decode_array(self, ln):
+    def _decode_array(self, ln, track_pos):
         # every element takes at least one byte
         if ln > self.reader.remaining():
             raise exception.SrlError('bad array: count {} exceeds remaining input'.format(ln))
         a = []
+        self._track_item(track_pos, a)
 
         for i in range(0, ln):
             a.append(self._decode_bytes())
 
         return a
 
-    def _decode_hash(self, ln):
+    def _decode_hash(self, ln, track_pos):
         # every key and every value takes at least one byte
         if ln * 2 > self.reader.remaining():
             raise exception.SrlError('bad hash: count {} exceeds remaining input'.format(ln))
         h = {}
+        self._track_item(track_pos, h)
 
         for i in range(0, ln):
             key = self._decode_bytes()
@@ -353,15 +540,18 @@ class SrlDecoder(object):
 
         return h
 
-    def _decode_object(self):
-        # Saving the classname in case an OBJECTV refers to it later.
-        name = self._decode_bytes(force_track_pos=True)
-        data = self._decode_bytes()
-        return self.object_factory(classname=name, data=data)
-
-    def _decode_objectv(self):
-        key = self.reader.read_varint()
-        name = self._get_tracked_item(key)
+    def _decode_object(self, tag, track_pos, frozen):
+        if tag in (const.SRL_TYPE_OBJECT, const.SRL_TYPE_OBJECT_FREEZE):
+            name = self._decode_bytes(force_track_pos=True)
+        else:
+            name = self._get_tracked_item(self.reader.read_varint())
+        if self.object_factory is PerlObject:
+            obj = PerlObject(name, frozen=frozen)
+            if track_pos is not None and not self.copy_depth:
+                self.blessed_items[track_pos] = obj
+            # Backreferences to the underlying hash or array denote the blessed object.
+            obj.data = self._decode_bytes(perl_object=obj)
+            return obj
         data = self._decode_bytes()
         return self.object_factory(classname=name, data=data)
 
@@ -377,25 +567,46 @@ class SrlDecoder(object):
         iv = (uv >> 1) ^ (-(uv & 1))
         return iv
 
+    def _decode_extend(self):
+        self._require_version(6, 'EXTEND')
+        tag = self.reader.read_uint8()
+        if tag == const.SRL_EXT_DECLARE:
+            raise exception.SrlError('bad declaration: only allowed before the v7 body value')
+        if tag == const.SRL_EXT_UNDEF_DEADLY:
+            return None
+        if tag not in (const.SRL_EXT_VSTRING_BINARY, const.SRL_EXT_VSTRING_UTF8):
+            raise exception.SrlError('bad EXTEND: unsupported extended tag {}'.format(tag))
+        spelling = self.reader.read_str(self.reader.read_varint(), 'ascii')
+        components = _vstring_components(spelling)
+        if (tag == const.SRL_EXT_VSTRING_UTF8) != any(value > 127 for value in components):
+            raise exception.SrlError('bad v-string encoding')
+        try:
+            return VString(spelling, ''.join(chr(value) for value in components))
+        except (ValueError, OverflowError) as e:
+            raise exception.SrlError('v-string component cannot be represented in Python: {}'.format(e))
+
     def _decode_str_utf8(self):
         ln = self.reader.read_varint()
         return self.reader.read_str(ln)
 
     def _decode_regexp(self):
         pattern = self._decode_bytes()
-        flags = self._decode_bytes()
-        if isinstance(flags, bytes):
-            flags = flags.decode('latin-1')
-        if not isinstance(flags, str):
-            raise exception.SrlError('bad regexp: flags are not a string')
+        flag_tag = self.reader.read_uint8()
+        if not isinstance(pattern, (str, bytes)) or not const.SRL_TYPE_SHORT_BINARY_0 <= flag_tag < const.SRL_TRACK_BIT:
+            raise exception.SrlError('bad regexp: expected a pattern and short binary modifiers')
+        modifiers = self.reader.read_bin(flag_tag - const.SRL_TYPE_SHORT_BINARY_0)
+        _validate_modifiers(modifiers)
+        if self.preserve_regexps:
+            return PerlRegexp(pattern, modifiers)
+        flags = modifiers.decode('latin-1')
+        supported = {'i': re.I, 'm': re.M, 's': re.S, 'x': re.X, 'a': re.A, 'u': re.U, 'l': re.L, 'p': 0}
+        if flags.count('x') > 1:
+            raise exception.SrlError('bad regexp: /xx requires preserve_regexps=True')
         python_flags = 0
         for f in flags:
-            if f == 'p':
-                continue
-            upper_f = f.upper()
-            if upper_f not in re.RegexFlag.__members__:
+            if f not in supported:
                 raise exception.SrlError('bad regexp: unsupported flag {!r}'.format(f))
-            python_flags |= re.RegexFlag[upper_f]
+            python_flags |= supported[f]
         try:
             return re.compile(pattern, python_flags)
         except (re.error, TypeError, ValueError) as e:
@@ -412,9 +623,6 @@ class SrlDecoder(object):
             return self.reader.read_str(ln)
         return self.reader.read_bin(ln)
 
-    def _decode_refn(self, tag):
-        return self._decode_bytes()
-
     def _track_item(self, track_pos, item):
         if track_pos is None or self.copy_depth > 0:
             return item
@@ -426,6 +634,10 @@ class SrlDecoder(object):
             raise exception.SrlError('bad offset: {} is not a tracked item'.format(key))
         return self.tracked_items[key]
 
-    def _decode_refp(self):
+    def _decode_refp(self, alias=False):
         key = self.reader.read_varint()
+        if key in self.blessed_items:
+            return self.blessed_items[key]
+        if not alias and key in self.scalar_references:
+            return self.scalar_references[key]
         return self._get_tracked_item(key)

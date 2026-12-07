@@ -759,7 +759,7 @@ var Sereal;
             }
             if (this.protectedPayload)
                 doc.header.checksum_type = this.verifyChecksum(start);
-            if (suffix != null) {
+            if (suffix != null && this.version >= 2) {
                 doc.header.eight_bit_field = { value: suffix[0] };
                 doc.header.eight_bit_field.has_user_metadata = (doc.header.eight_bit_field.value & 1) !== 0;
                 if (doc.header.eight_bit_field.has_user_metadata)
@@ -1298,14 +1298,27 @@ var Sereal;
                 this.checksumKey = new Uint8Array(options.checksumKey);
             }
         }
-        Encoder.prototype.encode = function (value) {
+        Encoder.prototype.encode = function (value, metadata) {
             var type = { raw: 0, snappy: 2, zlib: 3, zstd: 4 }[this.compression];
             var versionAndType = this.protocolVersion | (type << 4);
             if (this.checksumKey != null)
                 versionAndType |= 0x80;
             var packet = [0x3d, this.protocolVersion < 3 ? 0x73 : 0xf3, 0x72, 0x6c,
-                versionAndType, 0];
-            var body = new BodyWriter(this.protocolVersion, this.protocolVersion === 1 ? packet.length : 1);
+                versionAndType];
+            if (arguments.length > 1) {
+                if (this.protocolVersion < 2)
+                    throw new Sereal.SerealException("header metadata requires protocol version 2 or later");
+                var header = new BodyWriter(this.protocolVersion, 1);
+                header.write(metadata, 0);
+                writeVarint(packet, header.data.length + 1);
+                packet.push(1);
+                packet = packet.concat(header.data);
+            }
+            else {
+                packet.push(0);
+            }
+            var headerLength = packet.length;
+            var body = new BodyWriter(this.protocolVersion, this.protocolVersion === 1 ? headerLength : 1);
             body.write(value, 0);
             var bytes = new Uint8Array(body.data);
             if (type === 3) {
@@ -1319,7 +1332,7 @@ var Sereal;
                 writeVarint(packet, bytes.length);
             }
             if (this.checksumKey != null) {
-                var framing = packet.splice(6);
+                var framing = packet.splice(headerLength);
                 packet.push(this.checksumType, Sereal.Checksum.tagLength(this.checksumType));
                 var size = [];
                 writeVarint(size, framing.length + bytes.length);
@@ -1375,6 +1388,9 @@ var Sereal;
             }
             else if (typeof value === "string") {
                 this.writeString(value);
+            }
+            else if (value instanceof Sereal.Alias) {
+                this.write(value.obj, depth + 1);
             }
             else if (value instanceof Sereal.Float128) {
                 if (this.version < 5 || value.wireBytes.length !== 16)

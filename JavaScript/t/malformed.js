@@ -88,6 +88,7 @@ decodes("52616101616102", { a: 2 }, "repeated hash key");
 // header suffix of 3 bytes with no user metadata (bit field 0x00) followed by
 // two more suffix bytes and the body 1: the suffix bytes used to be read as the body
 decodes("01", 1, "header suffix without metadata is skipped", "3df3726c0303000506");
+decodes("01", 1, "v1 opaque header suffix is skipped", "3d73726c0105616c706861");
 // header suffix of 3 bytes with user metadata 5, body 1
 (function () {
     var doc = new Sereal.Decoder().decodeDocument(new CtxUint8Array(Buffer.from("3df3726c0303010500" + "01", "hex")));
@@ -156,6 +157,18 @@ for (var index = 0; index < key.length; index++) key[index] = index;
 ok(Buffer.from(Sereal.Checksum.digest(key, 0, new CtxUint8Array(0))).toString("hex") === "310e0edd47db6f72",
     "SipHash-2-4 reference vector");
 var authenticated = new Sereal.Decoder({ checksumKey: key, requireChecksum: true });
+var meta = {kind: "sample"};
+meta.self = meta;
+var metaDoc = authenticated.decodeDocument(new Sereal.Encoder(7, "zlib", {checksumKey: key}).encode(meta, meta));
+ok(metaDoc.user_metadata.kind === "sample" && metaDoc.user_metadata.self === metaDoc.user_metadata &&
+   metaDoc.body.self === metaDoc.body && metaDoc.body !== metaDoc.user_metadata,
+   "authenticated metadata and body have independent reference graphs");
+rejectsWith(function () { new Sereal.Encoder(1).encode(1, {}); }, /metadata requires protocol version 2/,
+    "writer rejects structured metadata with v1");
+var aliases = decode("42e1612e02", V7);
+var copiedAliases = new Sereal.Decoder().decodeDocument(new Sereal.Encoder().encode(aliases)).body;
+ok(aliases[1] instanceof Sereal.Alias && JSON.stringify(copiedAliases) === '["a","a"]',
+   "writer maps a decoded scalar alias to its value");
 rejectsWith(function () { authenticated.decodeDocument(new Sereal.Encoder().encode(1)); }, /required/,
     "required checksum rejects an unsigned packet");
 for (var checksumType = 0; checksumType <= 2; checksumType++) {

@@ -192,7 +192,7 @@ class TestDecoderCompatibility(unittest.TestCase):
                 self.assertIn('exceeds limit', str(cm.exception))
 
     def test_snappy_incremental_missing_and_mocked(self):
-        packet = _wrap_packet(4, 2, _encode_varint(3) + b'xyz')
+        packet = _wrap_packet(4, 2, _encode_varint(3) + b'\x04xy')
         with mock.patch.object(decoder_mod, '_snappy', None):
             with self.assertRaises(SrlError) as cm:
                 SrlDecoder().decode(packet)

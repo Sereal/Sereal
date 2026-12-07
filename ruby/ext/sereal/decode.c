@@ -569,6 +569,12 @@ static u32 s_verify_checksum(sereal_t *s, const u8 key[16]) {
     return packet_end;
 }
 
+static u8 *s_alloc_decompressed(sereal_t *s, u64 size, u32 limit) {
+    if (size > limit)
+        s_raise(s,rb_eRangeError,"uncompressed body length %" PRIu64 " exceeds max_uncompressed_size %u",size,limit);
+    return s_alloc_or_raise(s,size ? (u32) size : 1);
+}
+
 static VALUE s_decode(VALUE v_args) {
     sereal_t *s = ((struct s_decode_args *) v_args)->s;
     VALUE args = ((struct s_decode_args *) v_args)->args;
@@ -581,12 +587,24 @@ static VALUE s_decode(VALUE v_args) {
     u8 checksum_key[16];
     int have_key = 0;
     int require_checksum = 0;
+    u32 max_uncompressed_size = 256U * 1024 * 1024;
     VALUE options = rb_ary_entry(args,argc - 1);
     if (argc > 1 && TYPE(options) == T_HASH) {
         VALUE key = rb_hash_lookup2(options,ID2SYM(rb_intern("checksum_key")),Qundef);
         VALUE required = rb_hash_lookup2(options,ID2SYM(rb_intern("require_checksum")),Qundef);
-        if (RHASH_SIZE(options) != (size_t) ((key != Qundef) + (required != Qundef)))
+        VALUE limit = rb_hash_lookup2(options,ID2SYM(rb_intern("max_uncompressed_size")),Qundef);
+        if (RHASH_SIZE(options) != (size_t) ((key != Qundef) + (required != Qundef) + (limit != Qundef)))
             rb_raise(rb_eArgError,"unknown Sereal decoder option");
+        if (limit == Qnil) {
+            max_uncompressed_size = UINT32_MAX;
+        } else if (limit != Qundef) {
+            if (TYPE(limit) != T_FIXNUM && TYPE(limit) != T_BIGNUM)
+                rb_raise(rb_eArgError,"max_uncompressed_size must be an integer or nil");
+            long long size = NUM2LL(limit);
+            if (size < 0 || size > UINT32_MAX)
+                rb_raise(rb_eRangeError,"max_uncompressed_size must fit an unsigned 32-bit integer");
+            max_uncompressed_size = (u32) size;
+        }
         have_key = s_copy_checksum_key(key,checksum_key);
         if (required != Qundef && required != Qtrue && required != Qfalse)
             rb_raise(rb_eArgError,"require_checksum must be true or false");
@@ -752,7 +770,7 @@ again:
             if (snappy_header_len == CSNAPPY_E_HEADER_BAD)
                 s_raise(s,rb_eTypeError,"invalid snappy header");
 
-            uncompressed = s_alloc_or_raise(s,uncompressed_len);
+            uncompressed = s_alloc_decompressed(s,uncompressed_len,max_uncompressed_size);
             // the stream may end before filling the declared length, so check what was produced
             u32 produced_len = uncompressed_len;
             int done = csnappy_decompress_noheader(src + snappy_header_len,
@@ -772,7 +790,7 @@ again:
                 s_raise(s,rb_eRangeError,"zlib body declares %" PRIu64 " uncompressed bytes for %" PRIu64 " compressed bytes",
                         uncompressed_len64,compressed_len);
             uncompressed_len = (u32) uncompressed_len64;
-            uncompressed = s_alloc_or_raise(s,uncompressed_len ? uncompressed_len : 1);
+            uncompressed = s_alloc_decompressed(s,uncompressed_len,max_uncompressed_size);
             z_stream inflater = {0};
             inflater.next_in = (Bytef *) src;
             inflater.avail_in = (uInt) compressed_len;
@@ -798,8 +816,11 @@ again:
                 s_raise(s,rb_eTypeError,"zstd body has no valid frame content size");
             if (frame_len > UINT32_MAX)
                 s_raise(s,rb_eRangeError,"zstd body declares %llu uncompressed bytes",frame_len);
+            size_t frame_size = ZSTD_findFrameCompressedSize(src,(size_t) compressed_len);
+            if (ZSTD_isError(frame_size) || frame_size != compressed_len)
+                s_raise(s,rb_eTypeError,"zstd body must contain exactly one complete frame");
             uncompressed_len = (u32) frame_len;
-            uncompressed = s_alloc_or_raise(s,uncompressed_len ? uncompressed_len : 1);
+            uncompressed = s_alloc_decompressed(s,uncompressed_len,max_uncompressed_size);
             size_t rc = ZSTD_decompress(uncompressed,uncompressed_len,src,(size_t) compressed_len);
             if (ZSTD_isError(rc) || rc != uncompressed_len) {
                 free(uncompressed);

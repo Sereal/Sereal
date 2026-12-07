@@ -391,7 +391,7 @@ declare module Sereal {
         private checksumKey;
         private checksumType;
         constructor(protocolVersion?: number, compression?: string, options?: EncoderOptions);
-        encode(value: any): Uint8Array;
+        encode(value: any, metadata?: any): Uint8Array;
     }
 }
 declare module Zlib {
