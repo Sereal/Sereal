@@ -2,6 +2,13 @@
 
 module Sereal {
 
+    export interface DecoderOptions {
+        checksumKey?: Uint8Array;
+        requireChecksum?: boolean;
+        maxUncompressedSize?: number;
+        binaryAsUint8Array?: boolean;
+    }
+
     export class Decoder {
 
         private perlStyleObjects: boolean = false;
@@ -17,9 +24,31 @@ module Sereal {
         private maxDepth: number = 1000;  // stays well below the stack depth of common engines
         private depth: number = 0;
         private inCopy: boolean = false;
+        private version = 3;
+        private offsetBase = 0;
+        private valueStart = 0;
+        private protectedPayload = false;
+        private maxUncompressedSize = Compression.DEFAULT_MAX_SIZE;
+        private binaryAsUint8Array = false;
+        private checksumKey: Uint8Array;
+        private requireChecksum = false;
         private tagReaders: Array<(tag?: number, trackPos?: number) => any> = new Array(128);
 
-        constructor() {
+        constructor(options: DecoderOptions = {}) {
+            this.binaryAsUint8Array = !!options.binaryAsUint8Array;
+            if (options.maxUncompressedSize != null) {
+                var limit = options.maxUncompressedSize;
+                if (Math.floor(limit) !== limit || limit < 0 || limit > Consts.MAX_SAFE_INTEGER)
+                    throw new SerealException("maxUncompressedSize must be a nonnegative safe integer");
+                this.maxUncompressedSize = limit;
+            }
+            if (options.checksumKey != null) {
+                Checksum.checkKey(options.checksumKey);
+                this.checksumKey = new Uint8Array(options.checksumKey);
+            }
+            this.requireChecksum = !!options.requireChecksum;
+            if (this.requireChecksum && this.checksumKey == null)
+                throw new SerealException("requireChecksum needs a checksumKey");
             this.mapTagReaders();
         }
 
@@ -28,6 +57,10 @@ module Sereal {
             // a previous document that threw may have left these set
             this.depth = 0;
             this.inCopy = false;
+            this.version = 3;
+            this.offsetBase = 0;
+            this.valueStart = 0;
+            this.protectedPayload = false;
             if (data instanceof DataReader)
                 this.reader = <DataReader>data;
             else
@@ -55,54 +88,143 @@ module Sereal {
             doc.header = new SerealDocumentHeader();
 
 
+            var start = this.reader.pos;
+            if (this.checksumKey != null) {
+                // Authenticate and decode the same snapshot of caller-owned bytes.
+                this.reader = new DataReader(new Uint8Array(this.reader.asUint8Array()));
+                this.reader.pos = start;
+            }
             doc.header.magic = this.reader.readInt32();
-            if (doc.header.magic != Consts.MAGIC)
-                throw new SerealException("bad magic");
-
             var versionAndType = this.reader.readByte();
 
-            doc.header.version= versionAndType & 15;
+            this.version = doc.header.version = versionAndType & 15;
             doc.header.type = (versionAndType & ~15) >> 4;
+            if (this.version < 1 || this.version > 7)
+                throw new SerealException("unsupported protocol version " + this.version);
+            if (doc.header.magic !== (this.version < 3 ? Consts.MAGIC_OLD : Consts.MAGIC))
+                throw new SerealException("bad magic for protocol version " + this.version);
+            this.protectedPayload = this.version >= 6 && doc.header.type >= 8 && doc.header.type <= 12;
+            if (this.requireChecksum && !this.protectedPayload)
+                throw new SerealException("a keyed checksum is required");
+            var type = this.protectedPayload ? doc.header.type - 8 : doc.header.type;
 
-            if (doc.header.version >= 2)
-                doc.header.header_suffix_size = this.reader.readVarInt();
+            doc.header.header_suffix_size = this.reader.readVarInt();
+            var suffix: Uint8Array;
             if (doc.header.header_suffix_size > 0) {
                 if (doc.header.header_suffix_size > this.reader.remaining())
                     throw new SerealException("header suffix extends past the end of the document");
-                var suffixEnd = this.reader.pos + doc.header.header_suffix_size;
-                doc.header.eight_bit_field = { value: this.reader.readByte() };
-                doc.header.eight_bit_field.has_user_metadata = doc.header.eight_bit_field.value.to8BitString().last() == "1";
-                if (doc.header.eight_bit_field.has_user_metadata) {
-                    var md = this.reader.readBytes(doc.header.header_suffix_size - 1);
-                    doc.user_metadata = this.decodeDocumentBody(md);
-                }
-                this.reader.pos = suffixEnd;
+                suffix = this.reader.readBytes(doc.header.header_suffix_size);
+            }
+            if (this.protectedPayload)
+                doc.header.checksum_type = this.verifyChecksum(start);
+            if (suffix != null) {
+                doc.header.eight_bit_field = { value: suffix[0] };
+                doc.header.eight_bit_field.has_user_metadata = (doc.header.eight_bit_field.value & 1) !== 0;
+                if (doc.header.eight_bit_field.has_user_metadata)
+                    doc.user_metadata = this.decodePayload(new DataReader(suffix.subarray(1)), false, 0);
             }
 
 
-            if (doc.header.type == 3) {
+            // v1 offsets count from the start of the document, as if a
+            // decompressed body directly followed the header
+            var headerLength = this.reader.pos;
+            if (type === 3 && this.version >= 3) {
                 doc.header.body_uncompressed_length = this.reader.readVarInt();
                 doc.header.body_compressed_length = this.reader.readVarInt();
                 var deflated = this.deflate();
-                doc.body = this.decodeDocumentBody(deflated);
+                this.checkPayloadEnd(this.reader);
+                doc.body = this.decodeDocumentBody(deflated, headerLength);
             }
-            else if (doc.header.type == 0) {
+            else if (type === 2 || (type === 1 && (this.version === 1 || this.protectedPayload)) ||
+                     (type === 4 && this.version >= 4)) {
+                doc.header.body_compressed_length = type === 1 ? this.reader.remaining() : this.reader.readVarInt();
+                var compressed = this.reader.readBytes(doc.header.body_compressed_length);
+                var inflated = type === 4 ? Compression.zstdDecompress(compressed, this.maxUncompressedSize)
+                                          : Snappy.decompress(compressed, this.maxUncompressedSize);
+                this.checkPayloadEnd(this.reader);
+                doc.header.body_uncompressed_length = inflated.length;
+                doc.body = this.decodeDocumentBody(inflated, headerLength);
+            }
+            else if (type === 0) {
                 doc.body = this.decodeDocumentBody();
             }
             else {
-                throw new Error("only doc.type==3 or 0 are implemented");
+                throw new SerealException("unsupported document type " + doc.header.type + " for protocol version " + this.version);
             }
             return doc;
         }
 
-        decodeDocumentBody(data?: Uint8Array): any {
+        private verifyChecksum(start: number): number {
+            if (this.checksumKey == null)
+                throw new SerealException("keyed checksum envelope requires a checksumKey");
+            var type = this.reader.readByte();
+            var length = this.reader.readVarInt();
+            if (!Checksum.tagLength(type))
+                throw new SerealException("unsupported checksum type " + type);
+            if (length !== Checksum.tagLength(type))
+                throw new SerealException("invalid checksum length");
+            var tagStart = this.reader.pos;
+            var tag = this.reader.readBytes(length);
+            var tagEnd = this.reader.pos;
+            if (this.reader.readVarInt() !== this.reader.remaining())
+                throw new SerealException("checksummed payload length mismatch");
+            var bytes = this.reader.asUint8Array();
+            var actual = Checksum.digest(this.checksumKey, type, bytes.subarray(start, tagStart), bytes.subarray(tagEnd));
+            var difference = 0;
+            for (var i = 0; i < length; i++)
+                difference |= tag[i] ^ actual[i];
+            if (difference)
+                throw new SerealException("checksum verification failed");
+            return type;
+        }
+
+        private checkPayloadEnd(reader: DataReader) {
+            if (this.protectedPayload && reader.remaining())
+                throw new SerealException("checksummed payload contains trailing bytes");
+        }
+
+        decodeDocumentBody(data?: Uint8Array, headerLength?: number): any {
+            var offsetBase = this.version === 1 ? (data == null || headerLength == null ? this.reader.pos : headerLength) - 1 : 0;
+            var body = data == null ? this.reader.toDataReader() : new DataReader(data);
+            return this.decodePayload(body, true, offsetBase);
+        }
+
+        private decodePayload(body: DataReader, isBody: boolean, offsetBase: number): any {
             var dec = new Decoder();
-            if (data == null)
-                dec.init(this.reader.toDataReader());
-            else
-                dec.init(new DataReader(data));
-            var x = dec.read();
-            return x;
+            dec.init(body);
+            dec.version = this.version;
+            dec.binaryAsUint8Array = this.binaryAsUint8Array;
+            dec.offsetBase = offsetBase;
+            if (isBody && dec.version === 7)
+                dec.readDeclaration();
+            dec.valueStart = body.pos;
+            var result = dec.read();
+            if (isBody)
+                this.checkPayloadEnd(body);
+            return result;
+        }
+
+        private readDeclaration() {
+            if (this.reader.remaining() < 2)
+                return;
+            var start = this.reader.pos;
+            if (this.reader.readByte() !== Tags.EXTEND || this.reader.readByte() !== 1) {
+                this.reader.pos = start;
+                return;
+            }
+            var payload = new DataReader(this.reader.readBytes(this.reader.readVarInt()));
+            if (payload.readVarInt() !== 1 || payload.remaining() !== 2)
+                throw new SerealException("invalid declaration kind or descriptor length");
+            // opaque (127) and unknown layouts are rejected by default, as Perl and Go do;
+            // known ones are accepted because no LONG_DOUBLE value is ever read
+            var format = payload.readByte() & 127;
+            if (format < 1 || format > 4 || payload.readByte() === 0)
+                throw new SerealException("unsupported native LONG_DOUBLE descriptor (format " + format + ")");
+        }
+
+        private requireVersion(version: number, tag: string) {
+            if (this.version < version)
+                throw new SerealException(tag + " requires protocol version " + version);
         }
 
         read(): any {
@@ -112,7 +234,7 @@ module Sereal {
             var trackPos = null;
             if ((byte & Consts.TRACK_FLAG) != 0) {
                 tag = byte & ~Consts.TRACK_FLAG;
-                trackPos = this.reader.pos; // actually it's pos-1+1;   -1 to get back to the tag pos, +1 because indexes are 1 based
+                trackPos = this.reader.pos + this.offsetBase;
             }
             if (this.debug) this.log.debug("reading", { tag: tag, tagName: Tags[tag], absPos: this.reader.absPos, trackPos });
 
@@ -132,19 +254,15 @@ module Sereal {
         }
 
         deflate(): Uint8Array {
-            var pos = this.reader.pos;
             var arr = this.reader.readBytes(this.doc.header.body_compressed_length);
-            var zip = new Zlib.Inflate(arr);
-            var deflated = zip.decompress();
-            if (deflated.length != this.doc.header.body_uncompressed_length)
-                throw new Error("decompressed length doesn't match");
-            return deflated;
+            return Compression.inflate(arr, this.doc.header.body_uncompressed_length, this.maxUncompressedSize);
         }
 
         read_weaken(): any {
             //this.log.debug("Weakening the next thing");
             // so the next thing HAS to be a ref (afaict) which means we can track it
-            var placeHolder = new PerlReference(this.read().getValue());
+            var value = this.read();
+            var placeHolder = value instanceof PerlReference ? value : new PerlReference(value);
             var /*WeakReference<PerlReference>*/ wref = new WeakReference(placeHolder);
             return wref;
         }
@@ -153,10 +271,10 @@ module Sereal {
             return alias;
         }
         read_object_v(): PerlObject {
-            //this.log.debug("Reading an objectv");
-            var className: string = <string>this.read_tracked_item();
-            var out = new PerlObject(className, this.read());
-            return out;
+            var className: any = this.read_tracked_item();
+            if (typeof className !== "string")
+                throw new SerealException("invalid OBJECTV class name");
+            return new PerlObject(className, this.read());
         }
         read_refp(): any {
             var offset_prev = this.read_varint();
@@ -190,6 +308,8 @@ module Sereal {
         }
 
         _read_array(length: number, trackPos: number): Object[] {
+            if (length > this.reader.remaining())
+                throw new SerealException("array count exceeds remaining input");
             var arr = new Array(length);
             if (trackPos != null)
                 this.track(trackPos, arr);
@@ -203,8 +323,7 @@ module Sereal {
 
         read_binary(): any {
             var length = this.read_varint();
-            var s = this.reader.readString(length);
-            return s;
+            return this.readBinaryBytes(length);
         }
         read_hash(tag: number, trackPos: number): Object {
             var num_keys = this.read_varint();
@@ -217,6 +336,8 @@ module Sereal {
         }
 
         _read_hash(num_keys: number, trackPos: number): Object {
+            if (num_keys > Math.floor(this.reader.remaining() / 2))
+                throw new SerealException("hash count exceeds remaining input");
             var hash = {};
             if (trackPos != null)
                 this.track(trackPos, hash);
@@ -224,8 +345,7 @@ module Sereal {
             if (this.debug) this.log.debug("Reading ", num_keys, " hash elements");
 
             for (var i = 0; i < num_keys; i++) {
-                var keyObject = this.read();
-                var key: string = keyObject;
+                var key = this.readText("hash key");
                 var val = this.read();
                 // defineProperty keeps a "__proto__" key an own property instead of setting the prototype
                 Object.defineProperty(hash, key, { value: val, enumerable: true, writable: true, configurable: true });
@@ -255,26 +375,64 @@ module Sereal {
         }
 
         /** Read a short binary ISO-8859-1 (latin1) string, the lower bits of the tag hold the length */
-        read_short_binary(tag: number): string {
+        read_short_binary(tag: number): any {
             var length: number = tag & Consts.MASK_SHORT_BINARY_LEN;
-            var s = this.reader.readString(length);
-            return s;
+            return this.readBinaryBytes(length);
+        }
+
+        private readBinaryBytes(length: number): any {
+            return this.binaryAsUint8Array ? new Uint8Array(this.reader.readBytes(length)) : this.reader.readString(length);
+        }
+
+        private readText(role: string): string {
+            var value = this.read();
+            if (typeof value === "string")
+                return value;
+            if (value instanceof Uint8Array)
+                return Utils.bytesToString(value);
+            throw new SerealException(role + " is not a string");
         }
         read_UTF8(): string {
             var length = this.read_varint();
-            //var buf = new ArrayBuffer(length);
-            //this.reader.readBytesTo(buf);
-            var s = this.reader.readString(length);
-            return s;
-            //return Charset.forName("UTF-8").decode(ByteBuffer.wrap(buf)).toString();
+            var bytes = this.reader.readBytes(length);
+            var escaped = [];
+            for (var i = 0; i < bytes.length; i++)
+                escaped.push("%" + (bytes[i] + 256).toString(16).slice(1));
+            return decodeURIComponent(escaped.join(""));
         }
-        read_zigzag(): number {
-            var n = this.read_varint();
-            return (n >>> 1) ^ (-(n & 1)); // note the unsigned right shift
+        read_zigzag(): any {
+            var n = this.reader.readInteger();
+            if (typeof n === "number")
+                return n % 2 ? -(n + 1) / 2 : n / 2;
+            var value = (n >> BigInt(1)) ^ (-(n & BigInt(1)));
+            var max = BigInt(Consts.MAX_SAFE_INTEGER);
+            return value >= -max && value <= max ? Number(value) : value;
+        }
+        read_neg_varint(): any {
+            this.requireVersion(6, "NEG_VARINT");
+            var magnitude = this.reader.readInteger();
+            if (magnitude === 0 || (typeof magnitude !== "number" && magnitude > (BigInt(1) << BigInt(63))))
+                throw new SerealException("NEG_VARINT magnitude out of range");
+            return -magnitude;
+        }
+
+        read_extend(): any {
+            this.requireVersion(6, "EXTEND");
+            var id = this.reader.readByte();
+            if (id === 1)
+                throw new SerealException("declaration is only allowed before the v7 body value");
+            if (id === 255)
+                return undefined;
+            if (id !== 38 && id !== 39)
+                throw new SerealException("unsupported extended tag " + id);
+            var vstring = VString.parse(this.reader.readString(this.reader.readVarInt()));
+            if ((id === 39) !== /[^\x00-\x7f]/.test(vstring.value))
+                throw new SerealException("invalid v-string encoding");
+            return vstring;
         }
         read_regex(): RegExp {
             var flags;
-            var regex: string = this.read();
+            var regex = this.readText("REGEXP pattern");
 
             // now read modifiers
             var tag = this.reader.readByte();
@@ -286,57 +444,26 @@ module Sereal {
                 throw new SerealException("Expecting SHORT_BINARY for modifiers of regexp, got: " + tag);
             }
 
+            // i, m and s mean the same in Perl and JavaScript; any other Perl modifier
+            // (x, n, p, charset modes) or a JavaScript-only flag would change the match
+            if (!/^[ims]*$/.test(flags) || /(.).*\1/.test(flags))
+                throw new SerealException("unsupported regular expression modifiers '" + flags + "'");
             return new RegExp(regex, flags);
         }
 
         read_object(): Object {
-            // first read the classname
-            var position = this.reader.pos;
-            var tag = this.reader.readByte();
-            var className;
-            if ((tag & Consts.SHORT_BINARY_LOW) == Consts.SHORT_BINARY_LOW) {
-                var length = tag & Consts.MASK_SHORT_BINARY_LEN;
-                className = this.reader.readString(length);
-            }
-            else {
-                throw new SerealException("Don't know how to read classname from tag" + tag);
-            }
-            // apparently class names do not need a track_bit set to be the target of objectv's
+            var position = this.reader.pos + this.offsetBase + 1;
+            var className = this.readText("OBJECT class name");
             this.track(position, className);
-
-            if (this.debug) this.log.debug("Object Classname: " + className);
-
-            // now read the struct (better be a hash!)
             var structure = this.read();
-
-            if (typeof (structure) == "object") {
-                // now "bless" this into a class, perl style
-                var classData = structure;
+            if (!this.perlStyleObjects && structure !== null && typeof structure === "object") {
                 try {
-                    // either an existing class
-                    var c = this.getClassByName(className.getString());
-                    return this.bless(c, classData);
+                    return this.bless(this.getClassByName(className), structure);
                 } catch (e) {
-                    // or we make a new one
-                    if (!this.perlStyleObjects) {
-                        return this.bless(className.getString(), classData);
-                    }
-                    else {
-                        // or we make a Perl-style one
-                        return new PerlObject(className.getString(), classData);
-                    }
-
+                    return new PerlObject(className, structure);
                 }
             }
-            else if (structure instanceof Array) {
-                // nothing we can really do here except make Perl objects..
-                return new PerlObject(className.getString(), structure);
-            }
-            else if (structure instanceof PerlReference) {
-                return new PerlObject(className.getString(), structure);
-            }
-            // it's a regexp for example
-            return structure;
+            return new PerlObject(className, structure);
         }
 
         read_tracked_item(): Object {
@@ -345,6 +472,8 @@ module Sereal {
         }
 
         track(pos: number, val: Object) {
+            if (this.inCopy)
+                return;
             if (this.debug) this.log.debug("track_stuff", "Saving ", val, " at offset ", pos);
             var ref = val; // autoboxing ftw
             var key = pos.toString();
@@ -378,10 +507,10 @@ module Sereal {
             if (this.inCopy)
                 throw new SerealException("COPY tag inside COPY");
             var tagPos = this.reader.pos - 1;
-            var copyPos = this.read_varint();
-            if (copyPos < 1 || copyPos > tagPos)
-                throw new SerealException("COPY offset " + copyPos + " is not before the COPY tag");
-            copyPos--;   //indexes are 1 based in sereal, 0 based in the reader.
+            var offset = this.read_varint();
+            var copyPos = offset - this.offsetBase - 1;
+            if (copyPos < this.valueStart || copyPos >= tagPos)
+                throw new SerealException("COPY offset " + offset + " is not before the COPY tag");
             var currentPos = this.reader.pos;
             if (this.debug) console.log("copy_tag - jumping from " + currentPos + " to "+copyPos);
 
@@ -438,15 +567,24 @@ module Sereal {
             this.tagReaders[Tags.NEG_2] = this.read_neg;
             this.tagReaders[Tags.NEG_1] = this.read_neg;
 
-            this.tagReaders[Tags.VARINT] = this.read_varint;
+            this.tagReaders[Tags.VARINT] = () => this.reader.readInteger();
             this.tagReaders[Tags.ZIGZAG] = this.read_zigzag;
+            this.tagReaders[Tags.NEG_VARINT] = this.read_neg_varint;
+            this.tagReaders[Tags.EXTEND] = this.read_extend;
             this.tagReaders[Tags.DOUBLE] = this.read_double;
             this.tagReaders[Tags.FLOAT] = () => this.reader.readFloat();
+            this.tagReaders[Tags.FLOAT_128] = () => {
+                this.requireVersion(5, "FLOAT_128");
+                return new Float128(new Uint8Array(this.reader.readBytes(16)));
+            };
+            this.tagReaders[Tags.LONG_DOUBLE] = () => { throw new SerealException("native LONG_DOUBLE is unsupported"); };
 
             this.tagReaders[Tags.TRUE] = () => true;
             this.tagReaders[Tags.FALSE] = () => false;
+            this.tagReaders[Tags.YES] = () => { this.requireVersion(5, "YES"); return true; };
+            this.tagReaders[Tags.NO] = () => { this.requireVersion(5, "NO"); return false; };
             this.tagReaders[Tags.UNDEF] = () => null;
-            this.tagReaders[Tags.CANONICAL_UNDEF] = () => undefined;
+            this.tagReaders[Tags.CANONICAL_UNDEF] = () => { this.requireVersion(3, "CANONICAL_UNDEF"); return undefined; };
             this.tagReaders[Tags.BINARY] = this.read_binary;
             this.tagReaders[Tags.STR_UTF8] = this.read_UTF8;
 

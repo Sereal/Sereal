@@ -1,22 +1,151 @@
-"use strict";
 var __extends = (this && this.__extends) || function (d, b) {
     for (var p in b) if (b.hasOwnProperty(p)) d[p] = b[p];
     function __() { this.constructor = d; }
     d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
 };
+"use strict";
+var Sereal;
+(function (Sereal) {
+    var Checksum;
+    (function (Checksum) {
+        function tagLength(type) {
+            return type === 0 ? 8 : type === 1 || type === 2 ? 16 : 0;
+        }
+        Checksum.tagLength = tagLength;
+        function checkKey(key) {
+            if (Object.prototype.toString.call(key) !== "[object Uint8Array]" || key.length !== 16)
+                throw new Sereal.SerealException("checksumKey must be exactly 16 bytes");
+        }
+        Checksum.checkKey = checkKey;
+        function digest(key, type) {
+            var parts = [];
+            for (var _i = 2; _i < arguments.length; _i++) {
+                parts[_i - 2] = arguments[_i];
+            }
+            checkKey(key);
+            if (!tagLength(type))
+                throw new Sereal.SerealException("unsupported checksum type " + type);
+            var hash = new SipHash(key, type);
+            for (var i = 0; i < parts.length; i++)
+                hash.update(parts[i]);
+            return hash.finish();
+        }
+        Checksum.digest = digest;
+        function prepareKey(secret, salt) {
+            if (secret === void 0) { secret = new Uint8Array(0); }
+            if (salt === void 0) { salt = new Uint8Array(0); }
+            var key = digest(Sereal.Utils.stringToBytes("Call me Ishmael."), 1, Sereal.Utils.stringToBytes("Out damned spot!"), salt);
+            return digest(key, 1, Sereal.Utils.stringToBytes("Luke, I am your father."), secret);
+        }
+        Checksum.prepareKey = prepareKey;
+        var SipHash = (function () {
+            function SipHash(key, type) {
+                this.type = type;
+                this.tail = new Uint8Array(8);
+                this.tailView = new DataView(this.tail.buffer);
+                this.tailLength = 0;
+                this.lengthByte = 0;
+                this.state = new Uint32Array([
+                    0x70736575, 0x736f6d65, 0x6e646f6d, 0x646f7261,
+                    0x6e657261, 0x6c796765, 0x79746573, 0x74656462
+                ]);
+                var words = new DataView(key.buffer, key.byteOffset, key.byteLength);
+                for (var i = 0; i < 8; i++)
+                    this.state[i] ^= words.getUint32((i % 4) * 4, true);
+                if (type !== 0)
+                    this.state[2] ^= 0xee;
+                this.compressionRounds = type === 2 ? 3 : 2;
+                this.finalRounds = type === 2 ? 6 : 4;
+            }
+            SipHash.prototype.update = function (bytes) {
+                this.lengthByte = (this.lengthByte + bytes.length) & 255;
+                var pos = 0;
+                if (this.tailLength) {
+                    while (pos < bytes.length && this.tailLength < 8)
+                        this.tail[this.tailLength++] = bytes[pos++];
+                    if (this.tailLength < 8)
+                        return;
+                    this.compress(this.tailView.getUint32(0, true), this.tailView.getUint32(4, true));
+                    this.tailLength = 0;
+                }
+                var words = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                for (; pos + 8 <= bytes.length; pos += 8)
+                    this.compress(words.getUint32(pos, true), words.getUint32(pos + 4, true));
+                while (pos < bytes.length)
+                    this.tail[this.tailLength++] = bytes[pos++];
+            };
+            SipHash.prototype.finish = function () {
+                for (var i = this.tailLength; i < 7; i++)
+                    this.tail[i] = 0;
+                this.tail[7] = this.lengthByte;
+                this.compress(this.tailView.getUint32(0, true), this.tailView.getUint32(4, true));
+                this.state[4] ^= this.type === 0 ? 0xff : 0xee;
+                this.rounds(this.finalRounds);
+                var output = new Uint8Array(tagLength(this.type));
+                var view = new DataView(output.buffer);
+                this.writeTag(view, 0);
+                if (this.type !== 0) {
+                    this.state[2] ^= 0xdd;
+                    this.rounds(this.finalRounds);
+                    this.writeTag(view, 8);
+                }
+                return output;
+            };
+            SipHash.prototype.writeTag = function (view, offset) {
+                var s = this.state;
+                view.setUint32(offset, s[0] ^ s[2] ^ s[4] ^ s[6], true);
+                view.setUint32(offset + 4, s[1] ^ s[3] ^ s[5] ^ s[7], true);
+            };
+            SipHash.prototype.compress = function (low, high) {
+                this.state[6] ^= low;
+                this.state[7] ^= high;
+                this.rounds(this.compressionRounds);
+                this.state[0] ^= low;
+                this.state[1] ^= high;
+            };
+            SipHash.prototype.rounds = function (count) {
+                for (var i = 0; i < count; i++) {
+                    this.mix(0, 2, 13);
+                    this.swap(0);
+                    this.mix(4, 6, 16);
+                    this.mix(0, 6, 21);
+                    this.mix(4, 2, 17);
+                    this.swap(4);
+                }
+            };
+            SipHash.prototype.mix = function (left, right, shift) {
+                var s = this.state;
+                var sum = s[left] + s[right];
+                s[left] = sum;
+                s[left + 1] += s[right + 1] + (sum >= 0x100000000 ? 1 : 0);
+                var low = s[right];
+                var high = s[right + 1];
+                s[right] = ((low << shift) | (high >>> (32 - shift))) ^ s[left];
+                s[right + 1] = ((high << shift) | (low >>> (32 - shift))) ^ s[left + 1];
+            };
+            SipHash.prototype.swap = function (index) {
+                var low = this.state[index];
+                this.state[index] = this.state[index + 1];
+                this.state[index + 1] = low;
+            };
+            return SipHash;
+        }());
+    })(Checksum = Sereal.Checksum || (Sereal.Checksum = {}));
+})(Sereal || (Sereal = {}));
+"use strict";
 var Sereal;
 (function (Sereal) {
     var SerealDocument = (function () {
         function SerealDocument() {
         }
         return SerealDocument;
-    })();
+    }());
     Sereal.SerealDocument = SerealDocument;
     var SerealDocumentHeader = (function () {
         function SerealDocumentHeader() {
         }
         return SerealDocumentHeader;
-    })();
+    }());
     Sereal.SerealDocumentHeader = SerealDocumentHeader;
     var PerlReference = (function () {
         function PerlReference(_value) {
@@ -26,7 +155,7 @@ var Sereal;
             return this._value;
         };
         return PerlReference;
-    })();
+    }());
     Sereal.PerlReference = PerlReference;
     var PerlObject = (function () {
         function PerlObject(name, obj) {
@@ -34,14 +163,52 @@ var Sereal;
             this.obj = obj;
         }
         return PerlObject;
-    })();
+    }());
     Sereal.PerlObject = PerlObject;
+    var Float128 = (function () {
+        function Float128(wireBytes) {
+            this.wireBytes = wireBytes;
+        }
+        return Float128;
+    }());
+    Sereal.Float128 = Float128;
+    var VString = (function () {
+        function VString(spelling, value) {
+            this.spelling = spelling;
+            this.value = value;
+        }
+        VString.parse = function (spelling) {
+            if (!spelling || !/^v?[0-9_]*(\.[0-9][0-9_]*)*$/.test(spelling) || /[\r\n]/.test(spelling))
+                throw new SerealException("invalid v-string spelling");
+            var components = spelling.replace(/^v/, "").split(".");
+            var value = "";
+            for (var i = 0; i < components.length; i++) {
+                var digits = components[i].replace(/_/g, "") || "0";
+                var point = Number(digits);
+                if (point > Consts.MAX_SAFE_INTEGER && typeof BigInt === "function") {
+                    var mask = (BigInt(1) << BigInt(64)) - BigInt(1);
+                    point = Number(BigInt(digits) & mask);
+                }
+                if (point > 0x10ffff)
+                    throw new SerealException("v-string component cannot be represented in JavaScript");
+                if (point <= 0xffff)
+                    value += String.fromCharCode(point);
+                else {
+                    point -= 0x10000;
+                    value += String.fromCharCode(0xd800 + (point >> 10), 0xdc00 + (point & 1023));
+                }
+            }
+            return new VString(spelling, value);
+        };
+        return VString;
+    }());
+    Sereal.VString = VString;
     var Alias = (function () {
         function Alias(obj) {
             this.obj = obj;
         }
         return Alias;
-    })();
+    }());
     Sereal.Alias = Alias;
     var SerealException = (function (_super) {
         __extends(SerealException, _super);
@@ -50,21 +217,21 @@ var Sereal;
             this.msg = msg;
         }
         return SerealException;
-    })(Error);
+    }(Error));
     Sereal.SerealException = SerealException;
     var WeakReference = (function () {
         function WeakReference(obj) {
             this.obj = obj;
         }
         return WeakReference;
-    })();
+    }());
     Sereal.WeakReference = WeakReference;
     var Padded = (function () {
         function Padded(value) {
             this.value = value;
         }
         return Padded;
-    })();
+    }());
     Sereal.Padded = Padded;
     var varint = (function () {
         function varint() {
@@ -90,13 +257,16 @@ var Sereal;
         varint.MSB = 0x80;
         varint.REST = 0x7F;
         return varint;
-    })();
+    }());
     Sereal.varint = varint;
     var Utils = (function () {
         function Utils() {
         }
         Utils.bytesToString = function (arr) {
-            return String.fromCharCode.apply(null, arr);
+            var value = "";
+            for (var start = 0; start < arr.length; start += 8192)
+                value += String.fromCharCode.apply(null, arr.subarray(start, start + 8192));
+            return value;
         };
         Utils.stringToBytes = function (str) {
             var arr = new Uint8Array(str.length);
@@ -106,13 +276,14 @@ var Sereal;
             return arr;
         };
         return Utils;
-    })();
+    }());
     Sereal.Utils = Utils;
     (function (Consts) {
         /** (0x6c) + (0x72 << 8) + (0x73 << 16) + (0x3d << 24) == 0x6c72733d */
         Consts[Consts["MAGIC"] = 1039364716] = "MAGIC";
         /** (0x6c) + (0x72 << 8) + (0x73 << 16) + (0x3d << 24) == 0x6c72733d */
-        Consts[Consts["MAGIC_OLD"] = 1039364716] = "MAGIC_OLD";
+        Consts[Consts["MAGIC_OLD"] = 1030976108] = "MAGIC_OLD";
+        Consts[Consts["MAX_SAFE_INTEGER"] = 9007199254740991] = "MAX_SAFE_INTEGER";
         /** lower 5 bits */
         Consts[Consts["MASK_SHORT_BINARY_LEN"] = 31] = "MASK_SHORT_BINARY_LEN";
         /** 0 0x00 0b00000000 small positive integer - value in low 4 bits (identity) */
@@ -193,15 +364,20 @@ var Sereal;
         Tags[Tags["OBJECT_FREEZE"] = 50] = "OBJECT_FREEZE";
         Tags[Tags["OBJECTV_FREEZE"] = 51] = "OBJECTV_FREEZE";
         Tags[Tags["RESERVED_0"] = 52] = "RESERVED_0";
+        Tags[Tags["NO"] = 52] = "NO";
         Tags[Tags["RESERVED_1"] = 53] = "RESERVED_1";
+        Tags[Tags["YES"] = 53] = "YES";
         Tags[Tags["RESERVED_2"] = 54] = "RESERVED_2";
         Tags[Tags["RESERVED_3"] = 55] = "RESERVED_3";
         Tags[Tags["RESERVED_4"] = 56] = "RESERVED_4";
+        Tags[Tags["FLOAT_128"] = 56] = "FLOAT_128";
         Tags[Tags["CANONICAL_UNDEF"] = 57] = "CANONICAL_UNDEF";
         Tags[Tags["FALSE"] = 58] = "FALSE";
         Tags[Tags["TRUE"] = 59] = "TRUE";
+        /** @deprecated Reserved; use RESERVED_5 for metadata. */
         Tags[Tags["MANY"] = 60] = "MANY";
         Tags[Tags["RESERVED_5"] = 60] = "RESERVED_5";
+        Tags[Tags["NEG_VARINT"] = 60] = "NEG_VARINT";
         Tags[Tags["PACKET_START"] = 61] = "PACKET_START";
         Tags[Tags["EXTEND"] = 62] = "EXTEND";
         Tags[Tags["PAD"] = 63] = "PAD";
@@ -275,6 +451,98 @@ var Sereal;
 "use strict";
 var Sereal;
 (function (Sereal) {
+    var Compression = (function () {
+        function Compression() {
+        }
+        Compression.checkSize = function (length, limit) {
+            if (length > limit)
+                throw new Sereal.SerealException("uncompressed body length exceeds maxUncompressedSize " + limit);
+        };
+        Compression.deflate = function (data) {
+            if (Compression.native)
+                return Compression.native.deflateSync(data);
+            if (typeof Zlib === "undefined")
+                throw new Sereal.SerealException("zlib encoding requires the bundled zlib.js");
+            return new Zlib.Deflate(data).compress();
+        };
+        Compression.inflate = function (data, size, limit) {
+            Compression.checkSize(size, limit);
+            // A DEFLATE copy emits at most 258 bytes and costs at least two bits.
+            if (!size || size > 1032 * data.length)
+                throw new Sereal.SerealException("impossible zlib body length");
+            if (Compression.native) {
+                var result = Compression.native.inflateSync(data, { maxOutputLength: size, info: true });
+                if (result.buffer.length !== size || result.engine.bytesWritten !== data.length)
+                    throw new Sereal.SerealException("zlib stream length mismatch");
+                return result.buffer;
+            }
+            if (typeof Zlib === "undefined" || !Zlib.Inflate.decompressBounded)
+                throw new Sereal.SerealException("zlib decoding requires the bundled zlib.js");
+            return Zlib.Inflate.decompressBounded(data, size);
+        };
+        Compression.zstdCompress = function (data) {
+            if (!Compression.native || !Compression.native.zstdCompressSync)
+                throw new Sereal.SerealException("Zstd requires Node.js with native Zstd support");
+            return Compression.native.zstdCompressSync(data, { pledgedSrcSize: data.length });
+        };
+        Compression.zstdDecompress = function (data, limit) {
+            if (!Compression.native || !Compression.native.zstdDecompressSync)
+                throw new Sereal.SerealException("Zstd requires Node.js with native Zstd support");
+            var size = Compression.zstdFrameSize(data, limit);
+            var params = {};
+            params[Compression.native.constants.ZSTD_d_windowLogMax] =
+                Math.min(31, Math.max(10, Math.ceil(Math.log(limit) / Math.LN2)));
+            var body = Compression.native.zstdDecompressSync(data, { maxOutputLength: size, params: params });
+            if (body.length !== size)
+                throw new Sereal.SerealException("Zstd frame content size mismatch");
+            return body;
+        };
+        Compression.zstdFrameSize = function (data, limit) {
+            if (data.length < 6 || data[0] !== 0x28 || data[1] !== 0xb5 || data[2] !== 0x2f || data[3] !== 0xfd)
+                throw new Sereal.SerealException("invalid Zstd frame header");
+            var flags = data[4];
+            var singleSegment = (flags & 32) !== 0;
+            var sizeBytes = [singleSegment ? 1 : 0, 2, 4, 8][flags >>> 6];
+            var dictBytes = [0, 1, 2, 4][flags & 3];
+            var pos = 5 + (singleSegment ? 0 : 1) + dictBytes;
+            if (!sizeBytes || pos + sizeBytes > data.length)
+                throw new Sereal.SerealException("missing Zstd frame content size");
+            var size = sizeBytes === 2 ? 256 : 0;
+            for (var i = 0; i < sizeBytes; i++)
+                size += data[pos++] * Math.pow(256, i);
+            Compression.checkSize(size, limit);
+            if (!size)
+                throw new Sereal.SerealException("empty Zstd body");
+            // Node accepts concatenated frames. Sereal frames one body with one content size.
+            var header;
+            do {
+                if (pos + 3 > data.length)
+                    throw new Sereal.SerealException("truncated Zstd block header");
+                header = data[pos] | (data[pos + 1] << 8) | (data[pos + 2] << 16);
+                pos += 3;
+                var blockType = (header >>> 1) & 3;
+                if (blockType === 3)
+                    throw new Sereal.SerealException("reserved Zstd block type");
+                pos += blockType === 1 ? 1 : header >>> 3;
+            } while (!(header & 1));
+            if (flags & 4)
+                pos += 4;
+            if (pos !== data.length)
+                throw new Sereal.SerealException("Zstd frame length mismatch");
+            return size;
+        };
+        Compression.DEFAULT_MAX_SIZE = 256 * 1024 * 1024;
+        Compression.native = typeof module !== "undefined" && typeof module.require === "function"
+            ? module.require("zlib") : null;
+        return Compression;
+    }());
+    Sereal.Compression = Compression;
+    if (typeof module !== "undefined" && module.exports)
+        module.exports = Sereal;
+})(Sereal || (Sereal = {}));
+"use strict";
+var Sereal;
+(function (Sereal) {
     /**
      * A wrapper for DataView that also handles its own position index
      */
@@ -324,16 +592,37 @@ var Sereal;
             return value;
         };
         DataReader.prototype.readVarInt = function () {
-            var out = { bytesRead: null };
-            var value = Sereal.varint.read(this.asUint8Array(), this.pos, out);
-            if (out.bytesRead == null)
-                throw new Error();
-            this.pos += out.bytesRead;
+            var value = this.readInteger();
+            if (typeof value !== "number")
+                throw new Sereal.SerealException("varint length or offset exceeds the safe integer range");
             return value;
+        };
+        DataReader.prototype.readInteger = function () {
+            var start = this.pos;
+            var value = 0;
+            for (var shift = 0; shift <= 63; shift += 7) {
+                var byte = this.readByte();
+                if (shift === 63 && byte > 1)
+                    throw new Sereal.SerealException("varint exceeds 64 bits");
+                value += (byte & 127) * Math.pow(2, shift);
+                if (byte < 128) {
+                    if (value <= Sereal.Consts.MAX_SAFE_INTEGER)
+                        return value;
+                    if (typeof BigInt !== "function")
+                        throw new Sereal.SerealException("integer exceeds the safe Number range and BigInt is unavailable");
+                    var exact = BigInt(0);
+                    for (var i = this.pos - 1; i >= start; i--)
+                        exact = (exact << BigInt(7)) | BigInt(this.view.getUint8(i) & 127);
+                    return exact;
+                }
+            }
+            throw new Sereal.SerealException("varint exceeds 64 bits");
         };
         DataReader.prototype.readBytes = function (length) {
             if (length == null)
                 length = this.view.byteLength - this.pos;
+            if (length < 0 || length > this.remaining())
+                throw new Sereal.SerealException("byte length exceeds remaining input");
             var arr = new Uint8Array(this.view.buffer, this.view.byteOffset + this.pos, length);
             this.pos += length;
             return arr;
@@ -369,14 +658,15 @@ var Sereal;
             return null;
         };
         return DataReader;
-    })();
+    }());
     Sereal.DataReader = DataReader;
 })(Sereal || (Sereal = {}));
 "use strict";
 var Sereal;
 (function (Sereal) {
     var Decoder = (function () {
-        function Decoder() {
+        function Decoder(options) {
+            if (options === void 0) { options = {}; }
             this.perlStyleObjects = false;
             this.prefer_latin1 = true;
             this.log = console;
@@ -386,7 +676,28 @@ var Sereal;
             this.maxDepth = 1000; // stays well below the stack depth of common engines
             this.depth = 0;
             this.inCopy = false;
+            this.version = 3;
+            this.offsetBase = 0;
+            this.valueStart = 0;
+            this.protectedPayload = false;
+            this.maxUncompressedSize = Sereal.Compression.DEFAULT_MAX_SIZE;
+            this.binaryAsUint8Array = false;
+            this.requireChecksum = false;
             this.tagReaders = new Array(128);
+            this.binaryAsUint8Array = !!options.binaryAsUint8Array;
+            if (options.maxUncompressedSize != null) {
+                var limit = options.maxUncompressedSize;
+                if (Math.floor(limit) !== limit || limit < 0 || limit > Sereal.Consts.MAX_SAFE_INTEGER)
+                    throw new Sereal.SerealException("maxUncompressedSize must be a nonnegative safe integer");
+                this.maxUncompressedSize = limit;
+            }
+            if (options.checksumKey != null) {
+                Sereal.Checksum.checkKey(options.checksumKey);
+                this.checksumKey = new Uint8Array(options.checksumKey);
+            }
+            this.requireChecksum = !!options.requireChecksum;
+            if (this.requireChecksum && this.checksumKey == null)
+                throw new Sereal.SerealException("requireChecksum needs a checksumKey");
             this.mapTagReaders();
         }
         Decoder.prototype.init = function (data) {
@@ -394,6 +705,10 @@ var Sereal;
             // a previous document that threw may have left these set
             this.depth = 0;
             this.inCopy = false;
+            this.version = 3;
+            this.offsetBase = 0;
+            this.valueStart = 0;
+            this.protectedPayload = false;
             if (data instanceof Sereal.DataReader)
                 this.reader = data;
             else
@@ -417,48 +732,133 @@ var Sereal;
             this.doc = new Sereal.SerealDocument();
             var doc = this.doc;
             doc.header = new Sereal.SerealDocumentHeader();
+            var start = this.reader.pos;
+            if (this.checksumKey != null) {
+                // Authenticate and decode the same snapshot of caller-owned bytes.
+                this.reader = new Sereal.DataReader(new Uint8Array(this.reader.asUint8Array()));
+                this.reader.pos = start;
+            }
             doc.header.magic = this.reader.readInt32();
-            if (doc.header.magic != Sereal.Consts.MAGIC)
-                throw new Sereal.SerealException("bad magic");
             var versionAndType = this.reader.readByte();
-            doc.header.version = versionAndType & 15;
+            this.version = doc.header.version = versionAndType & 15;
             doc.header.type = (versionAndType & ~15) >> 4;
-            if (doc.header.version >= 2)
-                doc.header.header_suffix_size = this.reader.readVarInt();
+            if (this.version < 1 || this.version > 7)
+                throw new Sereal.SerealException("unsupported protocol version " + this.version);
+            if (doc.header.magic !== (this.version < 3 ? Sereal.Consts.MAGIC_OLD : Sereal.Consts.MAGIC))
+                throw new Sereal.SerealException("bad magic for protocol version " + this.version);
+            this.protectedPayload = this.version >= 6 && doc.header.type >= 8 && doc.header.type <= 12;
+            if (this.requireChecksum && !this.protectedPayload)
+                throw new Sereal.SerealException("a keyed checksum is required");
+            var type = this.protectedPayload ? doc.header.type - 8 : doc.header.type;
+            doc.header.header_suffix_size = this.reader.readVarInt();
+            var suffix;
             if (doc.header.header_suffix_size > 0) {
                 if (doc.header.header_suffix_size > this.reader.remaining())
                     throw new Sereal.SerealException("header suffix extends past the end of the document");
-                var suffixEnd = this.reader.pos + doc.header.header_suffix_size;
-                doc.header.eight_bit_field = { value: this.reader.readByte() };
-                doc.header.eight_bit_field.has_user_metadata = doc.header.eight_bit_field.value.to8BitString().last() == "1";
-                if (doc.header.eight_bit_field.has_user_metadata) {
-                    var md = this.reader.readBytes(doc.header.header_suffix_size - 1);
-                    doc.user_metadata = this.decodeDocumentBody(md);
-                }
-                this.reader.pos = suffixEnd;
+                suffix = this.reader.readBytes(doc.header.header_suffix_size);
             }
-            if (doc.header.type == 3) {
+            if (this.protectedPayload)
+                doc.header.checksum_type = this.verifyChecksum(start);
+            if (suffix != null) {
+                doc.header.eight_bit_field = { value: suffix[0] };
+                doc.header.eight_bit_field.has_user_metadata = (doc.header.eight_bit_field.value & 1) !== 0;
+                if (doc.header.eight_bit_field.has_user_metadata)
+                    doc.user_metadata = this.decodePayload(new Sereal.DataReader(suffix.subarray(1)), false, 0);
+            }
+            // v1 offsets count from the start of the document, as if a
+            // decompressed body directly followed the header
+            var headerLength = this.reader.pos;
+            if (type === 3 && this.version >= 3) {
                 doc.header.body_uncompressed_length = this.reader.readVarInt();
                 doc.header.body_compressed_length = this.reader.readVarInt();
                 var deflated = this.deflate();
-                doc.body = this.decodeDocumentBody(deflated);
+                this.checkPayloadEnd(this.reader);
+                doc.body = this.decodeDocumentBody(deflated, headerLength);
             }
-            else if (doc.header.type == 0) {
+            else if (type === 2 || (type === 1 && (this.version === 1 || this.protectedPayload)) ||
+                (type === 4 && this.version >= 4)) {
+                doc.header.body_compressed_length = type === 1 ? this.reader.remaining() : this.reader.readVarInt();
+                var compressed = this.reader.readBytes(doc.header.body_compressed_length);
+                var inflated = type === 4 ? Sereal.Compression.zstdDecompress(compressed, this.maxUncompressedSize)
+                    : Sereal.Snappy.decompress(compressed, this.maxUncompressedSize);
+                this.checkPayloadEnd(this.reader);
+                doc.header.body_uncompressed_length = inflated.length;
+                doc.body = this.decodeDocumentBody(inflated, headerLength);
+            }
+            else if (type === 0) {
                 doc.body = this.decodeDocumentBody();
             }
             else {
-                throw new Error("only doc.type==3 or 0 are implemented");
+                throw new Sereal.SerealException("unsupported document type " + doc.header.type + " for protocol version " + this.version);
             }
             return doc;
         };
-        Decoder.prototype.decodeDocumentBody = function (data) {
+        Decoder.prototype.verifyChecksum = function (start) {
+            if (this.checksumKey == null)
+                throw new Sereal.SerealException("keyed checksum envelope requires a checksumKey");
+            var type = this.reader.readByte();
+            var length = this.reader.readVarInt();
+            if (!Sereal.Checksum.tagLength(type))
+                throw new Sereal.SerealException("unsupported checksum type " + type);
+            if (length !== Sereal.Checksum.tagLength(type))
+                throw new Sereal.SerealException("invalid checksum length");
+            var tagStart = this.reader.pos;
+            var tag = this.reader.readBytes(length);
+            var tagEnd = this.reader.pos;
+            if (this.reader.readVarInt() !== this.reader.remaining())
+                throw new Sereal.SerealException("checksummed payload length mismatch");
+            var bytes = this.reader.asUint8Array();
+            var actual = Sereal.Checksum.digest(this.checksumKey, type, bytes.subarray(start, tagStart), bytes.subarray(tagEnd));
+            var difference = 0;
+            for (var i = 0; i < length; i++)
+                difference |= tag[i] ^ actual[i];
+            if (difference)
+                throw new Sereal.SerealException("checksum verification failed");
+            return type;
+        };
+        Decoder.prototype.checkPayloadEnd = function (reader) {
+            if (this.protectedPayload && reader.remaining())
+                throw new Sereal.SerealException("checksummed payload contains trailing bytes");
+        };
+        Decoder.prototype.decodeDocumentBody = function (data, headerLength) {
+            var offsetBase = this.version === 1 ? (data == null || headerLength == null ? this.reader.pos : headerLength) - 1 : 0;
+            var body = data == null ? this.reader.toDataReader() : new Sereal.DataReader(data);
+            return this.decodePayload(body, true, offsetBase);
+        };
+        Decoder.prototype.decodePayload = function (body, isBody, offsetBase) {
             var dec = new Decoder();
-            if (data == null)
-                dec.init(this.reader.toDataReader());
-            else
-                dec.init(new Sereal.DataReader(data));
-            var x = dec.read();
-            return x;
+            dec.init(body);
+            dec.version = this.version;
+            dec.binaryAsUint8Array = this.binaryAsUint8Array;
+            dec.offsetBase = offsetBase;
+            if (isBody && dec.version === 7)
+                dec.readDeclaration();
+            dec.valueStart = body.pos;
+            var result = dec.read();
+            if (isBody)
+                this.checkPayloadEnd(body);
+            return result;
+        };
+        Decoder.prototype.readDeclaration = function () {
+            if (this.reader.remaining() < 2)
+                return;
+            var start = this.reader.pos;
+            if (this.reader.readByte() !== Sereal.Tags.EXTEND || this.reader.readByte() !== 1) {
+                this.reader.pos = start;
+                return;
+            }
+            var payload = new Sereal.DataReader(this.reader.readBytes(this.reader.readVarInt()));
+            if (payload.readVarInt() !== 1 || payload.remaining() !== 2)
+                throw new Sereal.SerealException("invalid declaration kind or descriptor length");
+            // opaque (127) and unknown layouts are rejected by default, as Perl and Go do;
+            // known ones are accepted because no LONG_DOUBLE value is ever read
+            var format = payload.readByte() & 127;
+            if (format < 1 || format > 4 || payload.readByte() === 0)
+                throw new Sereal.SerealException("unsupported native LONG_DOUBLE descriptor (format " + format + ")");
+        };
+        Decoder.prototype.requireVersion = function (version, tag) {
+            if (this.version < version)
+                throw new Sereal.SerealException(tag + " requires protocol version " + version);
         };
         Decoder.prototype.read = function () {
             var byte = this.reader.readByte();
@@ -466,7 +866,7 @@ var Sereal;
             var trackPos = null;
             if ((byte & Sereal.Consts.TRACK_FLAG) != 0) {
                 tag = byte & ~Sereal.Consts.TRACK_FLAG;
-                trackPos = this.reader.pos; // actually it's pos-1+1;   -1 to get back to the tag pos, +1 because indexes are 1 based
+                trackPos = this.reader.pos + this.offsetBase;
             }
             if (this.debug)
                 this.log.debug("reading", { tag: tag, tagName: Sereal.Tags[tag], absPos: this.reader.absPos, trackPos: trackPos });
@@ -484,18 +884,14 @@ var Sereal;
             return out;
         };
         Decoder.prototype.deflate = function () {
-            var pos = this.reader.pos;
             var arr = this.reader.readBytes(this.doc.header.body_compressed_length);
-            var zip = new Zlib.Inflate(arr);
-            var deflated = zip.decompress();
-            if (deflated.length != this.doc.header.body_uncompressed_length)
-                throw new Error("decompressed length doesn't match");
-            return deflated;
+            return Sereal.Compression.inflate(arr, this.doc.header.body_uncompressed_length, this.maxUncompressedSize);
         };
         Decoder.prototype.read_weaken = function () {
             //this.log.debug("Weakening the next thing");
             // so the next thing HAS to be a ref (afaict) which means we can track it
-            var placeHolder = new Sereal.PerlReference(this.read().getValue());
+            var value = this.read();
+            var placeHolder = value instanceof Sereal.PerlReference ? value : new Sereal.PerlReference(value);
             var /*WeakReference<PerlReference>*/ wref = new Sereal.WeakReference(placeHolder);
             return wref;
         };
@@ -504,10 +900,10 @@ var Sereal;
             return alias;
         };
         Decoder.prototype.read_object_v = function () {
-            //this.log.debug("Reading an objectv");
             var className = this.read_tracked_item();
-            var out = new Sereal.PerlObject(className, this.read());
-            return out;
+            if (typeof className !== "string")
+                throw new Sereal.SerealException("invalid OBJECTV class name");
+            return new Sereal.PerlObject(className, this.read());
         };
         Decoder.prototype.read_refp = function () {
             var offset_prev = this.read_varint();
@@ -540,6 +936,8 @@ var Sereal;
             return this._read_array(length, trackPos);
         };
         Decoder.prototype._read_array = function (length, trackPos) {
+            if (length > this.reader.remaining())
+                throw new Sereal.SerealException("array count exceeds remaining input");
             var arr = new Array(length);
             if (trackPos != null)
                 this.track(trackPos, arr);
@@ -552,8 +950,7 @@ var Sereal;
         };
         Decoder.prototype.read_binary = function () {
             var length = this.read_varint();
-            var s = this.reader.readString(length);
-            return s;
+            return this.readBinaryBytes(length);
         };
         Decoder.prototype.read_hash = function (tag, trackPos) {
             var num_keys = this.read_varint();
@@ -564,14 +961,15 @@ var Sereal;
             return this._read_hash(num_keys, trackPos);
         };
         Decoder.prototype._read_hash = function (num_keys, trackPos) {
+            if (num_keys > Math.floor(this.reader.remaining() / 2))
+                throw new Sereal.SerealException("hash count exceeds remaining input");
             var hash = {};
             if (trackPos != null)
                 this.track(trackPos, hash);
             if (this.debug)
                 this.log.debug("Reading ", num_keys, " hash elements");
             for (var i = 0; i < num_keys; i++) {
-                var keyObject = this.read();
-                var key = keyObject;
+                var key = this.readText("hash key");
                 var val = this.read();
                 // defineProperty keeps a "__proto__" key an own property instead of setting the prototype
                 Object.defineProperty(hash, key, { value: val, enumerable: true, writable: true, configurable: true });
@@ -597,24 +995,59 @@ var Sereal;
         /** Read a short binary ISO-8859-1 (latin1) string, the lower bits of the tag hold the length */
         Decoder.prototype.read_short_binary = function (tag) {
             var length = tag & Sereal.Consts.MASK_SHORT_BINARY_LEN;
-            var s = this.reader.readString(length);
-            return s;
+            return this.readBinaryBytes(length);
+        };
+        Decoder.prototype.readBinaryBytes = function (length) {
+            return this.binaryAsUint8Array ? new Uint8Array(this.reader.readBytes(length)) : this.reader.readString(length);
+        };
+        Decoder.prototype.readText = function (role) {
+            var value = this.read();
+            if (typeof value === "string")
+                return value;
+            if (value instanceof Uint8Array)
+                return Sereal.Utils.bytesToString(value);
+            throw new Sereal.SerealException(role + " is not a string");
         };
         Decoder.prototype.read_UTF8 = function () {
             var length = this.read_varint();
-            //var buf = new ArrayBuffer(length);
-            //this.reader.readBytesTo(buf);
-            var s = this.reader.readString(length);
-            return s;
-            //return Charset.forName("UTF-8").decode(ByteBuffer.wrap(buf)).toString();
+            var bytes = this.reader.readBytes(length);
+            var escaped = [];
+            for (var i = 0; i < bytes.length; i++)
+                escaped.push("%" + (bytes[i] + 256).toString(16).slice(1));
+            return decodeURIComponent(escaped.join(""));
         };
         Decoder.prototype.read_zigzag = function () {
-            var n = this.read_varint();
-            return (n >>> 1) ^ (-(n & 1)); // note the unsigned right shift
+            var n = this.reader.readInteger();
+            if (typeof n === "number")
+                return n % 2 ? -(n + 1) / 2 : n / 2;
+            var value = (n >> BigInt(1)) ^ (-(n & BigInt(1)));
+            var max = BigInt(Sereal.Consts.MAX_SAFE_INTEGER);
+            return value >= -max && value <= max ? Number(value) : value;
+        };
+        Decoder.prototype.read_neg_varint = function () {
+            this.requireVersion(6, "NEG_VARINT");
+            var magnitude = this.reader.readInteger();
+            if (magnitude === 0 || (typeof magnitude !== "number" && magnitude > (BigInt(1) << BigInt(63))))
+                throw new Sereal.SerealException("NEG_VARINT magnitude out of range");
+            return -magnitude;
+        };
+        Decoder.prototype.read_extend = function () {
+            this.requireVersion(6, "EXTEND");
+            var id = this.reader.readByte();
+            if (id === 1)
+                throw new Sereal.SerealException("declaration is only allowed before the v7 body value");
+            if (id === 255)
+                return undefined;
+            if (id !== 38 && id !== 39)
+                throw new Sereal.SerealException("unsupported extended tag " + id);
+            var vstring = Sereal.VString.parse(this.reader.readString(this.reader.readVarInt()));
+            if ((id === 39) !== /[^\x00-\x7f]/.test(vstring.value))
+                throw new Sereal.SerealException("invalid v-string encoding");
+            return vstring;
         };
         Decoder.prototype.read_regex = function () {
             var flags;
-            var regex = this.read();
+            var regex = this.readText("REGEXP pattern");
             // now read modifiers
             var tag = this.reader.readByte();
             if ((tag & Sereal.Consts.SHORT_BINARY_LOW) == Sereal.Consts.SHORT_BINARY_LOW) {
@@ -624,60 +1057,34 @@ var Sereal;
             else {
                 throw new Sereal.SerealException("Expecting SHORT_BINARY for modifiers of regexp, got: " + tag);
             }
+            // i, m and s mean the same in Perl and JavaScript; any other Perl modifier
+            // (x, n, p, charset modes) or a JavaScript-only flag would change the match
+            if (!/^[ims]*$/.test(flags) || /(.).*\1/.test(flags))
+                throw new Sereal.SerealException("unsupported regular expression modifiers '" + flags + "'");
             return new RegExp(regex, flags);
         };
         Decoder.prototype.read_object = function () {
-            // first read the classname
-            var position = this.reader.pos;
-            var tag = this.reader.readByte();
-            var className;
-            if ((tag & Sereal.Consts.SHORT_BINARY_LOW) == Sereal.Consts.SHORT_BINARY_LOW) {
-                var length = tag & Sereal.Consts.MASK_SHORT_BINARY_LEN;
-                className = this.reader.readString(length);
-            }
-            else {
-                throw new Sereal.SerealException("Don't know how to read classname from tag" + tag);
-            }
-            // apparently class names do not need a track_bit set to be the target of objectv's
+            var position = this.reader.pos + this.offsetBase + 1;
+            var className = this.readText("OBJECT class name");
             this.track(position, className);
-            if (this.debug)
-                this.log.debug("Object Classname: " + className);
-            // now read the struct (better be a hash!)
             var structure = this.read();
-            if (typeof (structure) == "object") {
-                // now "bless" this into a class, perl style
-                var classData = structure;
+            if (!this.perlStyleObjects && structure !== null && typeof structure === "object") {
                 try {
-                    // either an existing class
-                    var c = this.getClassByName(className.getString());
-                    return this.bless(c, classData);
+                    return this.bless(this.getClassByName(className), structure);
                 }
                 catch (e) {
-                    // or we make a new one
-                    if (!this.perlStyleObjects) {
-                        return this.bless(className.getString(), classData);
-                    }
-                    else {
-                        // or we make a Perl-style one
-                        return new Sereal.PerlObject(className.getString(), classData);
-                    }
+                    return new Sereal.PerlObject(className, structure);
                 }
             }
-            else if (structure instanceof Array) {
-                // nothing we can really do here except make Perl objects..
-                return new Sereal.PerlObject(className.getString(), structure);
-            }
-            else if (structure instanceof Sereal.PerlReference) {
-                return new Sereal.PerlObject(className.getString(), structure);
-            }
-            // it's a regexp for example
-            return structure;
+            return new Sereal.PerlObject(className, structure);
         };
         Decoder.prototype.read_tracked_item = function () {
             var offset = this.read_varint();
             return this.getTracked(offset);
         };
         Decoder.prototype.track = function (pos, val) {
+            if (this.inCopy)
+                return;
             if (this.debug)
                 this.log.debug("track_stuff", "Saving ", val, " at offset ", pos);
             var ref = val; // autoboxing ftw
@@ -709,10 +1116,10 @@ var Sereal;
             if (this.inCopy)
                 throw new Sereal.SerealException("COPY tag inside COPY");
             var tagPos = this.reader.pos - 1;
-            var copyPos = this.read_varint();
-            if (copyPos < 1 || copyPos > tagPos)
-                throw new Sereal.SerealException("COPY offset " + copyPos + " is not before the COPY tag");
-            copyPos--; //indexes are 1 based in sereal, 0 based in the reader.
+            var offset = this.read_varint();
+            var copyPos = offset - this.offsetBase - 1;
+            if (copyPos < this.valueStart || copyPos >= tagPos)
+                throw new Sereal.SerealException("COPY offset " + offset + " is not before the COPY tag");
             var currentPos = this.reader.pos;
             if (this.debug)
                 console.log("copy_tag - jumping from " + currentPos + " to " + copyPos);
@@ -765,14 +1172,23 @@ var Sereal;
             this.tagReaders[Sereal.Tags.NEG_3] = this.read_neg;
             this.tagReaders[Sereal.Tags.NEG_2] = this.read_neg;
             this.tagReaders[Sereal.Tags.NEG_1] = this.read_neg;
-            this.tagReaders[Sereal.Tags.VARINT] = this.read_varint;
+            this.tagReaders[Sereal.Tags.VARINT] = function () { return _this.reader.readInteger(); };
             this.tagReaders[Sereal.Tags.ZIGZAG] = this.read_zigzag;
+            this.tagReaders[Sereal.Tags.NEG_VARINT] = this.read_neg_varint;
+            this.tagReaders[Sereal.Tags.EXTEND] = this.read_extend;
             this.tagReaders[Sereal.Tags.DOUBLE] = this.read_double;
             this.tagReaders[Sereal.Tags.FLOAT] = function () { return _this.reader.readFloat(); };
+            this.tagReaders[Sereal.Tags.FLOAT_128] = function () {
+                _this.requireVersion(5, "FLOAT_128");
+                return new Sereal.Float128(new Uint8Array(_this.reader.readBytes(16)));
+            };
+            this.tagReaders[Sereal.Tags.LONG_DOUBLE] = function () { throw new Sereal.SerealException("native LONG_DOUBLE is unsupported"); };
             this.tagReaders[Sereal.Tags.TRUE] = function () { return true; };
             this.tagReaders[Sereal.Tags.FALSE] = function () { return false; };
+            this.tagReaders[Sereal.Tags.YES] = function () { _this.requireVersion(5, "YES"); return true; };
+            this.tagReaders[Sereal.Tags.NO] = function () { _this.requireVersion(5, "NO"); return false; };
             this.tagReaders[Sereal.Tags.UNDEF] = function () { return null; };
-            this.tagReaders[Sereal.Tags.CANONICAL_UNDEF] = function () { return undefined; };
+            this.tagReaders[Sereal.Tags.CANONICAL_UNDEF] = function () { _this.requireVersion(3, "CANONICAL_UNDEF"); return undefined; };
             this.tagReaders[Sereal.Tags.BINARY] = this.read_binary;
             this.tagReaders[Sereal.Tags.STR_UTF8] = this.read_UTF8;
             this.tagReaders[Sereal.Tags.REFN] = this.read_refn;
@@ -854,8 +1270,229 @@ var Sereal;
             this.tagReaders[Sereal.Tags.SHORT_BINARY_31] = this.read_short_binary;
         };
         return Decoder;
-    })();
+    }());
     Sereal.Decoder = Decoder;
+})(Sereal || (Sereal = {}));
+"use strict";
+var Sereal;
+(function (Sereal) {
+    var Encoder = (function () {
+        function Encoder(protocolVersion, compression, options) {
+            if (protocolVersion === void 0) { protocolVersion = 7; }
+            if (compression === void 0) { compression = "raw"; }
+            if (options === void 0) { options = {}; }
+            this.protocolVersion = protocolVersion;
+            this.compression = compression;
+            if (Math.floor(protocolVersion) !== protocolVersion || protocolVersion < 1 || protocolVersion > 7)
+                throw new Sereal.SerealException("protocolVersion must be an integer from 1 to 7");
+            if (compression !== "raw" && compression !== "snappy" &&
+                !(compression === "zlib" && protocolVersion >= 3) && !(compression === "zstd" && protocolVersion >= 4))
+                throw new Sereal.SerealException("unsupported compression for protocol version " + protocolVersion);
+            this.checksumType = options.checksumType == null ? 2 : options.checksumType;
+            if (!Sereal.Checksum.tagLength(this.checksumType))
+                throw new Sereal.SerealException("checksumType must be 0, 1 or 2");
+            if (options.checksumKey != null) {
+                if (protocolVersion < 6)
+                    throw new Sereal.SerealException("keyed checksums require protocol version 6 or later");
+                Sereal.Checksum.checkKey(options.checksumKey);
+                this.checksumKey = new Uint8Array(options.checksumKey);
+            }
+        }
+        Encoder.prototype.encode = function (value) {
+            var type = { raw: 0, snappy: 2, zlib: 3, zstd: 4 }[this.compression];
+            var versionAndType = this.protocolVersion | (type << 4);
+            if (this.checksumKey != null)
+                versionAndType |= 0x80;
+            var packet = [0x3d, this.protocolVersion < 3 ? 0x73 : 0xf3, 0x72, 0x6c,
+                versionAndType, 0];
+            var body = new BodyWriter(this.protocolVersion, this.protocolVersion === 1 ? packet.length : 1);
+            body.write(value, 0);
+            var bytes = new Uint8Array(body.data);
+            if (type === 3) {
+                var inflatedLength = bytes.length;
+                bytes = Sereal.Compression.deflate(bytes);
+                writeVarint(packet, inflatedLength);
+                writeVarint(packet, bytes.length);
+            }
+            else if (type === 2 || type === 4) {
+                bytes = type === 2 ? Sereal.Snappy.compress(bytes) : Sereal.Compression.zstdCompress(bytes);
+                writeVarint(packet, bytes.length);
+            }
+            if (this.checksumKey != null) {
+                var framing = packet.splice(6);
+                packet.push(this.checksumType, Sereal.Checksum.tagLength(this.checksumType));
+                var size = [];
+                writeVarint(size, framing.length + bytes.length);
+                var tag = Sereal.Checksum.digest(this.checksumKey, this.checksumType, new Uint8Array(packet), new Uint8Array(size), new Uint8Array(framing), bytes);
+                packet = packet.concat(Array.prototype.slice.call(tag), size, framing);
+            }
+            var result = new Uint8Array(packet.length + bytes.length);
+            result.set(packet);
+            result.set(bytes, packet.length);
+            return result;
+        };
+        return Encoder;
+    }());
+    Sereal.Encoder = Encoder;
+    function writeVarint(output, value) {
+        while (value >= 128) {
+            output.push((value % 128) + 128);
+            value = Math.floor(value / 128);
+        }
+        output.push(value);
+    }
+    var BodyWriter = (function () {
+        function BodyWriter(version, firstOffset) {
+            this.version = version;
+            this.firstOffset = firstOffset;
+            this.data = [];
+            this.tracked = new WeakMap();
+        }
+        BodyWriter.prototype.write = function (value, depth) {
+            if (depth >= 300)
+                throw new Sereal.SerealException("nesting exceeds the encoder limit");
+            if (value == null) {
+                this.data.push(Sereal.Tags.UNDEF);
+            }
+            else if (typeof value === "boolean") {
+                this.data.push(this.version >= 5 ? (value ? Sereal.Tags.YES : Sereal.Tags.NO) : (value ? Sereal.Tags.TRUE : Sereal.Tags.FALSE));
+            }
+            else if (typeof value === "number") {
+                if (Math.floor(value) === value && Math.abs(value) <= Sereal.Consts.MAX_SAFE_INTEGER && 1 / value !== -Infinity)
+                    this.writeInteger(value);
+                else {
+                    var bits = new DataView(new ArrayBuffer(8));
+                    bits.setFloat64(0, value, true);
+                    this.data.push(Sereal.Tags.DOUBLE);
+                    this.writeBytes(new Uint8Array(bits.buffer));
+                }
+            }
+            else if (typeof value === "bigint") {
+                var bound = BigInt(1) << BigInt(63);
+                if (value < -bound || value >= (bound << BigInt(1)))
+                    throw new Sereal.SerealException("integer outside the Sereal 64-bit range");
+                this.writeInteger(value);
+            }
+            else if (typeof value === "string") {
+                this.writeString(value);
+            }
+            else if (value instanceof Sereal.Float128) {
+                if (this.version < 5 || value.wireBytes.length !== 16)
+                    throw new Sereal.SerealException("FLOAT_128 requires 16 bytes and protocol version 5 or later");
+                this.data.push(Sereal.Tags.FLOAT_128);
+                this.writeBytes(value.wireBytes);
+            }
+            else if (value instanceof Sereal.VString) {
+                if (this.version < 6)
+                    throw new Sereal.SerealException("v-strings require protocol version 6 or later");
+                var vstring = Sereal.VString.parse(value.spelling);
+                this.data.push(Sereal.Tags.EXTEND, /[^\x00-\x7f]/.test(vstring.value) ? 39 : 38);
+                writeVarint(this.data, vstring.spelling.length);
+                this.writeBytes(Sereal.Utils.stringToBytes(vstring.spelling));
+            }
+            else if (Object.prototype.toString.call(value) === "[object Uint8Array]") {
+                if (value.length < 32)
+                    this.data.push(96 + value.length);
+                else {
+                    this.data.push(Sereal.Tags.BINARY);
+                    writeVarint(this.data, value.length);
+                }
+                this.writeBytes(value);
+            }
+            else if (Array.isArray(value) || this.isPlainObject(value)) {
+                this.writeAggregate(value, depth);
+            }
+            else {
+                throw new Sereal.SerealException("unsupported JavaScript value");
+            }
+        };
+        BodyWriter.prototype.isPlainObject = function (value) {
+            if (Object.prototype.toString.call(value) !== "[object Object]")
+                return false;
+            var prototype = Object.getPrototypeOf(value);
+            return prototype === null || Object.getPrototypeOf(prototype) === null;
+        };
+        BodyWriter.prototype.writeInteger = function (value) {
+            if (value >= -16 && value <= 15) {
+                this.data.push(Number(value) & 31);
+                return;
+            }
+            if (value >= 0) {
+                this.data.push(Sereal.Tags.VARINT);
+            }
+            else if (this.version >= 6) {
+                this.data.push(Sereal.Tags.NEG_VARINT);
+                value = -value;
+            }
+            else {
+                this.data.push(Sereal.Tags.ZIGZAG);
+                if (typeof value === "number" && value >= -4503599627370496)
+                    value = -2 * value - 1;
+                else {
+                    if (typeof BigInt !== "function")
+                        throw new Sereal.SerealException("large negative integers in protocol v1–v5 require BigInt");
+                    value = -BigInt(value) * BigInt(2) - BigInt(1);
+                }
+            }
+            if (typeof value === "number") {
+                writeVarint(this.data, value);
+            }
+            else {
+                while (value >= BigInt(128)) {
+                    this.data.push(Number(value & BigInt(127)) + 128);
+                    value >>= BigInt(7);
+                }
+                this.data.push(Number(value));
+            }
+        };
+        BodyWriter.prototype.writeString = function (value) {
+            var utf8 = encodeURIComponent(value);
+            var bytes = [];
+            for (var i = 0; i < utf8.length; i++) {
+                if (utf8.charAt(i) === "%") {
+                    bytes.push(parseInt(utf8.substr(i + 1, 2), 16));
+                    i += 2;
+                }
+                else {
+                    bytes.push(utf8.charCodeAt(i));
+                }
+            }
+            this.data.push(Sereal.Tags.STR_UTF8);
+            writeVarint(this.data, bytes.length);
+            this.writeBytes(bytes);
+        };
+        BodyWriter.prototype.writeBytes = function (bytes) {
+            for (var i = 0; i < bytes.length; i++)
+                this.data.push(bytes[i]);
+        };
+        BodyWriter.prototype.writeAggregate = function (value, depth) {
+            var previous = this.tracked.get(value);
+            if (previous !== undefined) {
+                this.data[previous] |= Sereal.Consts.TRACK_FLAG;
+                this.data.push(Sereal.Tags.REFP);
+                writeVarint(this.data, this.firstOffset + previous);
+                return;
+            }
+            this.data.push(Sereal.Tags.REFN);
+            this.tracked.set(value, this.data.length);
+            if (Array.isArray(value)) {
+                this.data.push(Sereal.Tags.ARRAY);
+                writeVarint(this.data, value.length);
+                for (var i = 0; i < value.length; i++)
+                    this.write(value[i], depth + 1);
+            }
+            else {
+                var keys = Object.keys(value);
+                this.data.push(Sereal.Tags.HASH);
+                writeVarint(this.data, keys.length);
+                for (var i = 0; i < keys.length; i++) {
+                    this.writeString(keys[i]);
+                    this.write(value[keys[i]], depth + 1);
+                }
+            }
+        };
+        return BodyWriter;
+    }());
 })(Sereal || (Sereal = {}));
 "use strict";
 Number.prototype.toHex = function () { return this.toString(16); };
@@ -879,3 +1516,172 @@ String.prototype.last = function (predicate) {
     }
     return null;
 };
+"use strict";
+var Sereal;
+(function (Sereal) {
+    /**
+     * Snappy block format (https://github.com/google/snappy/blob/main/format_description.txt):
+     * a varint holding the uncompressed length, then literal and copy elements.
+     * Sereal frames a block itself, so this has no stream framing or checksums.
+     */
+    var Snappy = (function () {
+        function Snappy() {
+        }
+        Snappy.decompress = function (input, limit) {
+            if (limit === void 0) { limit = Sereal.Compression.DEFAULT_MAX_SIZE; }
+            var pos = 0, length = 0, shift = 0, b;
+            do {
+                if (pos >= input.length || shift > 28)
+                    throw new Sereal.SerealException("invalid Snappy length");
+                b = input[pos++];
+                length += (b & 127) * Math.pow(2, shift);
+                shift += 7;
+            } while (b >= 128);
+            if (length > 0xffffffff || length > (input.length - pos) * Snappy.MAX_EXPANSION + 64)
+                throw new Sereal.SerealException("Snappy length " + length + " is too large for " + input.length + " input bytes");
+            Sereal.Compression.checkSize(length, limit);
+            var output = new Uint8Array(length);
+            var out = 0;
+            while (pos < input.length) {
+                var tag = input[pos++];
+                var len, offset;
+                switch (tag & 3) {
+                    case 0:
+                        len = tag >>> 2;
+                        if (len >= 60) {
+                            var extra = len - 59;
+                            if (pos + extra > input.length)
+                                throw new Sereal.SerealException("truncated Snappy literal length");
+                            len = 0;
+                            for (var i = 0; i < extra; i++)
+                                len += input[pos + i] * Math.pow(2, 8 * i);
+                            pos += extra;
+                        }
+                        len += 1;
+                        if (len > input.length - pos || len > length - out)
+                            throw new Sereal.SerealException("Snappy literal overruns its input or output");
+                        output.set(input.subarray(pos, pos + len), out);
+                        pos += len;
+                        out += len;
+                        continue;
+                    case 1:
+                        if (pos >= input.length)
+                            throw new Sereal.SerealException("truncated Snappy copy");
+                        len = 4 + ((tag >>> 2) & 7);
+                        offset = ((tag >>> 5) << 8) | input[pos++];
+                        break;
+                    case 2:
+                        if (pos + 2 > input.length)
+                            throw new Sereal.SerealException("truncated Snappy copy");
+                        len = (tag >>> 2) + 1;
+                        offset = input[pos] | (input[pos + 1] << 8);
+                        pos += 2;
+                        break;
+                    default:
+                        if (pos + 4 > input.length)
+                            throw new Sereal.SerealException("truncated Snappy copy");
+                        len = (tag >>> 2) + 1;
+                        offset = (input[pos] | (input[pos + 1] << 8) | (input[pos + 2] << 16)) + input[pos + 3] * 16777216;
+                        pos += 4;
+                }
+                if (offset === 0 || offset > out || len > length - out)
+                    throw new Sereal.SerealException("Snappy copy is out of range");
+                // the source may overlap the bytes being written, so copy forwards one byte at a time
+                for (var j = 0; j < len; j++, out++)
+                    output[out] = output[out - offset];
+            }
+            if (out !== length)
+                throw new Sereal.SerealException("Snappy block produced " + out + " of " + length + " bytes");
+            return output;
+        };
+        Snappy.compress = function (input) {
+            var output = [];
+            Snappy.pushVarint(output, input.length);
+            // independent 64 KiB blocks keep every offset within two bytes
+            for (var start = 0; start < input.length; start += 65536)
+                Snappy.compressBlock(input, start, Math.min(start + 65536, input.length), output);
+            return new Uint8Array(output);
+        };
+        Snappy.compressBlock = function (input, start, end, output) {
+            var HASH_BITS = 14;
+            var table = new Int32Array(1 << HASH_BITS); // block-relative position + 1, 0 is empty
+            var literal = start;
+            var i = start;
+            while (i + 4 <= end) {
+                var word = Snappy.load32(input, i);
+                var h = Snappy.mul32(word, 0x1e35a7bd) >>> (32 - HASH_BITS);
+                var candidate = table[h] - 1 + start;
+                table[h] = i - start + 1;
+                if (candidate < start || Snappy.load32(input, candidate) !== word) {
+                    i++;
+                    continue;
+                }
+                var len = 4;
+                while (i + len < end && input[candidate + len] === input[i + len])
+                    len++;
+                Snappy.emitLiteral(input, literal, i, output);
+                Snappy.emitCopy(i - candidate, len, output);
+                i += len;
+                literal = i;
+            }
+            Snappy.emitLiteral(input, literal, end, output);
+        };
+        Snappy.emitLiteral = function (input, from, to, output) {
+            var n = to - from;
+            if (n === 0)
+                return;
+            if (n <= 60) {
+                output.push((n - 1) << 2);
+            }
+            else {
+                var bytes = [];
+                for (var v = n - 1; v > 0; v = Math.floor(v / 256))
+                    bytes.push(v & 255);
+                output.push((59 + bytes.length) << 2);
+                for (var k = 0; k < bytes.length; k++)
+                    output.push(bytes[k]);
+            }
+            for (var i = from; i < to; i++)
+                output.push(input[i]);
+        };
+        Snappy.emitCopy = function (offset, len, output) {
+            // leave at least 4 bytes for the last element, which a 1 byte offset copy needs
+            while (len >= 68) {
+                Snappy.emitCopy2(offset, 64, output);
+                len -= 64;
+            }
+            if (len > 64) {
+                Snappy.emitCopy2(offset, 60, output);
+                len -= 60;
+            }
+            if (len < 12 && offset < 2048)
+                output.push(1 | ((len - 4) << 2) | ((offset >>> 8) << 5), offset & 255);
+            else
+                Snappy.emitCopy2(offset, len, output);
+        };
+        Snappy.emitCopy2 = function (offset, len, output) {
+            output.push(2 | ((len - 1) << 2), offset & 255, offset >>> 8);
+        };
+        Snappy.load32 = function (input, i) {
+            return (input[i] | (input[i + 1] << 8) | (input[i + 2] << 16) | (input[i + 3] << 24)) >>> 0;
+        };
+        /** 32-bit multiplication without Math.imul, which ES5 lacks */
+        Snappy.mul32 = function (a, b) {
+            var lo = (a & 0xffff) * b;
+            var hi = ((a >>> 16) * b) & 0xffff;
+            return (lo + hi * 65536) >>> 0;
+        };
+        Snappy.pushVarint = function (output, value) {
+            while (value >= 128) {
+                output.push((value % 128) + 128);
+                value = Math.floor(value / 128);
+            }
+            output.push(value);
+        };
+        /** A block expands at most about 21 times (a 3 byte copy of 64 bytes); a
+         *  larger declared length is refused before anything is allocated. */
+        Snappy.MAX_EXPANSION = 32;
+        return Snappy;
+    }());
+    Sereal.Snappy = Snappy;
+})(Sereal || (Sereal = {}));
