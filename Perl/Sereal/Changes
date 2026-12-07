@@ -24,8 +24,9 @@ from the the Encoder and Decoder changelogs:
     * Coordinate this Perl release with protocol v7 support in Go and Java.
       The specification now identifies itself as 7.00 and clarifies the
       checksum options for each implementation.
-    * Fix a bundled Snappy signed/unsigned length comparison and Zstd
-      archiver selection for cross-compilation.
+    * Fix bundled Snappy compression in MSVC builds, which corrupted long
+      repeated strings, and a bundled Snappy signed/unsigned length
+      comparison. Fix Zstd archiver selection for cross-compilation.
     * Fix nested ancillary builds and finalization of partially decoded
       objects used by Sereal::Path::Iterator.
     * Add ancillary source, distribution and core-corpus CI checks.
