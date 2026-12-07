@@ -26,6 +26,9 @@ Revision history for Perl extension Sereal-Encoder
     * Use Test::More and Test2 for string comparison and warning checks.
       Keep Test::Deep as an optional additional comparison and remove
       unused Test::Differences and Test::LongString prerequisites.
+    * Build inside a Perl core tree. Under PERL_CORE, skip the library
+      probes that miniperl cannot run and always use the bundled
+      compression libraries.
 
 7.009
     * Fix string deduplication builds on threaded Perl 5.14 and 5.16.

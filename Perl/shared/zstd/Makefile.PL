@@ -35,6 +35,21 @@ else {
 }
 my $is_gcc = ( $Config{cc} =~ /gcc/ || $Config{gccversion} );
 my $ar     = defined $ENV{AR} && length $ENV{AR} ? $ENV{AR} : ( $Config{ar} || 'ar' );
+
+# The generated Makefile runs this perl to remove files. Within a Perl core
+# build that perl is an uninstalled miniperl which finds its library only
+# through the paths it runs with now, so pass them along explicitly.
+my $rm_inc = '';
+if ( $ENV{PERL_CORE} ) {
+    require File::Spec;
+    my %seen;
+    $rm_inc = join '', map { qq{ "-I$_"} }
+        grep { !$seen{$_}++ }
+        map  { File::Spec->rel2abs($_) }
+        grep { !ref $_ && $_ ne '.' && -d $_ } @INC;
+}
+my $rm = qq{"$^X"$rm_inc -MExtUtils::Command -e rm_f --};
+
 my @targets;
 my @o_files;
 foreach my $source_file (@source_files) {
@@ -79,7 +94,7 @@ ifneq ($(filter default undefined,$(origin AR)),)
 AR       = } . $ar . q{
 endif
 ARFLAGS  = rcs
-RM       = } . qq{"$^X" -MExtUtils::Command -e rm_f --} . q{
+RM       = } . $rm . q{
 
 ZSTD_FILES := } . join( ' ', @o_files ) . q{
 

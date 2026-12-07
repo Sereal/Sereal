@@ -65,7 +65,13 @@ $inc .= ' -I/usr/local/include'
 # Prefer external libraries over the bundled one.
 inc::Sereal::BuildTools::check_external_libraries( \$libs, \$defines, \$objects, $subdirs );
 
-if ( $defines !~ /HAVE_CSNAPPY/ ) {
+if ( $defines !~ /HAVE_CSNAPPY/ && $ENV{PERL_CORE} ) {
+
+    # Devel::CheckLib cannot run under the miniperl of a Perl core build.
+    # GCC and Clang provide the builtin; other compilers use the fallback.
+    $defines .= ' -DHAVE_BUILTIN_CTZ' if $Config{gccversion};
+}
+elsif ( $defines !~ /HAVE_CSNAPPY/ ) {
 
     # from Compress::Snappy
     require Devel::CheckLib;

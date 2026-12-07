@@ -31,6 +31,9 @@ Revision history for Perl extension Sereal-Decoder
       configuration, fixing ancillary parallel bundled builds.
     * Use Test2 for warning checks and remove unused external test
       helper prerequisites.
+    * Build inside a Perl core tree. Under PERL_CORE, skip the library
+      probes that miniperl cannot run and always use the bundled
+      compression libraries.
 
 7.009
     * Make the Zstd re-entrancy test independent of hash order and

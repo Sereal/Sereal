@@ -91,7 +91,12 @@ sub generate_constant_includes {
 # Prefer external csnappy and miniz libraries over the bundled ones.
 sub check_external_libraries {
     my ( $libs, $defines, $objects, $subdirs ) = @_;
-    require Devel::CheckLib;
+
+    # A Perl core build runs Makefile.PL with miniperl, which cannot load the
+    # File::Temp that Devel::CheckLib needs. A module bundled with perl should
+    # not depend on whichever of these libraries the build host has anyway.
+    local $ENV{SEREAL_USE_BUNDLED_LIBS} = 1 if $ENV{PERL_CORE};
+    require Devel::CheckLib unless $ENV{SEREAL_USE_BUNDLED_LIBS};
 
     $$libs .= ' -L/usr/local/lib'
         if $^O =~ /openbsd/;
@@ -247,7 +252,8 @@ sub build_optimize {
 
     # Older Apple Clang releases do not recognize this warning. Probe with
     # unknown warnings promoted to errors before adding the suppression (#302).
-    if ($clang) {
+    # Devel::CheckLib cannot run under the miniperl of a Perl core build.
+    if ( $clang && !$ENV{PERL_CORE} ) {
         require Devel::CheckLib;
         if (
             Devel::CheckLib::check_lib(

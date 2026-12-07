@@ -32,6 +32,8 @@ from the the Encoder and Decoder changelogs:
     * Add ancillary source, distribution and core-corpus CI checks.
     * Reuse Test::More and Test2 in the shared test suite instead of
       requiring additional test-helper distributions.
+    * Build inside a Perl core tree, using the bundled compression
+      libraries without probing for system copies.
 
 7.009
     * Fix Encoder builds on threaded Perl 5.14 and 5.16.

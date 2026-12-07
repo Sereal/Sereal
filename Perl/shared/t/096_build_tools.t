@@ -9,6 +9,10 @@ BEGIN {
 }
 use inc::Sereal::BuildTools;
 use Devel::CheckLib;
+
+# A Perl core build skips this probe, so test it as a CPAN build runs it.
+delete $ENV{PERL_CORE};
+
 for my $supported ( 0, 1 ) {
     no warnings 'redefine';
     local *inc::Sereal::BuildTools::Config = { %Config::Config, gccversion => 'Clang 10.0.0' };
