@@ -50,15 +50,10 @@ jobs:
         run: export GO111MODULE=auto; ./travis/go.sh
 
   ruby:
-    if: false # the 'ruby' job does not currently work
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     strategy:
       matrix:
-        os: [ubuntu-latest]
-        ruby:
-          - "1.9.3"
-          - "2.0.0"
-          - "2.1"
+        ruby: ['3.2', '3.4']
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -66,11 +61,81 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
-      - run: ruby -v
+      - run: gem install test-unit
+      - name: Build the Ruby extension
+        working-directory: ruby/ext/sereal
+        run: |
+          ruby extconf.rb
+          make
+      - name: Test Ruby
+        working-directory: ruby
+        run: ruby -I ext/sereal -I test -e 'Dir["test/test_*.rb"].sort.each { |file| require_relative file }'
 
-      - run: gem install rake-compiler
-      - name: Build and test
-        run: cd ruby && rake clean && rake && rake test
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test Python
+        working-directory: Python
+        run: python3 -m unittest discover -s sereal/tests
+
+  javascript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the browser bundle under Node.js
+        run: |
+          node JavaScript/t/malformed.js
+          node JavaScript/t/snappy.js
+
+  dynamic-interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: '5'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+      - name: Install codec and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev libzstd-dev
+          python -m pip install python-snappy zstandard
+          gem install test-unit
+      - name: Build the reference Perl encoder and decoder
+        env:
+          SEREAL_USE_BUNDLED_LIBS: '1'
+        run: |
+          for dist in Encoder Decoder; do
+            (cd "Perl/$dist" && perl Makefile.PL && make -j2)
+          done
+          printf 'SEREAL_PERL=%s\n' "$(command -v perl)" >> "$GITHUB_ENV"
+          printf 'PERL5LIB=%s\n' "$PWD/Perl/Encoder/blib/lib:$PWD/Perl/Encoder/blib/arch:$PWD/Perl/Decoder/blib/lib:$PWD/Perl/Decoder/blib/arch${PERL5LIB:+:$PERL5LIB}" >> "$GITHUB_ENV"
+      - name: Exchange packets with Python
+        working-directory: Python
+        run: python -m unittest discover -s sereal/tests
+      - name: Exchange packets with JavaScript
+        run: node JavaScript/t/perl_interop.js
+      - name: Check that the Ruby gem uses the reference SipHash source
+        run: cmp Perl/shared/srl_siphash.h ruby/ext/sereal/srl_siphash.h
+      - name: Build the Ruby extension
+        working-directory: ruby/ext/sereal
+        run: |
+          ruby extconf.rb
+          make
+      - name: Exchange packets with Ruby
+        working-directory: ruby
+        run: ruby -I ext/sereal -I test -e 'Dir["test/test_*.rb"].sort.each { |file| require_relative file }'
 
   java:
     runs-on: ${{ matrix.os }}
