@@ -33,13 +33,14 @@ defmodule Mix.Tasks.Compile.SerealNif do
 
   @impl true
   def run(_args) do
-    File.mkdir_p!("priv")
+    priv = Path.join(Mix.Project.app_path(), "priv")
+    File.mkdir_p!(priv)
     erts = Path.join([:code.root_dir(), "erts-#{:erlang.system_info(:version)}", "include"])
     cc = System.get_env("CC", "cc")
 
     Enum.each(@libraries, fn nif ->
       sources = Path.wildcard("#{nif}/c_src/*.c")
-      out = "priv/#{nif}.so"
+      out = Path.join(priv, "#{nif}.so")
 
       if stale?(out, sources ++ Path.wildcard("#{nif}/c_src/*.h") ++ Path.wildcard("shared/*")) do
         args =
