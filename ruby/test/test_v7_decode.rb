@@ -107,6 +107,41 @@ class TestSerealV7Decode < Test::Unit::TestCase
     assert_raise_message(/UTF-8 encoded/) { Sereal.decode(srl('3dc3b3726c07 00 01')) }
   end
 
+  def test_uncompressed_size_limit
+    assert_equal(1, Sereal.decode(Sereal.encode(1), max_uncompressed_size: 0))
+    [Sereal::SNAPPY, Sereal::SNAPPY_INCR, :zlib, :zstd].each do |codec|
+      begin
+        wire = if codec.is_a?(Integer)
+                 Sereal.encode(1, codec)
+               else
+                 Sereal.encode(1, protocol: 7, compression: codec)
+               end
+      rescue TypeError => e
+        raise unless e.message.include?('built without')
+        next
+      end
+      assert_equal(1, Sereal.decode(wire, max_uncompressed_size: 1))
+      assert_raise_message(/exceeds max_uncompressed_size/) { Sereal.decode(wire, max_uncompressed_size: 0) }
+      assert_equal(1, Sereal.decode(wire, max_uncompressed_size: nil))
+    end
+    raw = Sereal.encode(1)
+    assert_raise(RangeError) { Sereal.decode(raw, max_uncompressed_size: -1) }
+    assert_raise(ArgumentError) { Sereal.decode(raw, max_uncompressed_size: 1.5) }
+  end
+
+  def test_zstd_requires_a_single_frame
+    begin
+      wire = Sereal.encode(1, protocol: 7, compression: :zstd)
+    rescue TypeError => e
+      raise unless e.message.include?('built without')
+      omit(e.message)
+    end
+    # Append a valid empty Zstd frame within the same Sereal compression frame.
+    empty_frame = srl('28b52ffd 20 00 010000')
+    wire.setbyte(6, wire.getbyte(6) + empty_frame.bytesize)
+    assert_raise_message(/exactly one complete frame/) { Sereal.decode(wire + empty_frame) }
+  end
+
   def test_non_incremental_snappy_rejected_after_version_2
     assert_raise_message(/document type 1/) { Sereal.decode(srl('3df3726c13 00 01')) }
     assert_equal([1, 2, 3], Sereal.decode(Sereal.encode([1, 2, 3], Sereal::SNAPPY)))

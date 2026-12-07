@@ -481,12 +481,7 @@ static VALUE s_encode_packet(struct s_encode_args *args) {
             version |= SRL_PROTOCOL_ENCODING_RAW;
     }
 
-    if (s->version >= 7) {
-        u8 magic[] = {0x3d, 0xf3, 0x72, 0x6c};
-        s_append(s,magic,sizeof(magic));
-    } else {
-        s_append_u32(s,SRL_MAGIC_STRING_UINT_LE);
-    }
+    s_append(s,s->version >= 7 ? "=\xF3rl" : SRL_MAGIC_STRING,4);
     s_append_u8(s,version);
     s_append_u8(s,0x0);
     u32 s_header_len = s->pos;

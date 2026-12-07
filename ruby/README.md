@@ -37,7 +37,13 @@ value = Sereal.decode(packet)
 
 The decoder reads versions 1 through 7. It supports raw data and Snappy,
 plus zlib and Zstd when the extension detects their development libraries
-at build time. It rounds `FLOAT_128` to a Ruby `Float`, treats `WEAKEN` as an
+at build time. Zstd requires libzstd 1.4.0 or later. Each compressed body
+has a 256 MiB uncompressed size limit by default. Pass
+`max_uncompressed_size: bytes` to `Sereal.decode` to set the limit.
+Zero rejects nonempty compressed bodies. Pass `max_uncompressed_size: nil`
+to allow the full 32-bit body size range. Raw packets are outside this limit.
+
+The decoder rounds `FLOAT_128` to a Ruby `Float`, treats `WEAKEN` as an
 ordinary reference, and rejects v7 native `LONG_DOUBLE`.
 Ruby's regexp engine may reject Perl-only syntax. Cycles through Perl
 scalar references or blessed scalar values can fail to decode.
