@@ -34,6 +34,7 @@ from the the Encoder and Decoder changelogs:
       requiring additional test-helper distributions.
     * Build inside a Perl core tree, using the bundled compression
       libraries without probing for system copies.
+    * Build the bundled Zstd with nmake and Microsoft's C compiler.
 
 7.009
     * Fix Encoder builds on threaded Perl 5.14 and 5.16.

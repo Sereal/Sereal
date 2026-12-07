@@ -29,6 +29,7 @@ Revision history for Perl extension Sereal-Encoder
     * Build inside a Perl core tree. Under PERL_CORE, skip the library
       probes that miniperl cannot run and always use the bundled
       compression libraries.
+    * Build the bundled Zstd with nmake and Microsoft's C compiler.
 
 7.009
     * Fix string deduplication builds on threaded Perl 5.14 and 5.16.

@@ -34,6 +34,7 @@ Revision history for Perl extension Sereal-Decoder
     * Build inside a Perl core tree. Under PERL_CORE, skip the library
       probes that miniperl cannot run and always use the bundled
       compression libraries.
+    * Build the bundled Zstd with nmake and Microsoft's C compiler.
 
 7.009
     * Make the Zstd re-entrancy test independent of hash order and
