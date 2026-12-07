@@ -234,7 +234,7 @@ public class V6DecoderTest {
   public void versionByteWithHighBit() throws SerealException {
     assertFails("Checksummed Sereal documents require protocol version 6 or later",
         () -> decode(keyed(), V6Vectors.CHECKSUM_ON_V5));
-    assertFails("unsupported protocol version 7", () -> decode(keyed(), V6Vectors.VERSION_7));
+    assertFails("unsupported protocol version 8", () -> decode(keyed(), V6Vectors.VERSION_8));
     assertFails("unsupported protocol version 0", () -> decode(keyed(), "3df3726c000007"));
     assertEquals(7L, decode(keyed(), V6Vectors.PLAIN_V6_7));
     assertEquals(7L, decode(keyed(), V6Vectors.PLAIN_V5_7));

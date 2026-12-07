@@ -245,10 +245,11 @@ public class SerealChecksumTest {
     assertNotNull(new DecoderOptions().checksumWarningHandler());
     assertNotNull(new EncoderOptions().checksumWarningHandler());
 
+    assertEquals(7, new EncoderOptions().protocolVersion(7).protocolVersion());
     assertEquals(6, new EncoderOptions().protocolVersion(6).protocolVersion());
     assertEquals(5, new EncoderOptions().protocolVersion(5).protocolVersion());
     assertEquals(4, new EncoderOptions().protocolVersion());
-    assertMessage("Unknown Sereal version 7", assertThrows(IllegalArgumentException.class,
-        () -> new EncoderOptions().protocolVersion(7)));
+    assertMessage("Unknown Sereal version 8", assertThrows(IllegalArgumentException.class,
+        () -> new EncoderOptions().protocolVersion(8)));
   }
 }

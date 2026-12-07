@@ -12,7 +12,7 @@ This document describes the format and encoding of a Sereal data packet.
 
 =head1 VERSION
 
-This is the Sereal specification version 6.01.
+This is the Sereal specification version 7.00.
 
 The integer part of the document version corresponds to
 the Sereal protocol version. For details on incompatible changes between
@@ -95,8 +95,8 @@ Sereal protocol the document complies with.
 
 The currently defined protocol versions are 1 through 7. The low four bits
 contain the version number. The high four bits select the document encoding.
-Protocol version 6 reserves the high bit of this type field to indicate a
-keyed checksum envelope; the protected type is 8 plus the corresponding
+From protocol version 6 onward, the high bit of the type field indicates a
+keyed checksum envelope. The protected type is 8 plus the corresponding
 unprotected type (0 through 4).
 
 The unprotected base types are:
@@ -115,9 +115,9 @@ In Sereal protocol version 1, this used to be
 "Compressed Sereal format, using Google's Snappy compression internally."
 It has long been advised to prefer I<2>, "incremental-decoding-enabled
 compressed Sereal," wherever possible. The payload is a Snappy blob without
-a length prefix, extending to the end of the document. Protocol version 6
-accepts the keyed-checksum form of this type (type 9) because the checksum
-envelope supplies the missing length; see below.
+a length prefix, extending to the end of the document. Protocol version 6 and
+later accept the keyed-checksum form of this type (type 9) because the
+checksum envelope supplies the missing length.
 
 =item Z<>2
 
@@ -180,16 +180,15 @@ Reserved for future use. No document type 7 compression format is defined.
 
 =back
 
-For protocol version 6, types 8 through 12 are the keyed-checksum forms of
-base types 0 through 4, respectively. Their payload encoding and compression
-framing are identical to the corresponding base type.
-The protected form of base type 1 is valid in protocol version 6; its payload
-extent is delimited by the checksum envelope length.
+From protocol version 6 onward, types 8 through 12 are the keyed-checksum
+forms of base types 0 through 4, respectively. Each uses the payload encoding
+and compression framing of its base type. For protected type 9, the checksum
+envelope length delimits the legacy Snappy payload.
 
 Types 5 through 7 and 13 through 15 are reserved for future use. A decoder
 encountering a reserved type must reject the document.
 
-=head4 Keyed checksum envelope (protocol version 6)
+=head4 Keyed checksum envelope (protocol version 6 and later)
 
 The checksum type bit indicates that the following envelope occurs after the
 optional header suffix and before any compression-specific framing or body:
@@ -209,9 +208,10 @@ of compression rounds per message block and d is the number of rounds in
 each finalization stage. Thus 2-4 and 3-6 specify round counts, independently
 of the 64- or 128-bit tag size. See the authors'
 L<SipHash variant documentation|https://github.com/veorq/SipHash#variants>.
-All other checksum types are reserved. Implementations refer to the checksum
-type as the checksum I<version> in their option names (for example
-C<checksum_v2_key>); the numbering is the same.
+All other checksum types are reserved. Java and Go use the wire type number
+in their key option names. Perl's C<checksum_mode> values C<v1>, C<v2> and
+C<v3> select wire types 0, 1 and 2, respectively. Perl's decoder takes
+C<checksum_key> and selects the algorithm from the packet.
 
 The checksum length and payload length are unsigned varints. The checksum
 length is the number of bytes in the checksum field. Type 0 requires 8 bytes;
@@ -530,9 +530,9 @@ as a varint. ZIGZAG carries a signed integer as a zigzag-encoded varint
 (C<<< (n << 1) ^ (n >> 63) >>> for a 64-bit value, with an arithmetic right
 shift) and is valid in every protocol version. NEG_VARINT, new in protocol
 version 6, carries a negative integer as a varint holding its absolute
-value; the magnitude must not be zero. Encoders producing protocol version 6
-use NEG_VARINT for integers below -16, and ZIGZAG for them in protocol
-version 5 and earlier. Decoders accept both in protocol version 6 documents.
+value. The magnitude must be nonzero. Encoders use NEG_VARINT for integers
+below -16 in protocol version 6 and later, and ZIGZAG in version 5 and
+earlier. Decoders accept both in documents of version 6 or later.
 
 The reference implementations represent integers as 64-bit values. A decoder
 may reject a varint, zigzag or magnitude that does not fit its native
@@ -957,9 +957,9 @@ preserves it.
 
 =head3 Keyed checksums
 
-Protocol version 6 also defines keyed checksum types 8 through 12, the
-checksum envelope and checksum types 0 through 2. See
-L</"Keyed checksum envelope (protocol version 6)"> for the envelope layout
+Protocol version 6 also defines protected document types 8 through 12,
+the checksum envelope, and checksum algorithms 0 through 2. See
+L</"Keyed checksum envelope (protocol version 6 and later)"> for the envelope layout
 and verification rules.
 
 =head2 Protocol Version 5
@@ -1093,10 +1093,10 @@ as its raw bytes.
 
 =item Java (C<Java/>)
 
-Decodes protocol versions 1 through 6 in C<Decoder>, C<TokenDecoder> and the
+Decodes protocol versions 1 through 7 in C<Decoder>, C<TokenDecoder> and the
 jackson data format, including all checksum types and the v-string extended
-tags. Encodes protocol versions 1 through 6 (default 4). Does not decode
-LONG_DOUBLE; FLOAT_128 is carried as its raw bytes.
+tags. Encodes protocol versions 1 through 7 (default 4). FLOAT_128 is carried
+as its raw bytes. The decoders reject native LONG_DOUBLE values.
 
 =item Python, Ruby, JavaScript, Objective-C, Erlang
 

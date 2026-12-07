@@ -1,7 +1,7 @@
 Sereal implementation in Java
 =============================
 
-Java8 required.
+Java 17 or later is required.
 
 Hack
 ----
@@ -17,7 +17,7 @@ or
 Run the full compatibility test suite (builds and uses the Perl Sereal
 implementation)
 
-    $ make compat CORPUS_PROTO_VER=[1|2|3|4|5|6] CORPUS_COMPRESS=[SRL_UNCOMPRESSED|SRL_SNAPPY|SRL_ZLIB|SRL_ZSTD]
+    $ make compat CORPUS_PROTO_VER=7 CORPUS_COMPRESS=SRL_ZSTD
 
 The compatibility suite needs the Perl module Test::LongString (imported by
 Sereal::TestSet).
@@ -28,23 +28,25 @@ Run the benchmarks:
     # use java -jar benchmarks/target/benchmarks.jar -h for detailed usage
     $ java -jar benchmarks/target/benchmarks.jar
 
-Protocol v6 and checksums
+Protocol v7 and checksums
 -------------------------
 
-The decoders (`Decoder`, `TokenDecoder` and the jackson `SerealParser`)
-accept protocol versions 1 to 6. The encoders default to protocol version 4;
-set `EncoderOptions.protocolVersion(5)` or `(6)` to emit newer documents.
+The decoders (`Decoder`, `TokenDecoder` and the Jackson `SerealParser`)
+accept protocol versions 1 to 7. The encoders default to protocol version 4.
+Set `EncoderOptions.protocolVersion(7)` to write v7 packets with portable
+little-endian floats. The decoders reject native `LONG_DOUBLE` values.
 
 New values:
 
 * `PerlVString` (EXTEND VSTRING, v6): a Perl v-string such as `v1.2.3`,
   carried as its spelling. `TokenDecoder` returns the `VSTRING` token and
   `TokenEncoder.appendVString()` writes one; jackson parses it as a string.
-* `Float128` (FLOAT_128, v5): the 16 raw bytes of a quadmath float.
+* `Float128` (FLOAT_128, v5): the 16 raw bytes of an IEEE binary128 float.
+  Supply little-endian bytes when encoding v7.
   `TokenDecoder` returns the `FLOAT128` token; jackson exposes it as an
   embedded object.
 * YES/NO (v5) decode as `true`/`false`; NEG_VARINT (v6) decodes as a `Long`.
-  At protocol version 6 the encoders write integers below -16 as NEG_VARINT.
+  Starting with protocol version 6, encoders write integers below -16 as NEG_VARINT.
 
 The diagnostic `UNDEF_DEADLY` extension uses ID 255 (bytes `3e ff`). It is
 intended primarily for testing decoder behavior, not normal data. Both
@@ -58,7 +60,7 @@ these bytes inside string data remain ordinary data.
 
 ### Keyed checksums
 
-A v6 document can carry a keyed SipHash checksum ("envelope") that the
+A v6 or v7 document can carry a keyed SipHash checksum ("envelope") that the
 decoder verifies before decompressing the body or exposing the header. There
 are three checksum types, each with its own 16-byte key option:
 
@@ -69,7 +71,7 @@ are three checksum types, each with its own 16-byte key option:
 | `checksumV2Key` | SipHash-3-6-128      | 16 bytes |
 
 An encoder takes exactly one key, which selects the checksum type it
-emits; keys require protocol version 6. A decoder can hold a key for each
+emits. Keys require protocol version 6 or later. A decoder can hold a key for each
 type. `DecoderOptions.checksumPolicy()` decides what happens:
 
 | policy                          | unsigned document | signed, key for its type | signed, no key / unknown type |
@@ -89,7 +91,7 @@ to standard error, as Perl's `warn` does.
 byte[] key = SerealChecksum.prepareKey(secret, null); // 16 bytes, same as Perl's prepare_checksum_key
 
 Encoder encoder = new Encoder(new EncoderOptions()
-    .protocolVersion(6)
+    .protocolVersion(7)
     .checksumV2Key(key));
 byte[] signed = encoder.write(value).getData();
 
