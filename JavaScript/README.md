@@ -11,6 +11,10 @@ const document = new Sereal.Decoder().decodeDocument(bytes);
 console.log(document.body.answer);  // 42
 ```
 
+Pass a second argument to `encode` to store header metadata in v2 and
+later. The decoder returns it as `document.user_metadata`. Metadata and
+the body each have their own reference offsets.
+
 ## Compression
 
 `new Sereal.Encoder()` writes version 7 with raw framing. Pass the wire
@@ -49,7 +53,9 @@ regular expression patterns use JavaScript strings in both modes.
 
 `Sereal.Float128` retains the 16 wire bytes. `Sereal.VString` retains
 the Perl v-string spelling and its string value. Perl objects decode to
-data wrappers. The decoder rejects native `LONG_DOUBLE` values and opaque
+data wrappers. When writing a decoded scalar `Alias`, the encoder writes
+its value because JavaScript has no equivalent to a Perl variable alias.
+The decoder rejects native `LONG_DOUBLE` values and opaque
 `LONG_DOUBLE` declarations. Floats use little-endian byte order in every
 version. This excludes v1 to v6 documents from big-endian producers.
 Perl regular expressions become `RegExp` objects with the `i`, `m` and

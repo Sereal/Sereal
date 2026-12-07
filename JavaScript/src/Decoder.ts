@@ -117,7 +117,7 @@ module Sereal {
             }
             if (this.protectedPayload)
                 doc.header.checksum_type = this.verifyChecksum(start);
-            if (suffix != null) {
+            if (suffix != null && this.version >= 2) {
                 doc.header.eight_bit_field = { value: suffix[0] };
                 doc.header.eight_bit_field.has_user_metadata = (doc.header.eight_bit_field.value & 1) !== 0;
                 if (doc.header.eight_bit_field.has_user_metadata)

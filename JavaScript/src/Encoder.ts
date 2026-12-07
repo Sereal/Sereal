@@ -29,14 +29,26 @@ module Sereal {
             }
         }
 
-        encode(value: any): Uint8Array {
+        encode(value: any, metadata?: any): Uint8Array {
             var type = { raw: 0, snappy: 2, zlib: 3, zstd: 4 }[this.compression];
             var versionAndType = this.protocolVersion | (type << 4);
             if (this.checksumKey != null)
                 versionAndType |= 0x80;
             var packet = [0x3d, this.protocolVersion < 3 ? 0x73 : 0xf3, 0x72, 0x6c,
-                          versionAndType, 0];
-            var body = new BodyWriter(this.protocolVersion, this.protocolVersion === 1 ? packet.length : 1);
+                          versionAndType];
+            if (arguments.length > 1) {
+                if (this.protocolVersion < 2)
+                    throw new SerealException("header metadata requires protocol version 2 or later");
+                var header = new BodyWriter(this.protocolVersion, 1);
+                header.write(metadata, 0);
+                writeVarint(packet, header.data.length + 1);
+                packet.push(1);
+                packet = packet.concat(header.data);
+            } else {
+                packet.push(0);
+            }
+            var headerLength = packet.length;
+            var body = new BodyWriter(this.protocolVersion, this.protocolVersion === 1 ? headerLength : 1);
             body.write(value, 0);
             var bytes = new Uint8Array(body.data);
             if (type === 3) {
@@ -49,7 +61,7 @@ module Sereal {
                 writeVarint(packet, bytes.length);
             }
             if (this.checksumKey != null) {
-                var framing = packet.splice(6);
+                var framing = packet.splice(headerLength);
                 packet.push(this.checksumType, Checksum.tagLength(this.checksumType));
                 var size = [];
                 writeVarint(size, framing.length + bytes.length);
@@ -101,6 +113,8 @@ module Sereal {
                 this.writeInteger(value);
             } else if (typeof value === "string") {
                 this.writeString(value);
+            } else if (value instanceof Alias) {
+                this.write(value.obj, depth + 1);
             } else if (value instanceof Float128) {
                 if (this.version < 5 || value.wireBytes.length !== 16)
                     throw new SerealException("FLOAT_128 requires 16 bytes and protocol version 5 or later");
