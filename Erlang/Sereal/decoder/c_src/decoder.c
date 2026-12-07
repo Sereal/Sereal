@@ -401,7 +401,9 @@ decoder_init(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         }
 
         if( !enif_compare(tuple[0], st->atom_bytes_per_iter) ) {
-            if ( arity == 2 && enif_get_uint(env, tuple[1], &decoder->bytes_per_iter) ) {
+            unsigned bytes_per_iter;
+            if ( arity == 2 && enif_get_uint(env, tuple[1], &bytes_per_iter) ) {
+                decoder->bytes_per_iter = bytes_per_iter;
 
             } else{
                 return parse_error( st, env, "Bytes per iteration should be a number value", option );
@@ -912,7 +914,8 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
                         int64_value = srl_read_varint_int64_nocheck(decoder);
 
-                        val  = enif_make_int64(decoder->env, int64_value);
+                        /* VARINT is unsigned: values above INT64_MAX stay positive */
+                        val  = enif_make_uint64(decoder->env, (ErlNifUInt64) int64_value);
                         curr = enif_make_list_cell(decoder->env, val, curr);
 
                         debug_print("VARINT value = %ld\n", int64_value);
@@ -926,9 +929,13 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
                         ErlNifUInt64 _value = srl_read_varint_int64_nocheck(decoder);
                         
-                        ErlNifSInt64 value = -( (_value + 1 ) / 2 );
-
-                        val = enif_make_int64(decoder->env, value);
+                        /* even values are non-negative; odd n is -(n >> 1) - 1, which
+                         * reaches INT64_MIN without overflow */
+                        if ( _value & 1 ) {
+                            val = enif_make_int64(decoder->env, -(ErlNifSInt64) (_value >> 1) - 1);
+                        } else {
+                            val = enif_make_uint64(decoder->env, _value >> 1);
+                        }
                         curr = enif_make_list_cell(decoder->env, val, curr);
 
                         break;

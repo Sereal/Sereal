@@ -6,6 +6,10 @@
 // work around U8 being unknown here (see 94909904bdaf7357f515e7c3463636265fac8c64)
 #define U8 unsigned char
 
+#ifndef DEBUG
+#define DEBUG 0
+#endif
+
 #define debug_print(fmt, ...)                                           \
     do { if (DEBUG) fprintf(stderr, "%s:%d:%s(): " fmt, __FILE__,       \
                                 __LINE__, __func__, ##__VA_ARGS__); } while (0)
@@ -33,6 +37,7 @@ typedef struct {
 
 } SerealConstants;
 
+void init_sereal_constants(ErlNifEnv *env, SerealConstants *st);
 ERL_NIF_TERM make_atom(ErlNifEnv* env, const char* name);
 ERL_NIF_TERM make_ok(SerealConstants* st, ErlNifEnv* env, ERL_NIF_TERM data);
 ERL_NIF_TERM make_error(SerealConstants* st, ErlNifEnv* env, const char* error);

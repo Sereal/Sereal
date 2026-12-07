@@ -53,6 +53,11 @@ static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEn
 
 static void encoder_destroy(ErlNifEnv* env, void* obj);
 
+/* The version this encoder writes. It must not follow SRL_PROTOCOL_VERSION
+ * from the shared header, which moves with Perl: the body is v3-era (ZIGZAG,
+ * TRUE/FALSE, native-order DOUBLE) and zlib needs v3. */
+#define SRL_ERLANG_PROTOCOL_VERSION 3
+
 enum TAGS {
     SMALL_POS,
     SMALL_NEG,
@@ -136,7 +141,7 @@ ERL_NIF_TERM srl_encoder_setup(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
         return make_error(sereal_constants, env, "Allocation for EncoderData failed");
     }
 
-    ERL_NIF_TERM error = NULL;
+    ERL_NIF_TERM error = 0;
     if ( !init_encoder_data(encoder_data) ) {
         return make_error(sereal_constants, env, "Initialization for EncoderData failed");
     }
@@ -176,7 +181,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
     EncoderData* encoder_data = NULL;
 
-    if ( !enif_get_resource(env, encoder_resource, sereal_constants->resource_encoder, &encoder_data) ) {
+    if ( !enif_get_resource(env, encoder_resource, sereal_constants->resource_encoder, (void**) &encoder_data) ) {
         return make_error(sereal_constants, env, "Failed to convert resource to EncoderData");
     }
 
@@ -244,24 +249,25 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
                 write_byte(encoder_data, SRL_HDR_ZIGZAG);
 
-                /* a. convert to zigzag format */
-                int64Value = 2 * abs(int64Value) - 1;
+                /* a. convert to zigzag format: 2*|n| - 1 for negative n, computed
+                 *    unsigned so magnitudes past 32 bits and INT64_MIN survive */
+                uint64Value = ((ErlNifUInt64) -(int64Value + 1) << 1) | 1;
 
                 /* b. encode as varint */
-                encode_varint(int64Value);
+                encode_varint(uint64Value);
                 write_bytes(encoder_data, buffer);
 
                 break;
 
             case VARINT:
                 debug_print("matched_type = VARINT\n");
-                if ( !enif_get_int64(env, term, &int64Value) ){
+                if ( !enif_get_uint64(env, term, &uint64Value) ){
                     return PARSE_ERROR( "Failed to extract integer value" );
                 }
 
                 write_byte(encoder_data, SRL_HDR_VARINT);
 
-                encode_varint(int64Value);
+                encode_varint(uint64Value);
                 write_bytes(encoder_data, buffer);
 
                 break;
@@ -275,7 +281,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
                 write_byte(encoder_data, SRL_HDR_DOUBLE);
 
-                charPtr = &dblValue; 
+                charPtr = (char*) &dblValue;
                 write_n_bytes(encoder_data, charPtr, 8);
 
                 break;
@@ -436,7 +442,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
             case TUPLE_MAP: {
                 debug_print("matched_type = TUPLE-MAP\n");
 
-                ERL_NIF_TERM* tuple;
+                const ERL_NIF_TERM* tuple;
                 if( !enif_get_tuple(env, term, &intValue, &tuple) ){
                     return PARSE_ERROR( "Ill-formed tuple based map" );
                 }
@@ -472,7 +478,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                                             tail );
                     }
 
-                    ERL_NIF_TERM* key_value;
+                    const ERL_NIF_TERM* key_value;
                     if ( !enif_get_tuple(env, head, &index, &key_value) ) {
                         return parse_error( sereal_constants,
                                             env,
@@ -563,6 +569,10 @@ static int get_type(ErlNifEnv *env, SerealConstants *sereal_constants, ERL_NIF_T
                 result = number <= 15 ? SMALL_POS : VARINT;
             }
 
+        } else if (enif_get_uint64(env, input, (ErlNifUInt64*) &number)){
+            /* above INT64_MAX: still fits the unsigned VARINT */
+            result = VARINT;
+
         } else if (enif_get_double(env, input, &d)){
             result = DOUBLE;
         }
@@ -593,7 +603,7 @@ static int get_type(ErlNifEnv *env, SerealConstants *sereal_constants, ERL_NIF_T
 #endif 
 
     } else if (enif_is_tuple(env, input)){
-        ERL_NIF_TERM* tuple;
+        const ERL_NIF_TERM* tuple;
         unsigned length = 0;
 
         enif_get_tuple(env, input, &length, &tuple);
@@ -678,7 +688,7 @@ static ERL_NIF_TERM parse_options(ErlNifEnv *env, SerealConstants *sereal_consta
         debug_print("Reading next option tuple\n");
 
         int arity;
-        ERL_NIF_TERM *option;
+        const ERL_NIF_TERM *option;
 
         if ( !enif_get_tuple(env, head, &arity, &option) ) {
             return parse_error( sereal_constants, 
@@ -724,7 +734,7 @@ static ERL_NIF_TERM parse_options(ErlNifEnv *env, SerealConstants *sereal_consta
 
     }
 
-    return NULL;
+    return 0;
 }
 
 static void prepend(EncoderData *encoder_data, char* buffer, int len) {
@@ -757,7 +767,7 @@ static void write_header(ErlNifEnv* env, EncoderData* encoder_data) {
     }
     
     debug_print("Writing protocol version\n");
-    buffer[4] = SRL_PROTOCOL_VERSION;
+    buffer[4] = SRL_ERLANG_PROTOCOL_VERSION;
 
     if ( encoder_data->zlib_level != -1 ) {
         buffer[4] |= SRL_PROTOCOL_ENCODING_ZLIB;
@@ -815,9 +825,9 @@ static ERL_NIF_TERM zlib_compress(SerealConstants *sereal_constants, ErlNifEnv *
     encoder_data->buffer = compressed;
     encoder_data->index  = length;
 
-    debug_print("Compressed length: %u\n", length);
+    debug_print("Compressed length: %lu\n", (unsigned long) length);
 
-    return NULL;
+    return 0;
 }
 
 static ERL_NIF_TERM snappy_compress(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData* encoder_data) {
@@ -843,9 +853,9 @@ static ERL_NIF_TERM snappy_compress(SerealConstants *sereal_constants, ErlNifEnv
     encoder_data->buffer = compressed;
     encoder_data->index  = length;
 
-    debug_print("Compressed length: %u\n", length);
+    debug_print("Compressed length: %lu\n", (unsigned long) length);
 
-    return NULL;
+    return 0;
 }
 
 static int init_encoder_data(EncoderData* encoder_data){
