@@ -793,7 +793,12 @@ sub floating_point_wire_cases {
             ( ( $Config{nvsize} || 8 ) == 8 ? 1 + 2**-52 : 1 + 2**-53 + 2**-112 ), 5
         ],
         [ 'binary128/double-subnormal', 56, '0000000000000000000000000000cd3b', 2**-1074, 5 ],
-        [ 'binary128/underflow-tie',    56, '0000000000000000000000000000cc3b', 2**-1075, 5 ],
+        # A double rounds this tie to even, which is zero. Do not compute it
+        # as 2**-1075: some C libraries round that result away from zero.
+        [
+            'binary128/underflow-tie', 56, '0000000000000000000000000000cc3b',
+            ( ( $Config{nvsize} || 8 ) == 8 ? 0 : 2**-1075 ), 5
+        ],
         [
             'binary128/underflow-sticky', 56, '0100000000000000000000000000cc3b',
             ( ( $Config{nvsize} || 8 ) == 8 ? 2**-1074 : 2**-1075 + 2**-1187 ), 5

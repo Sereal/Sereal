@@ -31,6 +31,8 @@ Revision history for Perl extension Sereal-Encoder
       compression libraries. Child perls in the tests load the modules
       from core's library path.
     * Build the bundled Zstd with nmake and Microsoft's C compiler.
+    * Fix a false binary128 underflow test failure with MSVC, whose
+      maths library rounds 2**-1075 away from zero.
 
 7.009
     * Fix string deduplication builds on threaded Perl 5.14 and 5.16.

@@ -35,6 +35,7 @@ from the the Encoder and Decoder changelogs:
     * Build and test inside a Perl core tree, using the bundled compression
       libraries without probing for system copies.
     * Build the bundled Zstd with nmake and Microsoft's C compiler.
+    * Fix a false binary128 underflow test failure with MSVC.
 
 7.009
     * Fix Encoder builds on threaded Perl 5.14 and 5.16.
