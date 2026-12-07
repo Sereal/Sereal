@@ -14,6 +14,8 @@
 #include "miniz.h"
 
 #include "uthash.h"
+#include "float128.h"
+#include <math.h>
 
 #define STACK_SIZE_INCR 64
 #define NUM_BUF_LEN 32
@@ -42,7 +44,12 @@ enum {
     ST_JUMP,
     ST_JUMP_FROM_ZERO,
 
-    ST_TRACK
+    ST_TRACK,
+
+    /* wrap the two values just decoded in a tagged tuple */
+    ST_WRAP_OBJECT,
+    ST_WRAP_FROZEN,
+    ST_WRAP_REGEXP
 
 } SrlState;
 
@@ -68,6 +75,9 @@ typedef struct {
 
     int          header_parsed;
     int          body_pos;
+    int          version;      /* protocol version of the document */
+    int          decl_done;    /* v7 declaration prefix has been read */
+    int          value_start;  /* body offset of the first value; offsets may not point before it */
 
     size_t       bytes_per_iter;
     int          options;
@@ -78,6 +88,145 @@ typedef struct {
 
 ErlNifUInt64 srl_read_varint_int64_nocheck(Decoder *d);
 ERL_NIF_TERM dec_error(Decoder* d, const char* atom);
+
+#define REQUIRE_VERSION(v, name)                                                \
+    do { if (decoder->version < (v)) {                                          \
+        result = dec_error(decoder, name " needs a newer Sereal protocol");  \
+        goto done;                                                              \
+    } } while (0)
+
+static int host_is_le(void) {
+    const uint16_t one = 1;
+    return *(const unsigned char *) &one == 1;
+}
+
+/* Copy n bytes of a number from the buffer: v7 fixes little endian, earlier
+ * versions use the writer's order, assumed to be ours. */
+static void read_ordered(Decoder *d, void *out, int n) {
+    unsigned char *o = out;
+    int i;
+    if (d->version >= 7 && !host_is_le())
+        for (i = 0; i < n; i++) o[i] = d->buffer[d->pos + n - 1 - i];
+    else
+        memcpy(out, d->buffer + d->pos, n);
+    d->pos += n;
+}
+
+/* Erlang floats are finite: map the rest to atoms */
+static ERL_NIF_TERM make_float(Decoder *d, double v) {
+    if (isnan(v))
+        return enif_make_atom(d->env, "nan");
+    if (isinf(v))
+        return enif_make_atom(d->env, v > 0 ? "infinity" : "neg_infinity");
+    return enif_make_double(d->env, v);
+}
+
+/* bounds-checked varint; 0 on truncation or overflow */
+static int read_varint(Decoder *d, ErlNifUInt64 *out) {
+    ErlNifUInt64 r = 0;
+    unsigned shift = 0;
+    while (d->pos < d->len) {
+        unsigned char b = d->buffer[d->pos++];
+        if (shift == 63 && b > 1)
+            return 0;
+        r |= (ErlNifUInt64) (b & 0x7f) << shift;
+        if (!(b & 0x80)) {
+            *out = r;
+            return 1;
+        }
+        shift += 7;
+        if (shift > 63)
+            return 0;
+    }
+    return 0;
+}
+
+/* The v7 declaration prefix: EXTEND DECLARE records before the first value.
+ * Only the LONG_DOUBLE kind exists; it is checked and skipped, since a
+ * LONG_DOUBLE value is refused anyway. */
+static const char *read_declarations(Decoder *d) {
+    int seen = 0;
+    while (d->pos + 1 < d->len
+           && d->buffer[d->pos] == SRL_HDR_EXTEND && d->buffer[d->pos + 1] == SRL_EXT_DECLARE) {
+        ErlNifUInt64 len, kind;
+        d->pos += 2;
+        if (!read_varint(d, &len) || len > (ErlNifUInt64) (d->len - d->pos))
+            return "Truncated Sereal declaration";
+        int end = d->pos + (int) len;
+        if (!read_varint(d, &kind) || d->pos > end)
+            return "Invalid Sereal declaration";
+        if (kind != 1)
+            return "Unknown Sereal declaration kind";
+        if (seen++)
+            return "Duplicate LONG_DOUBLE declaration";
+        if (end - d->pos != 2)
+            return "Invalid LONG_DOUBLE declaration length";
+        unsigned char format = d->buffer[d->pos] & 0x7f, size = d->buffer[d->pos + 1];
+        if (format < 1 || format > 4 || size == 0)
+            return "Unsupported LONG_DOUBLE declaration";
+        d->pos = end;
+    }
+    d->decl_done = 1;
+    d->value_start = d->pos - d->body_pos;
+    return NULL;
+}
+
+static void put_utf8(unsigned char *o, int *n, ErlNifUInt64 v) {
+    if (v < 0x80) { o[(*n)++] = v; }
+    else if (v < 0x800) { o[(*n)++] = 0xC0 | (v >> 6); o[(*n)++] = 0x80 | (v & 0x3F); }
+    else if (v < 0x10000) { o[(*n)++] = 0xE0 | (v >> 12); o[(*n)++] = 0x80 | ((v >> 6) & 0x3F); o[(*n)++] = 0x80 | (v & 0x3F); }
+    else { o[(*n)++] = 0xF0 | (v >> 18); o[(*n)++] = 0x80 | ((v >> 12) & 0x3F);
+           o[(*n)++] = 0x80 | ((v >> 6) & 0x3F); o[(*n)++] = 0x80 | (v & 0x3F); }
+}
+
+/* A Perl v-string (EXTEND 0x26/0x27 <len><spelling>), such as "v1.22.333".
+ * The result is its string value: one character per component, as a binary
+ * (UTF-8 for the UTF8 form). The ID must agree with the components. */
+static const char *read_vstring(Decoder *d, unsigned char ext, ERL_NIF_TERM *val) {
+    ErlNifUInt64 len;
+    if (!read_varint(d, &len) || len == 0 || len > (ErlNifUInt64) (d->len - d->pos))
+        return "Invalid v-string length";
+    const unsigned char *p = d->buffer + d->pos;
+    ErlNifBinary out;
+    /* each component is at least one digit plus a dot and gives at most 4 bytes */
+    if (!enif_alloc_binary(2 * len + 4, &out))
+        return "Allocation failed";
+    int n = 0, wide = 0;
+    ErlNifUInt64 i = 0;
+    if (p[0] == 'v')
+        i++;
+    for (;;) {
+        if (i > 0 && p[i - 1] == '.' && !(i < len && p[i] >= '0' && p[i] <= '9'))
+            goto bad;
+        ErlNifUInt64 v = 0;
+        for (; i < len && ((p[i] >= '0' && p[i] <= '9') || p[i] == '_'); i++)
+            if (p[i] != '_')
+                v = v * 10 + (p[i] - '0');
+        if (v > 127)
+            wide = 1;
+        if (ext == SRL_EXT_VSTRING_UTF8) {
+            if (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF))
+                goto bad;
+            put_utf8(out.data, &n, v);
+        } else {
+            out.data[n++] = (unsigned char) (v & 0x7f);
+        }
+        if (i == len)
+            break;
+        if (p[i] != '.')
+            goto bad;
+        i++;
+    }
+    if (wide != (ext == SRL_EXT_VSTRING_UTF8))
+        goto bad;
+    d->pos += len;
+    enif_realloc_binary(&out, n);
+    *val = enif_make_binary(d->env, &out);
+    return NULL;
+bad:
+    enif_release_binary(&out);
+    return "Invalid v-string";
+}
 
 // -------------------------------------------------------
 
@@ -170,6 +319,9 @@ decoder_new(ErlNifEnv* env)
     }
 
     result->header_parsed = 0;
+    result->version = 0;
+    result->decl_done = 0;
+    result->value_start = 0;
     result->atoms = st;
 
     result->bytes_per_iter = 4096;
@@ -486,12 +638,35 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         encoding_flags = version_encoding & SRL_PROTOCOL_ENCODING_MASK;
 
         if (      version <= 0
+             || version > 7
              || ( version < 3 && high_magic_string )
              || ( version > 2 && magic_string ) ) {
             errorMsg = "Unsupported Sereal versions/protocol";
         }
+        decoder->version = version;
+
+        if ( encoding_flags & SRL_PROTOCOL_ENCODING_CHECKSUM ) {
+            /* types 8-12 wrap the document in a keyed checksum; refuse them
+             * rather than decode a document whose checksum is unverified */
+            if (errorMsg == NULL)
+                errorMsg = "Keyed checksum Sereal documents are not supported";
+            encoding_flags = -1;
+        } else if ( encoding_flags == SRL_PROTOCOL_ENCODING_ZSTD && version >= 4 ) {
+            if (errorMsg == NULL)
+                errorMsg = "Zstd-compressed Sereal documents are not supported";
+            encoding_flags = -1;
+        } else if (  ( encoding_flags == SRL_PROTOCOL_ENCODING_SNAPPY && version != 1 )
+                  || ( encoding_flags == SRL_PROTOCOL_ENCODING_ZLIB && version < 3 ) ) {
+            /* type 1 exists only in v1, zlib only from v3 */
+            if (errorMsg == NULL)
+                errorMsg = "Sereal document type is not valid for its protocol version";
+            encoding_flags = -1;
+        }
 
         switch(encoding_flags) {
+
+            case -1:
+                break;
 
             case SRL_PROTOCOL_ENCODING_RAW:
                 /* no op */
@@ -532,6 +707,10 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     
         //TODO: add code for processing the header
         decoder->pos += header_size;
+
+        /* v1 offsets are absolute: in a compressed v1 document they count as
+         * if the decompressed body followed the header directly */
+        int compressed_body_pos = version < 2 ? -decoder->pos : -1;
 
         ErlNifSInt64 compressed_len;
         uint32_t uncompressed_len;
@@ -586,7 +765,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
              decoder->pos = 0;
              decoder->len = uncompressed_len;
-             decoder->body_pos = -1;
+             decoder->body_pos = compressed_body_pos;
 
              ERL_NIF_TERM new_input = enif_make_binary(env, &uncompressed);
 
@@ -637,7 +816,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
              decoder->pos = 0;
              decoder->len = tmp;
-             decoder->body_pos = -1;
+             decoder->body_pos = compressed_body_pos;
 
              ERL_NIF_TERM new_input = enif_make_binary(env, &uncompressed);
 
@@ -662,6 +841,12 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     ERL_NIF_TERM key;
     ERL_NIF_TERM val = decoder->atoms->atom_undefined;
     ERL_NIF_TERM result;
+
+    if ( decoder->version >= 7 && !decoder->decl_done ) {
+        const char *msg = read_declarations(decoder);
+        if (msg != NULL)
+            return dec_error(decoder, msg);
+    }
 
     while(1) {
 
@@ -782,6 +967,49 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
             curr = enif_make_list_cell(env, val, curr);
 #endif
 
+            continue;
+        }
+
+        if (  dec_current(decoder) == ST_WRAP_OBJECT
+           || dec_current(decoder) == ST_WRAP_FROZEN
+           || dec_current(decoder) == ST_WRAP_REGEXP ) {
+
+            /* {perl_object, Class, Data}, {perl_frozen_object, Class, Data}
+             * (Data is the FREEZE result array) or {perl_regexp, Pattern,
+             * Modifiers}, as the other ports' PerlObject and PerlRegexp */
+            int state = dec_current(decoder);
+            status_stack_pop(decoder, state);
+
+            ERL_NIF_TERM first, second;
+            enif_get_list_cell(env, curr, &second, &curr);
+            enif_get_list_cell(env, curr, &first, &curr);
+
+            if (  !enif_is_binary(env, first)
+               || (state == ST_WRAP_REGEXP && !enif_is_binary(env, second)) ) {
+                result = dec_error(decoder, state == ST_WRAP_REGEXP
+                                   ? "REGEXP pattern and modifiers must be strings"
+                                   : "Object class name must be a string");
+                goto done;
+            }
+
+            /* Perl writes qr// as an object of class Regexp around the REGEXP */
+            int arity;
+            const ERL_NIF_TERM *inner;
+            ErlNifBinary cls;
+            if (  state == ST_WRAP_OBJECT && enif_inspect_binary(env, first, &cls)
+               && cls.size == 6 && memcmp(cls.data, "Regexp", 6) == 0
+               && enif_get_tuple(env, second, &arity, &inner) && arity == 3
+               && enif_is_identical(inner[0], enif_make_atom(env, "perl_regexp")) ) {
+                curr = enif_make_list_cell(env, second, curr);
+                continue;
+            }
+
+            val = enif_make_tuple3(env,
+                    enif_make_atom(env, state == ST_WRAP_OBJECT ? "perl_object"
+                                      : state == ST_WRAP_FROZEN ? "perl_frozen_object"
+                                      : "perl_regexp"),
+                    first, second);
+            curr = enif_make_list_cell(env, val, curr);
             continue;
         }
 
@@ -946,12 +1174,14 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         status_stack_pop(decoder, ST_VALUE);
                         decoder->pos++;
 
-                        float_value = *((float *) &(decoder->buffer[decoder->pos]));
+                        if (decoder->pos + 4 > decoder->len) {
+                            result = dec_error(decoder, "Truncated FLOAT");
+                            goto done;
+                        }
+                        read_ordered(decoder, &float_value, sizeof(float));
                         debug_print("FLOAT value = %f\n", float_value);
-                        
-                        decoder->pos += sizeof(float);
 
-                        val = enif_make_double(decoder->env, (double) float_value);
+                        val = make_float(decoder, (double) float_value);
                         curr = enif_make_list_cell(decoder->env, val, curr);
 
                         break;
@@ -962,12 +1192,14 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         status_stack_pop(decoder, ST_VALUE);
                         decoder->pos++;
 
-                        double_value = *((double *) &(decoder->buffer[decoder->pos]));
+                        if (decoder->pos + 8 > decoder->len) {
+                            result = dec_error(decoder, "Truncated DOUBLE");
+                            goto done;
+                        }
+                        read_ordered(decoder, &double_value, sizeof(double));
                         debug_print("DOUBLE value = %f\n", double_value);
 
-                        decoder->pos += sizeof(double);
-
-                        val = enif_make_double(decoder->env, (double) double_value);
+                        val = make_float(decoder, double_value);
                         curr = enif_make_list_cell(decoder->env, val, curr);
 
                         break;
@@ -1036,6 +1268,10 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         
                         struct reference_struct *ref_s;
 
+                        if (int64_value < decoder->value_start) {
+                            result = dec_error(decoder, "REFP offset points before the first value");
+                            goto done;
+                        }
                         ref_s = find_reference((int)int64_value);
                         if (ref_s == NULL) {
                             result = dec_error(decoder, "failed to find ref");
@@ -1100,16 +1336,37 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         break;
 
                     case SRL_HDR_OBJECT:
-                        // TODO: add support
+                    case SRL_HDR_OBJECT_FREEZE:
+                        /* <OBJECT> <class STR> <ITEM>: read the class, then the data */
                         debug_print("OBJECT, d->pos = %d\n", decoder->pos);
-                        result = dec_error(decoder, "OBJECT not supported");
+                        status_stack_pop(decoder, ST_VALUE);
+                        decoder->pos++;
+                        status_stack_push(decoder, tag == SRL_HDR_OBJECT ? ST_WRAP_OBJECT : ST_WRAP_FROZEN);
+                        status_stack_push(decoder, ST_VALUE);
+                        status_stack_push(decoder, ST_VALUE);
                         break;
 
                     case SRL_HDR_OBJECTV:
-                        // TODO: add support
+                    case SRL_HDR_OBJECTV_FREEZE: {
+                        /* <OBJECTV> <offset of an earlier class STR> <ITEM>: jump
+                         * to the class name as COPY does, come back, read the data */
                         debug_print("OBJECTV, d->pos = %d\n", decoder->pos);
-                        result = dec_error(decoder, "OBJECTV not supported");
+                        status_stack_pop(decoder, ST_VALUE);
+                        decoder->pos++;
+                        ErlNifUInt64 offset;
+                        if (  !read_varint(decoder, &offset) || offset < (ErlNifUInt64) decoder->value_start
+                           || offset + decoder->body_pos >= (ErlNifUInt64) decoder->pos ) {
+                            result = dec_error(decoder, "OBJECTV class offset out of range");
+                            goto done;
+                        }
+                        status_stack_push(decoder, tag == SRL_HDR_OBJECTV ? ST_WRAP_OBJECT : ST_WRAP_FROZEN);
+                        status_stack_push(decoder, ST_VALUE);
+                        ref_stack_push(decoder, decoder->pos);
+                        status_stack_push(decoder, ST_JUMP_FROM_ZERO);
+                        status_stack_push(decoder, ST_VALUE);
+                        decoder->pos = (int) offset + decoder->body_pos;
                         break;
+                    }
 
                     case SRL_HDR_ALIAS:
                         debug_print("ALIAS is handled like COPY, deferring to COPY, d->pos = %d\n", decoder->pos);
@@ -1124,6 +1381,10 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         int64_value = srl_read_varint_int64_nocheck(decoder);
                         debug_print("COPY, MUST JUMP TO %d + %d\n", decoder->body_pos, (int)int64_value);
 
+                        if (int64_value < decoder->value_start || (int)int64_value + decoder->body_pos >= decoder->len) {
+                            result = dec_error(decoder, "COPY offset out of range");
+                            goto done;
+                        }
                         debug_print("THEN WE'LL JUMP TO HERE: %d\n", decoder->pos);
                         ref_stack_push(decoder, decoder->pos);
 
@@ -1142,25 +1403,18 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         break;
 
                     case SRL_HDR_REGEXP:
-                        // TODO: add support
+                        /* <REGEXP> <pattern STR> <modifiers STR> */
                         debug_print("REGEXP, d->pos = %d\n", decoder->pos);
-                        result = dec_error(decoder, "REGEXP not supported");
-                        break;
-
-                    case SRL_HDR_OBJECT_FREEZE:
-                        // TODO: add support
-                        debug_print("OBJECT, d->pos = %d\n", decoder->pos);
-                        result = dec_error(decoder, "OBJECT not supported");
-                        break;
-
-                    case SRL_HDR_OBJECTV_FREEZE:
-                        // TODO: add support
-                        debug_print("OBJECTV, d->pos = %d\n", decoder->pos);
-                        result = dec_error(decoder, "OBJECTV not supported");
+                        status_stack_pop(decoder, ST_VALUE);
+                        decoder->pos++;
+                        status_stack_push(decoder, ST_WRAP_REGEXP);
+                        status_stack_push(decoder, ST_VALUE);
+                        status_stack_push(decoder, ST_VALUE);
                         break;
 
                     case SRL_HDR_CANONICAL_UNDEF:
                         debug_print("CANONICAL UNDEF, d->pos = %d\n", decoder->pos);
+                        REQUIRE_VERSION(3, "CANONICAL_UNDEF");
 
                         status_stack_pop(decoder, ST_VALUE);
                         decoder->pos++;
@@ -1185,6 +1439,80 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
                         curr = enif_make_list_cell(decoder->env, decoder->atoms->atom_true, curr);
                         break;
+
+                    case SRL_HDR_NO:
+                    case SRL_HDR_YES:
+                        REQUIRE_VERSION(5, "YES and NO");
+                        status_stack_pop(decoder, ST_VALUE);
+                        decoder->pos++;
+                        curr = enif_make_list_cell(decoder->env,
+                                    tag == SRL_HDR_YES ? decoder->atoms->atom_true : decoder->atoms->atom_false, curr);
+                        break;
+
+                    case SRL_HDR_FLOAT_128: {
+                        REQUIRE_VERSION(5, "FLOAT_128");
+                        status_stack_pop(decoder, ST_VALUE);
+                        decoder->pos++;
+                        if (decoder->pos + 16 > decoder->len) {
+                            result = dec_error(decoder, "Truncated FLOAT_128");
+                            goto done;
+                        }
+                        /* binary128 in host order before v7, little endian from v7 */
+                        unsigned char b[16];
+                        read_ordered(decoder, b, 16);
+                        uint64_t lo = 0, hi = 0;
+                        int i;
+                        for (i = 7; i >= 0; i--) {
+                            lo = (lo << 8) | b[host_is_le() ? i : 15 - i];
+                            hi = (hi << 8) | b[host_is_le() ? 8 + i : 7 - i];
+                        }
+                        /* Erlang has no binary128: round to the nearest double */
+                        val = make_float(decoder, srl_binary128_to_double(hi, lo));
+                        curr = enif_make_list_cell(decoder->env, val, curr);
+                        break;
+                    }
+
+                    case SRL_HDR_NEG_VARINT: {
+                        REQUIRE_VERSION(6, "NEG_VARINT");
+                        status_stack_pop(decoder, ST_VALUE);
+                        decoder->pos++;
+                        ErlNifUInt64 magnitude;
+                        if (!read_varint(decoder, &magnitude) || magnitude == 0 || magnitude > (1ULL << 63)) {
+                            result = dec_error(decoder, "Invalid NEG_VARINT");
+                            goto done;
+                        }
+                        val = enif_make_int64(decoder->env, -(ErlNifSInt64) (magnitude - 1) - 1);
+                        curr = enif_make_list_cell(decoder->env, val, curr);
+                        break;
+                    }
+
+                    case SRL_HDR_EXTEND: {
+                        REQUIRE_VERSION(6, "EXTEND");
+                        status_stack_pop(decoder, ST_VALUE);
+                        decoder->pos++;
+                        if (decoder->pos >= decoder->len) {
+                            result = dec_error(decoder, "Truncated EXTEND");
+                            goto done;
+                        }
+                        unsigned char ext = decoder->buffer[decoder->pos++];
+                        const char *msg = NULL;
+                        if (ext == SRL_EXT_VSTRING_BINARY || ext == SRL_EXT_VSTRING_UTF8) {
+                            /* a Perl version string: keep its string value */
+                            msg = read_vstring(decoder, ext, &val);
+                        } else if (ext == SRL_EXT_UNDEF_DEADLY) {
+                            val = decoder->atoms->atom_undefined;
+                        } else if (ext == SRL_EXT_DECLARE) {
+                            msg = "Sereal declaration outside the document prefix";
+                        } else {
+                            msg = "Unknown Sereal EXTEND tag";
+                        }
+                        if (msg != NULL) {
+                            result = dec_error(decoder, msg);
+                            goto done;
+                        }
+                        curr = enif_make_list_cell(decoder->env, val, curr);
+                        break;
+                    }
 
                     case SRL_HDR_PAD:
                         debug_print("PAD - ignored, d->pos = %d\n", decoder->pos);
