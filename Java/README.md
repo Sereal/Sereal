@@ -3,6 +3,32 @@ Sereal implementation in Java
 
 Java 17 or later is required.
 
+Release versions
+----------------
+
+The Java artifacts share a Maven version in the form `PROTOCOL.RELEASE.DEV`.
+
+- `PROTOCOL` is the highest Sereal wire version the Java codecs can read and write.
+- `RELEASE` starts at `0` for each protocol and increments for each stable Java
+  release in that protocol series.
+- `DEV` is `0` for a stable release and starts at `1` for development builds
+  within a release series. Maven snapshots use the `-SNAPSHOT` suffix.
+
+`7.0.0` is the first stable release with v7 support. `7.0.1-SNAPSHOT` is an
+example development build after it, and `7.1.0` is the next stable release
+with the same protocol support. To choose the wire version written by an
+encoder, use `EncoderOptions.protocolVersion(...)`. Fresh encoder options
+default to wire version 4.
+
+Perl uses its major module version for the highest Sereal wire protocol it
+supports. The digits after the decimal identify a module release in that
+protocol series. In Perl Sereal `7.009`, `7` means protocol v7 and `009`
+identifies that release of the modules. Bug fixes, performance improvements,
+and documentation updates can ship in the same protocol series.
+
+Java `7.0.0` used Perl `Sereal::Encoder` and `Sereal::Decoder`, both at
+`7.009`, as its compatibility baseline.
+
 Hack
 ----
 
