@@ -31,6 +31,12 @@
 #define IS_SRL_HDR_SHORT_BINARY(tag) (((tag) & SRL_HDR_SHORT_BINARY_LOW) == SRL_HDR_SHORT_BINARY_LOW)
 #define SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(tag) ((tag) & SRL_MASK_SHORT_BINARY_LEN)
 
+struct reference_struct {
+    int pos;                    /* key, the position in the srl document */
+    ERL_NIF_TERM term;
+    UT_hash_handle hh;         /* makes this structure hashable */
+};
+
 enum {
 
     ST_DONE,
@@ -76,6 +82,11 @@ typedef struct {
     int          header_parsed;
     int          body_pos;
     int          version;      /* protocol version of the document */
+
+    /* tracked values by offset, for REFP; copies live in ref_env so they
+     * stay valid between NIF calls and belong to this decoder only */
+    struct reference_struct *refs;
+    ErlNifEnv*   ref_env;
     int          decl_done;    /* v7 declaration prefix has been read */
     int          value_start;  /* body offset of the first value; offsets may not point before it */
 
@@ -230,11 +241,6 @@ bad:
 
 // -------------------------------------------------------
 
-struct reference_struct {
-    int pos;                    /* key, the position in the srl document */
-    ERL_NIF_TERM term;
-    UT_hash_handle hh;         /* makes this structure hashable */
-};
 
 static int
 load(ErlNifEnv* env, void** priv, ERL_NIF_TERM info)
@@ -288,21 +294,24 @@ static ErlNifFunc funcs[] =
 
 ERL_NIF_INIT(decoder, funcs, &load, &reload, &upgrade, &unload);
 
-struct reference_struct *references_hash = NULL;    /* important! initialize to NULL */
-
-void add_reference(int pos_to_add, ERL_NIF_TERM val) {
+static void add_reference(Decoder *decoder, int pos_to_add, ERL_NIF_TERM val) {
     struct reference_struct *s;
 
-    s = malloc(sizeof(struct reference_struct));
-    s->pos = pos_to_add;
-    s->term = val;
-    HASH_ADD_INT( references_hash, pos, s );  /* pos: name of key field */
+    HASH_FIND_INT( decoder->refs, &pos_to_add, s );
+    if (s == NULL) {
+        s = malloc(sizeof(struct reference_struct));
+        if (s == NULL)
+            return;
+        s->pos = pos_to_add;
+        HASH_ADD_INT( decoder->refs, pos, s );  /* pos: name of key field */
+    }
+    s->term = enif_make_copy(decoder->ref_env, val);
     debug_print("added item from pos %d\n", s->pos);
 }
 
-struct reference_struct *find_reference(int pos) {
+static struct reference_struct *find_reference(Decoder *decoder, int pos) {
     struct reference_struct *s;
-    HASH_FIND_INT( references_hash, &pos, s );  /* s: output pointer */
+    HASH_FIND_INT( decoder->refs, &pos, s );  /* s: output pointer */
     return s;
 }
 
@@ -319,6 +328,8 @@ decoder_new(ErlNifEnv* env)
     }
 
     result->header_parsed = 0;
+    result->refs = NULL;
+    result->ref_env = enif_alloc_env();
     result->version = 0;
     result->decl_done = 0;
     result->value_start = 0;
@@ -394,6 +405,15 @@ decoder_destroy(ErlNifEnv* env, void* obj)
 
     if(decoder->status_stask_data != NULL) {
         enif_free(decoder->status_stask_data);
+    }
+
+    struct reference_struct *r, *tmp;
+    HASH_ITER(hh, decoder->refs, r, tmp) {
+        HASH_DEL(decoder->refs, r);
+        free(r);
+    }
+    if (decoder->ref_env != NULL) {
+        enif_free_env(decoder->ref_env);
     }
 }
 
@@ -898,7 +918,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
             debug_print("got item\n");
             int pos = ref_stack_pop(decoder);
             debug_print("adding item for pos %d\n", pos);
-            add_reference(pos, item_to_track);
+            add_reference(decoder, pos, item_to_track);
             continue;
         }
 
@@ -1272,7 +1292,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                             result = dec_error(decoder, "REFP offset points before the first value");
                             goto done;
                         }
-                        ref_s = find_reference((int)int64_value);
+                        ref_s = find_reference(decoder, (int)int64_value);
                         if (ref_s == NULL) {
                             result = dec_error(decoder, "failed to find ref");
                             goto done;
