@@ -1124,11 +1124,17 @@ with the corresponding libraries. Reads all three keyed checksum types in
 v6 and v7 and writes them in v7. The reader rounds FLOAT_128 to a Ruby Float
 and rejects v7 native LONG_DOUBLE values.
 
-=item Objective-C, Erlang
+=item Erlang (C<Erlang/Sereal/>)
 
-Older ports that predate protocol version 5. They handle the protocol
-version 1 to 4 feature set. Objective-C writes version 2. Consult
-their language-specific documentation for the supported subset.
+Decodes portable values from wire versions 1 through 7 and writes v3.
+Supports raw, Snappy and zlib documents. The decoder rejects zstd and keyed
+checksum envelopes. Perl objects and regular expressions can be read as
+tagged Erlang tuples. Elixir applications can use this library as a local
+Mix path dependency.
+
+=item Objective-C (C<objC/>)
+
+Writes protocol version 2.
 
 =back
 
