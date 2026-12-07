@@ -31,9 +31,10 @@ Revision history for Perl extension Sereal-Decoder
       configuration, fixing ancillary parallel bundled builds.
     * Use Test2 for warning checks and remove unused external test
       helper prerequisites.
-    * Build inside a Perl core tree. Under PERL_CORE, skip the library
-      probes that miniperl cannot run and always use the bundled
-      compression libraries.
+    * Build and test inside a Perl core tree. Under PERL_CORE, skip the
+      library probes that miniperl cannot run and always use the bundled
+      compression libraries. Child perls in the tests load the modules
+      from core's library path.
     * Build the bundled Zstd with nmake and Microsoft's C compiler.
 
 7.009

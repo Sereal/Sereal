@@ -32,7 +32,7 @@ from the the Encoder and Decoder changelogs:
     * Add ancillary source, distribution and core-corpus CI checks.
     * Reuse Test::More and Test2 in the shared test suite instead of
       requiring additional test-helper distributions.
-    * Build inside a Perl core tree, using the bundled compression
+    * Build and test inside a Perl core tree, using the bundled compression
       libraries without probing for system copies.
     * Build the bundled Zstd with nmake and Microsoft's C compiler.
 

@@ -8,7 +8,7 @@ use Test::More;
 use Scalar::Util qw(refaddr);
 use IPC::Open3;
 use File::Temp                 qw(tempfile);
-use Sereal::TestSet            qw(Header varint array_slot_ref);
+use Sereal::TestSet            qw(Header varint array_slot_ref perl_lib_args);
 use Sereal::TestSet::Corpus    qw(read_packet);
 use Sereal::Decoder            qw(decode_sereal);
 use Sereal::Decoder::Constants qw(:all);
@@ -156,7 +156,7 @@ isnt( $undef_packet, $header . $tag, 'compliant encoder never emits the sentinel
     *HOBOSTDERR = $err;
     my $pid = open3(
         '<&HOBOSTDIN', '>&HOBOSTDOUT', '>&HOBOSTDERR',
-        $^X,           '-Mblib',       'author_tools/hobodecoder.pl'
+        $^X, perl_lib_args(), 'author_tools/hobodecoder.pl'
     );
     waitpid( $pid, 0 );
     seek( $out, 0, 0 ) or die "seek stdout: $!";

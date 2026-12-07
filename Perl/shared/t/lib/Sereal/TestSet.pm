@@ -85,6 +85,7 @@ our @EXPORT_OK = qw(
     integer short_string varint read_varint_at array array_fbit checksum_tag
     hash dump_bless
     have_encoder_and_decoder
+    perl_lib_args
     array_slot_ref
     regexp_modifier_test_cases
     floating_point_wire_cases
@@ -833,6 +834,15 @@ sub array_slot_ref {
     my $slot  = $slots[$index];
     return \undef if ref($slot) eq 'B::SPECIAL' && $$slot == 1;
     return $slot->object_2svref;
+}
+
+# Arguments that make a child perl load the modules under test: the blib
+# directory of a distribution build, or else the library path of this
+# process. A Perl core build installs into its own lib directory instead,
+# though it leaves a blib directory behind.
+sub perl_lib_args {
+    return '-Mblib' if -d 'blib' && !$ENV{PERL_CORE};
+    return map { '-I' . File::Spec->rel2abs($_) } grep { !ref $_ } @INC;
 }
 
 sub have_encoder_and_decoder {

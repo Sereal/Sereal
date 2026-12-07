@@ -26,9 +26,10 @@ Revision history for Perl extension Sereal-Encoder
     * Use Test::More and Test2 for string comparison and warning checks.
       Keep Test::Deep as an optional additional comparison and remove
       unused Test::Differences and Test::LongString prerequisites.
-    * Build inside a Perl core tree. Under PERL_CORE, skip the library
-      probes that miniperl cannot run and always use the bundled
-      compression libraries.
+    * Build and test inside a Perl core tree. Under PERL_CORE, skip the
+      library probes that miniperl cannot run and always use the bundled
+      compression libraries. Child perls in the tests load the modules
+      from core's library path.
     * Build the bundled Zstd with nmake and Microsoft's C compiler.
 
 7.009
