@@ -1,5 +1,6 @@
 #include "sereal.h"
 #include "encode.h"
+#include "checksum.h"
 
 VALUE Sereal = Qnil;
 VALUE SerealPerlObject = Qnil;
@@ -105,6 +106,7 @@ void Init_sereal() {
     rb_define_singleton_method(Sereal, "encode", method_sereal_encode, -2);
 
     rb_define_singleton_method(Sereal, "decode", method_sereal_decode, -2);
+    rb_define_singleton_method(Sereal, "prepare_checksum_key", s_prepare_checksum_key, -1);
 
     /*
      * instructs the encoder to use Snappy compression

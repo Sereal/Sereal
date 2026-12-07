@@ -11,10 +11,10 @@ implementation. The [Ruby README](README.md) describes supported formats,
 streaming, and the optional `THAW` behavior.
 
 When the `THAW` option is enabled, decoding can invoke application methods.
-Do not treat a successful decode as authentication or as proof that the
-resulting object is trustworthy. This implementation does not document
-protocol v6 keyed checksum verification; applications requiring authenticated
-input must provide it outside this decoder.
+For applications that require authenticated input, pass a 16-byte
+`checksum_key` and `require_checksum: true`. The decoder verifies the
+complete packet before decompressing the body or invoking `THAW`. Enable
+`THAW` only for senders allowed to invoke those application methods.
 
 See the [project-wide policy](../SECURITY.md) for reporting and
 supported-version guidance.

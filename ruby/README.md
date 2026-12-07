@@ -20,6 +20,60 @@ or you can build it from github which requires:
     $ gem build sereal.gemspec
     $ gem install sereal-0.0.?.gem
 
+## Wire versions
+
+`Sereal.encode` defaults to wire version 2. To write portable v7 packets,
+select `protocol: 7`. Compression defaults to `:raw`. Use `compression:
+:snappy` for incremental Snappy or select `:zlib` or `:zstd` when built
+with the corresponding libraries. The existing `Sereal::SNAPPY_INCR`
+flag also selects incremental Snappy.
+
+```ruby
+require 'sereal'
+
+packet = Sereal.encode({ 'answer' => 42 }, protocol: 7, compression: :snappy)
+value = Sereal.decode(packet)
+```
+
+The decoder reads versions 1 through 7. It supports raw data and Snappy,
+plus zlib and Zstd when the extension detects their development libraries
+at build time. It rounds `FLOAT_128` to a Ruby `Float`, treats `WEAKEN` as an
+ordinary reference, and rejects v7 native `LONG_DOUBLE`.
+Ruby's regexp engine may reject Perl-only syntax. Cycles through Perl
+scalar references or blessed scalar values can fail to decode.
+
+Use the v7 writer for Perl interoperability. It writes little-endian floats
+and accepts string or symbol hash keys. Ruby binary strings (`ASCII-8BIT`,
+including `String#b`) encode as bytes. Other strings and symbols encode as
+UTF-8 text, including ASCII text. With `Sereal::REF`, shared arrays,
+hashes and cycles retain their identities. The legacy v2 writer keeps its
+older framing, including bare large arrays and hashes and the non-incremental
+`Sereal::SNAPPY` mode. Perl may reject those v2 packets.
+
+## Keyed checksums
+
+Ruby verifies all three checksum types in v6 and v7 packets. Pass the
+same 16-byte binary key on both sides. If the application shares a
+secret of a different length, `Sereal.prepare_checksum_key(secret, salt)`
+derives the same key as Perl. The salt is optional.
+
+```ruby
+key = Sereal.prepare_checksum_key(ENV.fetch('SEREAL_SECRET'))
+packet = Sereal.encode('hello', protocol: 7, checksum_key: key)
+value = Sereal.decode(packet, checksum_key: key, require_checksum: true)
+```
+
+The v7 writer defaults to checksum type 2 (SipHash-3-6-128). Set
+`checksum_type: 0` for SipHash-2-4-64 or `checksum_type: 1` for
+SipHash-2-4-128. All supported compression modes work with a checksum.
+For a protected non-incremental Snappy packet (wire type 9), pass the
+`Sereal::SNAPPY` flag.
+
+A protected packet requires a matching key. Ruby verifies the envelope
+before decompressing the body or invoking `THAW`. Supplying a key also
+accepts plain packets by default. Set `require_checksum: true` to
+require verification for every packet, including packets read in a block.
+
 ## serialize:
     require 'sereal'
     Sereal.encode(object)

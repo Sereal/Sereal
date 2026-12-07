@@ -23,6 +23,12 @@ static VALUE s_read_ref(sereal_t *s, u8 tag);
 static VALUE s_read_copy(sereal_t *s, u8 tag);
 static VALUE s_read_object_freeze(sereal_t *s, u8 tag);
 static VALUE s_read_perl_object(sereal_t *s, u8 tag);
+static VALUE s_read_weaken(sereal_t *s, u8 tag);
+static VALUE s_read_no(sereal_t *s, u8 tag);
+static VALUE s_read_yes(sereal_t *s, u8 tag);
+static VALUE s_read_float_128(sereal_t *s, u8 tag);
+static VALUE s_read_canonical_undef(sereal_t *s, u8 tag);
+static VALUE s_read_neg_varint(sereal_t *s, u8 tag);
 
 static VALUE (*READERS[256])(sereal_t *, u8) = {
         s_read_small_positive_int,                      // 0    SRL_HDR_POS_LOW
@@ -73,19 +79,19 @@ static VALUE (*READERS[256])(sereal_t *, u8) = {
         s_read_perl_object,                             // 45   SRL_HDR_OBJECTV
         s_read_ref,                                     // 46   SRL_HDR_ALIAS
         s_read_copy,                                    // 47   SRL_HDR_COPY
-        s_default_reader, /* XXX */                     // 48   SRL_HDR_WEAKEN
+        s_read_weaken,                                  // 48   SRL_HDR_WEAKEN
         s_read_regexp,                                  // 49   SRL_HDR_REGEXP
         s_read_object_freeze,                           // 50   OBJECT_FREEZE
         s_read_object_freeze,                           // 51   OBJECTV_FREEZE
-        s_default_reader, /* XXX */                     // 52
-        s_default_reader, /* XXX */                     // 53
-        s_default_reader, /* XXX */                     // 54
-        s_default_reader, /* XXX */                     // 55
-        s_default_reader, /* XXX */                     // 56
-        s_default_reader, /* XXX */                     // 57   SRL_HDR_RESERVED_HIGH
+        s_read_no,                                      // 52   SRL_HDR_NO
+        s_read_yes,                                     // 53   SRL_HDR_YES
+        s_default_reader, /* reserved */                // 54   SRL_HDR_RESERVED_0
+        s_default_reader, /* reserved */                // 55   SRL_HDR_RESERVED_1
+        s_read_float_128,                               // 56   SRL_HDR_FLOAT_128
+        s_read_canonical_undef,                         // 57   SRL_HDR_CANONICAL_UNDEF
         s_read_false,                                   // 58   SRL_HDR_FALSE
         s_read_true,                                    // 59   SRL_HDR_TRUE
-        s_default_reader, /* reserved */                // 60   SRL_HDR_RESERVED_8
+        s_read_neg_varint,                              // 60   SRL_HDR_NEG_VARINT
         s_default_reader, /* XXX */                     // 61   SRL_HDR_PACKET_START
         s_read_extend,                                  // 62   SRL_HDR_EXTEND
         s_read_pad,                                     // 63   SRL_HDR_PAD

@@ -76,7 +76,7 @@ Time.class_eval do
   end
 end
 
-class Test::Unit::TestCase
+class TestSereal < Test::Unit::TestCase
   def recode(obj,safe = false)
     Sereal.decode(Sereal.encode(obj),safe)
   end

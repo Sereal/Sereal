@@ -8,7 +8,37 @@ do {                                    \
 } while(0);
 #include "buffer.h"
 #include "decode.h"
+#include "checksum.h"
+#include "float128.h"
 #include "snappy/csnappy_decompress.c"
+/* extconf.rb defines these when the library and its header are found */
+#ifdef SRL_RB_HAVE_ZLIB
+#include <zlib.h>
+#endif
+#ifdef SRL_RB_HAVE_ZSTD
+#include <zstd.h>
+#endif
+
+/* tags and document types that a protocol version does not define are invalid */
+#define S_REQUIRE_VERSION(s,min,what)                                   \
+    do {                                                                \
+        if ((s)->version < (min))                                       \
+            s_raise((s),rb_eTypeError,"%s requires protocol version %d or later (document is version %d)", \
+                    (what),(min),(s)->version);                          \
+    } while(0)
+
+static inline u32 s_le32(const u8 *p) {
+    return (u32) p[0] | ((u32) p[1] << 8) | ((u32) p[2] << 16) | ((u32) p[3] << 24);
+}
+
+static inline u64 s_le64(const u8 *p) {
+    return (u64) s_le32(p) | ((u64) s_le32(p + 4) << 32);
+}
+
+static inline int s_host_is_little_endian(void) {
+    const u16 probe = 1;
+    return *(const u8 *) &probe == 1;
+}
 
 static VALUE s_default_reader(sereal_t *s, u8 tag) {
     s_raise(s,rb_eTypeError,"unsupported tag %d [ 0x%x ]",tag,tag);
@@ -17,16 +47,17 @@ static VALUE s_default_reader(sereal_t *s, u8 tag) {
 
 /* VARINT */
 static u64 s_get_varint_bang(sereal_t *s) {
-    u64 uv = 0;
-    unsigned int lshift = 0;
-    while (s_get_u8(s) & 0x80) {
-        uv |= ((u64)(s_get_u8_bang(s) & 0x7F) << lshift);
-        lshift += 7;
-        if (lshift > (sizeof(uv) * 8))
-            s_raise(s,rb_eTypeError, "varint too big");
+    u64 value = 0;
+    for (unsigned int shift = 0; shift <= 63; shift += 7) {
+        u8 byte = s_get_u8_bang(s);
+        if (shift == 63 && byte > 1)
+            s_raise(s,rb_eTypeError,"varint too big");
+        value |= ((u64) (byte & 0x7f)) << shift;
+        if (!(byte & 0x80))
+            return value;
     }
-    uv |= ((u64)(s_get_u8_bang(s)) << lshift);
-    return uv;
+    s_raise(s,rb_eTypeError,"varint too big");
+    return 0;
 }
 
 /* ZIGZAG */
@@ -42,19 +73,67 @@ static VALUE s_read_varint(sereal_t *s, u8 tag) {
     return ULL2NUM(s_get_varint_bang(s));
 }
 
-/* FLOAT */
+/* FLOAT: v7 fixes the wire order to little endian, earlier versions are native */
 static VALUE s_read_float(sereal_t *s, u8 tag) {
+    if (s->version >= 7) {
+        u32 bits = s_le32(s_get_p_req_inclusive(s,4));
+        float f;
+        COPY(&bits,&f,sizeof(f));
+        s->pos += 4;
+        return DBL2NUM(f);
+    }
     return DBL2NUM(s_get_float_bang(s));
 }
 
-/* DOUBLE */
+/* DOUBLE: v7 fixes the wire order to little endian, earlier versions are native */
 static VALUE s_read_double(sereal_t *s, u8 tag) {
+    if (s->version >= 7) {
+        u64 bits = s_le64(s_get_p_req_inclusive(s,8));
+        double d;
+        COPY(&bits,&d,sizeof(d));
+        s->pos += 8;
+        return DBL2NUM(d);
+    }
     return DBL2NUM(s_get_double_bang(s));
 }
 
-/* LONG DOUBLE */
+/* LONG DOUBLE: v1-v6 hold an undeclared native C long double, which is read
+   as this platform's long double. A v7 LONG_DOUBLE is native storage tied to
+   a declaration; Ruby has no such type, so it is rejected. */
 static VALUE s_read_long_double(sereal_t *s, u8 tag) {
+    if (s->version >= 7)
+        s_raise(s,rb_eTypeError,"native LONG_DOUBLE values are not supported in protocol version 7 documents");
     return DBL2NUM((double) s_get_long_double_bang(s));
+}
+
+/* FLOAT_128: IEEE binary128, little endian in v7 and native order in v5/v6,
+   rounded to the nearest double */
+static VALUE s_read_float_128(sereal_t *s, u8 tag) {
+    S_REQUIRE_VERSION(s,5,"FLOAT_128");
+    const u8 *p = s_get_p_req_inclusive(s,16);
+    u64 hi, lo;
+    if (s->version >= 7 || s_host_is_little_endian()) {
+        lo = s_le64(p);
+        hi = s_le64(p + 8);
+    } else {
+        u64 w[2];
+        COPY(p,w,sizeof(w));
+        hi = w[0];
+        lo = w[1];
+    }
+    s->pos += 16;
+    return DBL2NUM(srl_binary128_to_double(hi,lo));
+}
+
+/* NEG_VARINT: the magnitude of a negative integer, at most 2**63 */
+static VALUE s_read_neg_varint(sereal_t *s, u8 tag) {
+    S_REQUIRE_VERSION(s,6,"NEG_VARINT");
+    u64 magnitude = s_get_varint_bang(s);
+    if (magnitude == 0 || magnitude > (1ULL << 63))
+        s_raise(s,rb_eTypeError,"invalid NEG_VARINT magnitude %" PRIu64,magnitude);
+    if (magnitude == (1ULL << 63))
+        return LL2NUM(INT64_MIN);
+    return LL2NUM(-(long long) magnitude);
 }
 
 /* POS */
@@ -74,6 +153,10 @@ static inline VALUE s_read_array_with_len(sereal_t *s, u64 len) {
         s_raise(s,rb_eRangeError,"array count %" PRIu64 " exceeds the remaining %u bytes",
                 len,s->size - s->pos);
     VALUE arr = rb_ary_new_capa((s->flags & __STREAM) ? 0 : (long) len);
+    if (s->track_pos) {
+        s_init_tracker(s);
+        rb_hash_aset(s->tracked,UINT2NUM(s->track_pos),arr);
+    }
     u64 i;
     for (i = 0; i < len; i++)
         rb_ary_push(arr,sereal_to_rb_object(s));
@@ -91,9 +174,15 @@ static VALUE s_read_arrayref(sereal_t *s, u8 tag) {
 }
 
 /* HASH */ 
-static inline VALUE s_read_hash_with_len(sereal_t *s, u32 len) {
+static inline VALUE s_read_hash_with_len(sereal_t *s, u64 len) {
+    if (!(s->flags & __STREAM) && (s->pos > s->size || len > (s->size - s->pos) / 2))
+        s_raise(s,rb_eRangeError,"hash count exceeds the remaining bytes");
     VALUE hash = rb_hash_new();
-    register u32 i;
+    if (s->track_pos) {
+        s_init_tracker(s);
+        rb_hash_aset(s->tracked,UINT2NUM(s->track_pos),hash);
+    }
+    u64 i;
     for (i = 0; i < len; i++) {
         VALUE key = sereal_to_rb_object(s);
         VALUE value = sereal_to_rb_object(s);
@@ -131,7 +220,7 @@ static VALUE s_read_rb_string_bang(sereal_t *s,u8 t) {
         RETURN_STRING(s_get_varint_bang(s),
                   rb_enc_str_new(ptr,len,
                   rb_utf8_encoding()));
-    } else if (t == SRL_HDR_BINARY || t == SRL_HDR_SYM) {
+    } else if (t == SRL_HDR_BINARY) {
         RETURN_STRING(s_get_varint_bang(s),
                   rb_str_new(ptr,len));
     } else if (IS_SHORT_BINARY(t)) {
@@ -180,14 +269,115 @@ static VALUE s_read_false(sereal_t *s, u8 tag) {
     return Qfalse;
 }
 
+/* NO and YES are Perl 5.36 booleans; Ruby has a single true and false */
+static VALUE s_read_no(sereal_t *s, u8 tag) {
+    S_REQUIRE_VERSION(s,5,"NO");
+    return Qfalse;
+}
+
+static VALUE s_read_yes(sereal_t *s, u8 tag) {
+    S_REQUIRE_VERSION(s,5,"YES");
+    return Qtrue;
+}
+
+static VALUE s_read_canonical_undef(sereal_t *s, u8 tag) {
+    S_REQUIRE_VERSION(s,3,"CANONICAL_UNDEF");
+    return Qnil;
+}
+
+/* Ruby has no weak references: the reference that follows is read as an
+   ordinary one */
+static VALUE s_read_weaken(sereal_t *s, u8 tag) {
+    return sereal_to_rb_object(s);
+}
+
 static VALUE s_read_pad(sereal_t *s, u8 tag) {
     /* just skip this byte and go forward */
     return sereal_to_rb_object(s);
 }
 
+/* VSTRING-BINARY / VSTRING-UTF8: <LEN-VARINT> <SPELLING>. Ruby has no
+   v-string type, so the result is the string value the spelling stands for
+   (v1.2.3 is "\x01\x02\x03"), as Perl's string value of the v-string. */
+static VALUE s_read_vstring(sereal_t *s, u8 ext) {
+    u64 len = s_get_varint_bang(s);
+    if (len == 0)
+        s_raise(s,rb_eTypeError,"empty v-string spelling");
+    const char *p = s_get_p_req_inclusive(s,len);
+    VALUE out = rb_str_buf_new((long) (len > 1024 ? 1024 : len));
+    int wide = 0;
+    u64 i = 0;
+
+    if (p[0] == 'v')
+        i++;
+    for (;;) {
+        /* every component after a dot must start with a digit */
+        if (i > 0 && p[i - 1] == '.' && !(i < len && p[i] >= '0' && p[i] <= '9'))
+            s_raise(s,rb_eTypeError,"invalid v-string spelling");
+        u64 value = 0;  /* decimal digits, underscores ignored, wrapping at 2**64 */
+        for (; i < len && ((p[i] >= '0' && p[i] <= '9') || p[i] == '_'); i++)
+            if (p[i] != '_')
+                value = value * 10 + (u64) (p[i] - '0');
+        if (value > 127)
+            wide = 1;
+        if (ext == SRL_EXT_VSTRING_UTF8) {
+            if (value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF))
+                s_raise(s,rb_eRangeError,"v-string component %" PRIu64 " is not a Unicode scalar value",value);
+            char buf[4];
+            int n;
+            if (value < 0x80) {
+                buf[0] = (char) value; n = 1;
+            } else if (value < 0x800) {
+                buf[0] = (char) (0xC0 | (value >> 6)); buf[1] = (char) (0x80 | (value & 0x3F)); n = 2;
+            } else if (value < 0x10000) {
+                buf[0] = (char) (0xE0 | (value >> 12)); buf[1] = (char) (0x80 | ((value >> 6) & 0x3F));
+                buf[2] = (char) (0x80 | (value & 0x3F)); n = 3;
+            } else {
+                buf[0] = (char) (0xF0 | (value >> 18)); buf[1] = (char) (0x80 | ((value >> 12) & 0x3F));
+                buf[2] = (char) (0x80 | ((value >> 6) & 0x3F)); buf[3] = (char) (0x80 | (value & 0x3F)); n = 4;
+            }
+            rb_str_cat(out,buf,n);
+        } else {
+            char c = (char) (value & 0x7F);
+            rb_str_cat(out,&c,1);
+        }
+        if (i == len)
+            break;
+        if (p[i] != '.')
+            s_raise(s,rb_eTypeError,"invalid v-string spelling");
+        i++;
+    }
+    /* the ID must agree with the components: UTF-8 only when one is above 127 */
+    if (wide != (ext == SRL_EXT_VSTRING_UTF8))
+        s_raise(s,rb_eTypeError,"v-string extended tag %s does not match its components",
+                ext == SRL_EXT_VSTRING_UTF8 ? "VSTRING-UTF8" : "VSTRING-BINARY");
+    s->pos += len;
+    if (ext == SRL_EXT_VSTRING_UTF8)
+        rb_enc_associate(out,rb_utf8_encoding());
+    return out;
+}
+
 static VALUE s_read_extend(sereal_t *s, u8 tag) {
-    s_raise(s,rb_eArgError,"extend tags are not supported");
+    S_REQUIRE_VERSION(s,6,"EXTEND");
+    u8 ext = s_get_u8_bang(s);
+    switch (ext) {
+        case SRL_EXT_DECLARE:
+            S_REQUIRE_VERSION(s,7,"DECLARE");
+            s_raise(s,rb_eTypeError,"declaration outside the document prefix");
+        case SRL_EXT_VSTRING_BINARY:
+        case SRL_EXT_VSTRING_UTF8:
+            return s_read_vstring(s,ext);
+        case SRL_EXT_UNDEF_DEADLY:
+            return Qnil;
+        default:
+            s_raise(s,rb_eTypeError,"unknown extended tag ID %u",ext);
+    }
     return Qnil;
+}
+
+static int s_valid_offset(sereal_t *s, u64 offset, u32 tag_pos) {
+    return offset >= (u64) (s->body_start - s->offset_base)
+        && offset < (u64) (tag_pos - s->offset_base);
 }
 
 static VALUE s_read_ref(sereal_t *s, u8 tag) {
@@ -197,8 +387,8 @@ static VALUE s_read_ref(sereal_t *s, u8 tag) {
     u64 off = s_get_varint_bang(s);
     // the referenced item must start before this tag and have been tracked
     VALUE object = Qundef;
-    if (off > 0 && off - 1 < tag_pos - s->hdr_end)
-        object = rb_hash_lookup2(s->tracked,INT2FIX(off + s->hdr_end),Qundef);
+    if (s_valid_offset(s,off,tag_pos))
+        object = rb_hash_lookup2(s->tracked,UINT2NUM((int64_t) off + s->offset_base + 1),Qundef);
     if (object == Qundef)
         s_raise(s,rb_eArgError,"no tracked item at offset %" PRIu64,off);
     SD(s,"reading reference from offset: %" PRIu64 ", id: %d",off + s->hdr_end,FIX2INT(rb_obj_id(object)));
@@ -210,10 +400,10 @@ static VALUE s_read_ref(sereal_t *s, u8 tag) {
     do {                                                                \
         u32 tag_pos = s->pos - 1;                                       \
         u64 offset = s_get_varint_bang(s);                              \
-        if (offset == 0 || offset - 1 >= tag_pos - s->hdr_end)          \
+        if (!s_valid_offset(s,offset,tag_pos))                           \
             s_raise(s,rb_eArgError,"bad offset %" PRIu64 " for tag %d",offset,tag); \
         __stored = s->pos;                                              \
-        s->pos = (u32) (offset - 1) + s->hdr_end;                       \
+        s->pos = (u32) ((int64_t) offset + s->offset_base);              \
         SD(s,"going back offset: %" PRIu64 ", stored position: %d (tag: %d) new pos: %d",offset,stored_pos,tag,s->pos); \
     } while(0)
 #define BACK(s,__stored)                                \
@@ -294,6 +484,7 @@ VALUE sereal_to_rb_object(sereal_t *s) {
         t &= ~SRL_HDR_TRACK_FLAG;
 
         pos = s->pos;
+        s->track_pos = tracked ? pos : 0;
 
         VALUE decoded = (*READERS[t])(s,t);
 
@@ -313,20 +504,99 @@ VALUE sereal_to_rb_object(sereal_t *s) {
     return Qnil;
 }
 
+/* v7 bodies start with zero or more declarations. Only a LONG_DOUBLE
+   declaration is defined. Ruby can not read native LONG_DOUBLE values, so
+   a declaration is only validated: a document that declares a recognized
+   format but holds no LONG_DOUBLE value still decodes. Opaque formats and
+   unknown kinds are rejected. */
+static void s_read_declarations(sereal_t *s) {
+    int seen = 0;
+    // peek one byte at a time: in a stream, bytes past this document belong to the next one
+    while (s_get_u8(s) == (u8) SRL_HDR_EXTEND
+           && *(u8 *) s_get_p_at_pos_bang(s,s->pos + 1,0) == SRL_EXT_DECLARE) {
+        s->pos += 2;
+        u64 len = s_get_varint_bang(s);
+        u32 start = s->pos;
+        if (len > 0)
+            s_get_p_req_inclusive(s,len);
+        u64 end = (u64) start + len;
+        u64 kind = s_get_varint_bang(s);
+        if (s->pos > end)
+            s_raise(s,rb_eTypeError,"declaration kind overruns its declared length");
+        if (kind != SRL_DECL_LONG_DOUBLE)
+            s_raise(s,rb_eTypeError,"unknown declaration kind %" PRIu64,kind);
+        if (seen)
+            s_raise(s,rb_eTypeError,"duplicate LONG_DOUBLE declaration");
+        if (end - s->pos != 2)
+            s_raise(s,rb_eTypeError,"invalid LONG_DOUBLE declaration length");
+        u8 format = s_get_u8_bang(s);
+        u8 native_size = s_get_u8_bang(s);
+        if ((format & 0x7f) < 1 || (format & 0x7f) > 4)
+            s_raise(s,rb_eTypeError,"LONG_DOUBLE declaration with unidentified format %u is not supported",format);
+        if (native_size == 0)
+            s_raise(s,rb_eTypeError,"invalid LONG_DOUBLE declaration size 0");
+        seen = 1;
+    }
+    s->body_start = s->pos;
+}
+
 struct s_decode_args {
     sereal_t *s;
     VALUE args;
 };
 
+static u32 s_verify_checksum(sereal_t *s, const u8 key[16]) {
+    u8 type = s_get_u8_bang(s);
+    size_t tag_len = s_checksum_length(type);
+    if (!tag_len)
+        s_raise(s,rb_eTypeError,"unsupported checksum type %u",type);
+    if (s_get_varint_bang(s) != tag_len)
+        s_raise(s,rb_eTypeError,"invalid checksum length");
+    u32 tag_start = s->pos;
+    s_get_p_at_pos_bang(s,s->pos,tag_len);
+    u64 payload_len = s_get_varint_bang(s);
+    if (!payload_len || payload_len > UINT32_MAX - s->pos)
+        s_raise(s,rb_eRangeError,"invalid checksummed payload length");
+    s_get_p_req_inclusive(s,payload_len);
+    u32 packet_end = s->pos + (u32) payload_len;
+    u8 tag[16];
+    s_checksum(key,type,s->data,packet_end,tag_start,tag);
+    volatile u8 difference = 0;
+    for (size_t i = 0; i < tag_len; i++)
+        difference |= tag[i] ^ s->data[tag_start + i];
+    if (difference)
+        s_raise(s,rb_eTypeError,"checksum verification failed");
+    return packet_end;
+}
+
 static VALUE s_decode(VALUE v_args) {
     sereal_t *s = ((struct s_decode_args *) v_args)->s;
     VALUE args = ((struct s_decode_args *) v_args)->args;
-    u32 argc = RARRAY_LEN(args);
+    long argc = RARRAY_LEN(args);
     if (argc < 1)
         rb_raise(rb_eArgError,"need at least 1 argument (object)");
     VALUE payload = rb_ary_entry(args,0);
 
     u8 have_block = rb_block_given_p();
+    u8 checksum_key[16];
+    int have_key = 0;
+    int require_checksum = 0;
+    VALUE options = rb_ary_entry(args,argc - 1);
+    if (argc > 1 && TYPE(options) == T_HASH) {
+        VALUE key = rb_hash_lookup2(options,ID2SYM(rb_intern("checksum_key")),Qundef);
+        VALUE required = rb_hash_lookup2(options,ID2SYM(rb_intern("require_checksum")),Qundef);
+        if (RHASH_SIZE(options) != (size_t) ((key != Qundef) + (required != Qundef)))
+            rb_raise(rb_eArgError,"unknown Sereal decoder option");
+        have_key = s_copy_checksum_key(key,checksum_key);
+        if (required != Qundef && required != Qtrue && required != Qfalse)
+            rb_raise(rb_eArgError,"require_checksum must be true or false");
+        require_checksum = required == Qtrue;
+        if (require_checksum && !have_key)
+            rb_raise(rb_eArgError,"require_checksum needs a checksum_key");
+        argc--;
+    }
+    if (argc > 2)
+        rb_raise(rb_eArgError,"expected data, optional flags and an optional options hash");
     if (argc == 2) {
         VALUE flags = rb_ary_entry(args,1);
         if (flags != Qnil && flags != Qfalse) {
@@ -338,7 +608,8 @@ static VALUE s_decode(VALUE v_args) {
     }
     u64 offset = 0;
 
-    if (TYPE(payload) == T_FILE) {
+    int stream = TYPE(payload) == T_FILE;
+    if (stream) {
         if (!have_block)
             s_raise(s,rb_eTypeError,"block is required when reading from a stream")
 
@@ -349,21 +620,31 @@ static VALUE s_decode(VALUE v_args) {
         SD(s,"reading strea with fd: %d",s->fd);
     } else if (TYPE(payload) != T_STRING) {
         rb_raise(rb_eTypeError,"can not decode objects of type %s",rb_obj_classname(payload));
+    } else {
+        /* Ruby callbacks can mutate the caller's string during decoding. */
+        payload = rb_str_new_frozen(payload);
     }
 
 again: 
     s->pos = 0;
     s_reset_tracker(s);
 
-    if (s->flags & __STREAM) {
+    if (stream) {
+        s->flags |= __STREAM;
         s->size = 0;
         s->rsize = 0;
-        if (s_read_stream(s,__MIN_SIZE) < 0)
+        if (s_read_stream(s,__MIN_SIZE) < 0) {
+            if (s->size && require_checksum)
+                s_raise(s,rb_eTypeError,"incomplete Sereal packet header");
             return Qnil;
+        }
     } else {
-        u32 size = RSTRING_LEN(payload) - offset;
-        if ((RSTRING_LEN(payload) > 0 && offset > (u32) RSTRING_LEN(payload)) || (offset > 0 && size < __MIN_SIZE))
+        u64 remaining = (u64) RSTRING_LEN(payload) - offset;
+        if (offset > 0 && (!remaining || (remaining < __MIN_SIZE && !require_checksum)))
             return Qnil;
+        if (remaining > UINT32_MAX)
+            s_raise(s,rb_eRangeError,"input exceeds the supported size");
+        u32 size = (u32) remaining;
         if (size < __MIN_SIZE)
             s_raise(s,rb_eTypeError,"size(%d) is less then min packet size %d, offset: %" PRIu64,size,__MIN_SIZE,offset);
 
@@ -372,67 +653,162 @@ again:
         s->size = size;
     }
 
-    u32 magic = s_get_u32_bang(s);
-    if (magic != SRL_MAGIC_STRING_UINT_LE && magic != SRL_MAGIC_STRING_UINT_LE_HB)
-        s_raise(s,rb_eTypeError,"invalid header: %d (%x) vs %x",magic,magic,SRL_MAGIC_STRING_UINT_LE);
+    const u8 *magic = s_get_p_req_inclusive(s,4);
+    int high_magic;
+    if (memcmp(magic,"=srl",4) == 0)
+        high_magic = 0;
+    else if (memcmp(magic,"=\xF3rl",4) == 0)
+        high_magic = 1;
+    else if (memcmp(magic,"=\xC3\xB3r",4) == 0)
+        s_raise(s,rb_eTypeError,"invalid header: the document seems to have been UTF-8 encoded")
+    else
+        s_raise(s,rb_eTypeError,"invalid header: not a Sereal document");
+    s->pos += 4;
 
-    u8 version = s_get_u8_bang(s);
-    // version 1 offsets are absolute, which this decoder does not handle
-    if ((version & SRL_PROTOCOL_VERSION_MASK) < 2 || (version & SRL_PROTOCOL_VERSION_MASK) > SRL_PROTOCOL_VERSION_MAX)
-        s_raise(s,rb_eTypeError,"unsupported protocol version %d",version & SRL_PROTOCOL_VERSION_MASK);
+    u8 version_type = s_get_u8_bang(s);
+    u8 version = version_type & SRL_PROTOCOL_VERSION_MASK;
+    if (version == 0 || version > SRL_PROTOCOL_VERSION_MAX)
+        s_raise(s,rb_eTypeError,"unsupported protocol version %d",version);
+    // "=srl" belongs to versions 1 and 2, "=\xF3rl" to version 3 and later
+    if (high_magic != (version >= 3))
+        s_raise(s,rb_eTypeError,"invalid header: protocol version %d does not use the %s magic string",
+                version,high_magic ? "\"=\\xF3rl\"" : "\"=srl\"");
+    s->version = version;
+
+    int protected_packet = version_type & SRL_PROTOCOL_ENCODING_CHECKSUM;
+    if (protected_packet) {
+        if (version < 6)
+            s_raise(s,rb_eTypeError,"unsupported document type %d in protocol version %d",version_type >> SRL_PROTOCOL_VERSION_BITS,version);
+        if (!have_key)
+            s_raise(s,rb_eTypeError,"keyed checksum document requires a checksum_key");
+    } else if (require_checksum) {
+        s_raise(s,rb_eTypeError,"a keyed checksum is required");
+    }
+
+    u8 is_compressed;
+    switch (version_type & SRL_PROTOCOL_ENCODING_BASE_MASK) {
+        case SRL_PROTOCOL_ENCODING_RAW:
+            is_compressed = __RAW;
+            break;
+        case SRL_PROTOCOL_ENCODING_SNAPPY:
+            // invalid after version 1, but Sereal::SNAPPY has always written it as version 2
+            if (version > 2 && !protected_packet)
+                s_raise(s,rb_eTypeError,"non-incremental Snappy (document type 1) is only accepted in protocol versions 1 and 2");
+            is_compressed = __SNAPPY;
+            break;
+        case SRL_PROTOCOL_ENCODING_SNAPPY_INCR:
+            is_compressed = __SNAPPY_INCR;
+            break;
+        case SRL_PROTOCOL_ENCODING_ZLIB:
+            S_REQUIRE_VERSION(s,3,"zlib compression");
+            is_compressed = __ZLIB;
+            break;
+        case SRL_PROTOCOL_ENCODING_ZSTD:
+            S_REQUIRE_VERSION(s,4,"zstd compression");
+            is_compressed = __ZSTD;
+            break;
+        default:
+            s_raise(s,rb_eTypeError,"unsupported document type %d",(version_type & SRL_PROTOCOL_ENCODING_MASK) >> SRL_PROTOCOL_VERSION_BITS);
+    }
 
     // skip the header suffix (and any user meta data in it)
     u64 suffix = s_get_varint_bang(s);
     s_get_p_at_pos_bang(s,s->pos,suffix);
-
-    u8 is_compressed;
-
-    if ((version & SRL_PROTOCOL_ENCODING_MASK) == SRL_PROTOCOL_ENCODING_SNAPPY) {
-        is_compressed = __SNAPPY;
-    } else if ((version & SRL_PROTOCOL_ENCODING_MASK) == SRL_PROTOCOL_ENCODING_SNAPPY_INCR) {
-        is_compressed = __SNAPPY_INCR;
-    } else if ((version & SRL_PROTOCOL_ENCODING_MASK) == SRL_PROTOCOL_ENCODING_RAW) {
-        is_compressed = __RAW;
-    } else {
-        s_raise(s,rb_eTypeError,"unsupported document type %d",(version & SRL_PROTOCOL_ENCODING_MASK) >> SRL_PROTOCOL_VERSION_BITS);
+    u32 header_size = s->pos;
+    if (protected_packet) {
+        u32 end = s_verify_checksum(s,checksum_key);
+        if (!have_block && end != s->size)
+            s_raise(s,rb_eTypeError,"data follows the checksummed packet");
+        /* The body reader may only see the bytes covered by this tag. */
+        s->size = end;
+        s->flags &= ~__STREAM;
     }
 
     SD(s,"initialized (s) with compression type: %d",is_compressed);
 
     if (is_compressed) {
-        u32 uncompressed_len;
+        u64 uncompressed_len64 = 0;
         u64 compressed_len;
 
-        if (is_compressed == __SNAPPY_INCR) {
-            compressed_len = s_get_varint_bang(s);
-        } else {
+        if (is_compressed == __SNAPPY) {
             if (s->flags & __STREAM)
                 s_raise(s,rb_eTypeError,"parsing non incremental compressed objects, from stream of data, is not supported");
-
             compressed_len = s->size - s->pos;
+        } else {
+            if (is_compressed == __ZLIB)
+                uncompressed_len64 = s_get_varint_bang(s);
+            compressed_len = s_get_varint_bang(s);
         }
+        if (protected_packet && compressed_len != s->size - s->pos)
+            s_raise(s,rb_eTypeError,"checksummed compression framing length mismatch");
         SD(s,"compressed len: %" PRIu64,compressed_len);
-        if (s->flags & __STREAM)
-            s_get_p_req_inclusive(s,compressed_len);
+        // bounds check (and, for a stream, read) the whole compressed body once
+        const char *src = (const char *) s_get_p_req_inclusive(s,compressed_len);
+        u8 *uncompressed = NULL;
+        u32 uncompressed_len = 0;
 
-        int snappy_header_len = csnappy_get_uncompressed_length(s_get_p_req_inclusive(s,compressed_len),
-                                                                compressed_len,
-                                                                &uncompressed_len);
-        if (snappy_header_len == CSNAPPY_E_HEADER_BAD)
-            s_raise(s,rb_eTypeError,"invalid snappy header");
+        if (is_compressed == __SNAPPY || is_compressed == __SNAPPY_INCR) {
+            int snappy_header_len = csnappy_get_uncompressed_length(src,compressed_len,&uncompressed_len);
+            if (snappy_header_len == CSNAPPY_E_HEADER_BAD)
+                s_raise(s,rb_eTypeError,"invalid snappy header");
 
-        u8 *uncompressed = s_alloc_or_raise(s,uncompressed_len);
-        // the stream may end before filling the declared length, so check what was produced
-        u32 produced_len = uncompressed_len;
-        int done = csnappy_decompress_noheader((char *) s_get_p_req_inclusive(s,compressed_len) + snappy_header_len,
-                                               compressed_len - snappy_header_len,
-                                               (char *) uncompressed,
-                                               &produced_len) == CSNAPPY_E_OK &&
-                   produced_len == uncompressed_len ? 1 : 0;
-        if (!done) {
-            free(uncompressed); // not owned by s yet, s_destroy would miss it
-            s_raise(s,rb_eTypeError, "decompression failed error: %d type: %d, unompressed size: %u compressed size: %" PRIu64,
-                                      done,is_compressed,uncompressed_len,compressed_len);
+            uncompressed = s_alloc_or_raise(s,uncompressed_len);
+            // the stream may end before filling the declared length, so check what was produced
+            u32 produced_len = uncompressed_len;
+            int done = csnappy_decompress_noheader(src + snappy_header_len,
+                                                   compressed_len - snappy_header_len,
+                                                   (char *) uncompressed,
+                                                   &produced_len) == CSNAPPY_E_OK &&
+                       produced_len == uncompressed_len ? 1 : 0;
+            if (!done) {
+                free(uncompressed); // not owned by s yet, s_destroy would miss it
+                s_raise(s,rb_eTypeError, "decompression failed error: %d type: %d, unompressed size: %u compressed size: %" PRIu64,
+                                          done,is_compressed,uncompressed_len,compressed_len);
+            }
+        } else if (is_compressed == __ZLIB) {
+#ifdef SRL_RB_HAVE_ZLIB
+            // deflate can not expand data by more than about 1032:1
+            if (uncompressed_len64 > UINT32_MAX || uncompressed_len64 / 1032 > compressed_len + 64)
+                s_raise(s,rb_eRangeError,"zlib body declares %" PRIu64 " uncompressed bytes for %" PRIu64 " compressed bytes",
+                        uncompressed_len64,compressed_len);
+            uncompressed_len = (u32) uncompressed_len64;
+            uncompressed = s_alloc_or_raise(s,uncompressed_len ? uncompressed_len : 1);
+            z_stream inflater = {0};
+            inflater.next_in = (Bytef *) src;
+            inflater.avail_in = (uInt) compressed_len;
+            inflater.next_out = uncompressed;
+            inflater.avail_out = uncompressed_len;
+            int rc = inflateInit(&inflater);
+            if (rc == Z_OK) {
+                rc = inflate(&inflater,Z_FINISH);
+                inflateEnd(&inflater);
+            }
+            if (rc != Z_STREAM_END || inflater.total_out != uncompressed_len || inflater.avail_in) {
+                free(uncompressed);
+                s_raise(s,rb_eTypeError,"zlib decompression failed (error %d, %lu of %u bytes)",
+                        rc,(unsigned long) inflater.total_out,uncompressed_len);
+            }
+#else
+            s_raise(s,rb_eTypeError,"zlib compressed documents are not supported: built without zlib");
+#endif
+        } else {
+#ifdef SRL_RB_HAVE_ZSTD
+            unsigned long long frame_len = ZSTD_getFrameContentSize(src,(size_t) compressed_len);
+            if (frame_len == ZSTD_CONTENTSIZE_UNKNOWN || frame_len == ZSTD_CONTENTSIZE_ERROR)
+                s_raise(s,rb_eTypeError,"zstd body has no valid frame content size");
+            if (frame_len > UINT32_MAX)
+                s_raise(s,rb_eRangeError,"zstd body declares %llu uncompressed bytes",frame_len);
+            uncompressed_len = (u32) frame_len;
+            uncompressed = s_alloc_or_raise(s,uncompressed_len ? uncompressed_len : 1);
+            size_t rc = ZSTD_decompress(uncompressed,uncompressed_len,src,(size_t) compressed_len);
+            if (ZSTD_isError(rc) || rc != uncompressed_len) {
+                free(uncompressed);
+                s_raise(s,rb_eTypeError,"zstd decompression failed (%s)",
+                        ZSTD_isError(rc) ? ZSTD_getErrorName(rc) : "short output");
+            }
+#else
+            s_raise(s,rb_eTypeError,"zstd compressed documents are not supported: built without libzstd");
+#endif
         }
 
         s_free_data_if_not_mine(s);
@@ -440,12 +816,20 @@ again:
         s->size = uncompressed_len;
         offset += s->pos + compressed_len;
         s->pos = 0;
-        s->flags &= ~__NOT_MINE;
+        s->flags &= ~(__NOT_MINE | __STREAM);
     }
 
     s->hdr_end = s->pos;
+    // V1 offsets include the header even when only the decompressed body remains.
+    s->offset_base = version == 1 ? (int64_t) s->pos - header_size : (int64_t) s->pos - 1;
     SD(s,"header end at %d",s->hdr_end);
+    s->body_start = s->hdr_end;
+    if (s->version >= 7)
+        s_read_declarations(s);
     VALUE result = sereal_to_rb_object(s);
+    RB_GC_GUARD(payload);
+    if (protected_packet && s->pos != s->size)
+        s_raise(s,rb_eTypeError,"checksummed body length mismatch");
     if (!is_compressed)
         offset += s->pos;
     if (have_block) {

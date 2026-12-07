@@ -27,8 +27,11 @@ static inline void s_reset_tracker(sereal_t *s) {
 
 static inline void s_init_copy(sereal_t *s) {
     if (s->copy == Qnil) {
-        s->copy = rb_hash_new();
-        rb_gc_register_address(&s->tracked);
+        if (s->version >= 7)
+            s->copy = rb_ary_new_from_args(2,rb_hash_new(),rb_hash_new());
+        else
+            s->copy = rb_hash_new();
+        rb_gc_register_address(&s->copy);
     }
 }
 
@@ -67,10 +70,13 @@ static inline sereal_t * s_create(void) {
 }
 
 static inline void s_alloc(sereal_t *s, u32 len) {
-    if (likely(s->rsize > s->size + len))
+    if (len > UINT32_MAX - s->size)
+        s_raise(s,rb_eRangeError,"buffer exceeds the supported size");
+    u32 size = s->size + len;
+    if (likely(s->rsize >= size))
         return;
-
-    u32 size = s->size + len + 10240; // every time allocate 10k more, so we wont alloc for a while
+    if (size <= UINT32_MAX - 10240)
+        size += 10240;
     u8 *buf = s_realloc_or_raise(s,s->data,size); 
     s->data = buf;
     s->rsize = size;
