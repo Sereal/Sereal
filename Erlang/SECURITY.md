@@ -14,11 +14,12 @@ checksum verification. Do not treat a successful decode as authentication of
 the packet; applications handling untrusted packets should apply their own
 input bounds and provenance checks.
 
-A REFP in a document decodes to the same term as the value it points to, so
-shared references stay shared within the decoding process. Sending the result
-to another process, storing it in ETS or passing it to term_to_binary copies
-it without that sharing, as OTP does for any term, so a small document with
-many shared references can grow very large there.
+A REFP or ALIAS in a document decodes to the same term as the value it
+points to, so shared references stay shared within the decoding process.
+Sending the result to another process, storing it in ETS or passing it
+to term_to_binary copies it without that sharing, as OTP does for any
+term, so a small document with many shared references can grow very
+large there.
 
 See the [project-wide policy](../SECURITY.md) for reporting and
 supported-version guidance.

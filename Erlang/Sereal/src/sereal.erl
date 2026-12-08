@@ -12,9 +12,9 @@ encode(Data, Opts) ->
 decode(Data) ->
    decode(Data, []).
 
-%% Shared references (REFP) decode to one shared term. Sending the result
-%% to another process, ETS or term_to_binary copies it flat, as OTP does
-%% for any term, and can make it far larger; see ../SECURITY.md.
+%% Shared references (REFP, ALIAS) decode to one shared term. Sending the
+%% result to another process, ETS or term_to_binary copies it flat, as OTP
+%% does for any term, and can make it far larger; see ../SECURITY.md.
 decode(Data, Opts) ->
     decoder:deserealize(Data, Opts).
 

@@ -26,6 +26,7 @@
                                      
 typedef struct {
     ErlNifBinary buffer;
+    int          owns_buffer; /* until the result binary takes it over */
     unsigned int index;
 
     int options;
@@ -68,6 +69,8 @@ ERL_NIF_TERM srl_encoder_setup(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arguments[]);
 
 static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData *encoder_data);
+static int map_key_to_binary(ErlNifEnv *env, ERL_NIF_TERM key, int utf8, ERL_NIF_TERM *out);
+static int map_key_canonical(ErlNifEnv *env, ERL_NIF_TERM key_bin, int utf8, ERL_NIF_TERM *out);
 
 static void encoder_destroy(ErlNifEnv* env, void* obj);
 
@@ -199,11 +202,14 @@ ERL_NIF_TERM srl_encoder_setup(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
     }
 
     ERL_NIF_TERM error = 0;
+    encoder_data->owns_buffer = 0;
     if ( !init_encoder_data(encoder_data) ) {
+        enif_release_resource(encoder_data);
         return make_error(sereal_constants, env, "Initialization for EncoderData failed");
     }
 
     if ( error = parse_options(env, sereal_constants, encoder_data, arguments[1]) ) {
+        enif_release_resource(encoder_data);
         return error;
     }
 
@@ -518,6 +524,10 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                     return PARSE_ERROR( "Ill-formed map: failed to get iterator" );
                 }
 
+                /* converted keys seen so far: two keys of a valid map, say
+                 * 1 and <<"1">>, can become the same string, and a reader
+                 * would silently keep only one of the values */
+                ERL_NIF_TERM seen = enif_make_new_map(env);
                 ERL_NIF_TERM key, value;
                 if ( map_size > 0 ) do {
                     if ( !enif_map_iterator_get_pair(env, &iterator, &key, &value) ) {
@@ -525,9 +535,31 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                         return PARSE_ERROR( "Ill-formed map: failed to get pair" );
                     }
 
+                    ERL_NIF_TERM key_bin, canon;
+                    if ( !map_key_to_binary(env, key, encoder_data->utf8_binaries, &key_bin) ) {
+                        enif_map_iterator_destroy(env, &iterator);
+                        return parse_error( sereal_constants, env,
+                                            "Map key must be a binary, a Latin-1 atom or a 64-bit integer", key );
+                    }
+                    /* Binary keys of one map are distinct bytes, so without
+                     * utf8_binaries only a converted key can clash, with one
+                     * of them or with another converted key. With it, two
+                     * binary keys can also be the same characters. */
+                    if ( encoder_data->utf8_binaries || !enif_is_binary(env, key) ) {
+                        ERL_NIF_TERM ignored;
+                        if (  !map_key_canonical(env, key_bin, encoder_data->utf8_binaries, &canon)
+                           || (!encoder_data->utf8_binaries && enif_get_map_value(env, term, canon, &ignored))
+                           || enif_get_map_value(env, seen, canon, &ignored)
+                           || !enif_make_map_put(env, seen, canon, key, &seen) ) {
+                            enif_map_iterator_destroy(env, &iterator);
+                            return parse_error( sereal_constants, env,
+                                                "Map keys clash once written as strings", key );
+                        }
+                    }
+
                     /* add `value`, then `key` to the input stack */
                     input = enif_make_list_cell(env, value, input);
-                    input = enif_make_list_cell(env, key, input);
+                    input = enif_make_list_cell(env, key_bin, input);
 
                 } while ( enif_map_iterator_next(env, &iterator) );
                 enif_map_iterator_destroy(env, &iterator);
@@ -564,6 +596,10 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
                 ERL_NIF_TERM head;
                 ERL_NIF_TERM tail = pair_list;
+                /* a pair list can repeat a key outright, or two keys can
+                 * become the same string; either way a reader would keep
+                 * only one of the values */
+                ERL_NIF_TERM seen = enif_make_new_map(env);
 
                 while ( uintValue-- ) {
 
@@ -575,16 +611,31 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                     }
 
                     const ERL_NIF_TERM* key_value;
-                    if ( !enif_get_tuple(env, head, &index, &key_value) ) {
+                    if ( !enif_get_tuple(env, head, &index, &key_value) || index != 2 ) {
                         return parse_error( sereal_constants,
                                             env,
                                             "Wrongly formatted key-value pair",
                                             head );
                     }
 
+                    ERL_NIF_TERM key_bin, canon;
+                    if ( !map_key_to_binary(env, key_value[0], encoder_data->utf8_binaries, &key_bin) ) {
+                        return parse_error( sereal_constants, env,
+                                            "Map key must be a binary, a Latin-1 atom or a 64-bit integer", key_value[0] );
+                    }
+                    {
+                        ERL_NIF_TERM ignored;
+                        if (  !map_key_canonical(env, key_bin, encoder_data->utf8_binaries, &canon)
+                           || enif_get_map_value(env, seen, canon, &ignored)
+                           || !enif_make_map_put(env, seen, canon, key_value[0], &seen) ) {
+                            return parse_error( sereal_constants, env,
+                                                "Map keys clash once written as strings", key_value[0] );
+                        }
+                    }
+
                     /* add `value`, then `key` to the input stack */
                     input = enif_make_list_cell(env, key_value[1], input);
-                    input = enif_make_list_cell(env, key_value[0], input);
+                    input = enif_make_list_cell(env, key_bin, input);
                 }
             }
             break;
@@ -596,6 +647,92 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
 done:
     return encoder_finalize(sereal_constants, env, encoder_data);
+}
+
+/* Copy n Latin-1 bytes into a new binary as UTF-8. */
+static int latin1_to_utf8(ErlNifEnv *env, const unsigned char *p, size_t n, ERL_NIF_TERM *out) {
+    size_t i, len = n;
+    unsigned char *o;
+
+    for (i = 0; i < n; i++)
+        if (p[i] >= 0x80)
+            len++;
+    o = enif_make_new_binary(env, len, out);
+    if (o == NULL)
+        return 0;
+    for (i = 0; i < n; i++) {
+        if (p[i] < 0x80) {
+            *o++ = p[i];
+        } else {
+            *o++ = 0xC0 | (p[i] >> 6);
+            *o++ = 0x80 | (p[i] & 0x3F);
+        }
+    }
+    return 1;
+}
+
+/* Hash keys must be strings: Perl rejects anything else. Turn an Erlang
+ * map key into a binary as Perl would stringify it: binaries stay as they
+ * are, atoms (true, false and undefined included) become their names and
+ * integers their decimal text. Anything else cannot be a key.
+ *
+ * With utf8 set, the writer guesses that a binary holding valid UTF-8 is
+ * text. An atom name is Latin-1 text, so it is converted to UTF-8 first;
+ * its raw bytes could otherwise read as different characters, the
+ * two-character 'Ã©' as the one-character key "é". */
+static int map_key_to_binary(ErlNifEnv *env, ERL_NIF_TERM key, int utf8, ERL_NIF_TERM *out) {
+    char text[256];
+    unsigned len;
+    ErlNifSInt64 i64;
+    ErlNifUInt64 u64;
+    int n;
+    unsigned char *bytes;
+
+    if (enif_is_binary(env, key)) {
+        *out = key;
+        return 1;
+    }
+    if (enif_is_atom(env, key)) {
+        if (  !enif_get_atom_length(env, key, &len, ERL_NIF_LATIN1)
+           || len >= sizeof(text)
+           || !enif_get_atom(env, key, text, sizeof(text), ERL_NIF_LATIN1) )
+            return 0;
+        if (utf8)
+            return latin1_to_utf8(env, (const unsigned char *)text, len, out);
+        n = (int)len;
+    } else if (enif_get_int64(env, key, &i64)) {
+        n = snprintf(text, sizeof(text), "%lld", (long long)i64);
+    } else if (enif_get_uint64(env, key, &u64)) {
+        n = snprintf(text, sizeof(text), "%llu", (unsigned long long)u64);
+    } else {
+        return 0;
+    }
+    bytes = enif_make_new_binary(env, (size_t)n, out);
+    if (bytes == NULL)
+        return 0;
+    memcpy(bytes, text, (size_t)n);
+    return 1;
+}
+
+/* The key as the characters Perl will see, for spotting keys that clash.
+ * Without utf8 every key is written as bytes, so the bytes are the key.
+ * With it, a key that is valid UTF-8 is written as UTF-8 text and any other
+ * as Latin-1 bytes, so <<233>> and <<"é"/utf8>> are the same key to Perl:
+ * compare both in UTF-8. */
+static int map_key_canonical(ErlNifEnv *env, ERL_NIF_TERM key_bin, int utf8, ERL_NIF_TERM *out) {
+    ErlNifBinary bin;
+
+    if (!utf8) {
+        *out = key_bin;
+        return 1;
+    }
+    if (!enif_inspect_binary(env, key_bin, &bin))
+        return 0;
+    if (is_utf8_text(bin.data, bin.size)) {
+        *out = key_bin;
+        return 1;
+    }
+    return latin1_to_utf8(env, bin.data, bin.size, out);
 }
 
 static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData *encoder_data) {
@@ -648,6 +785,7 @@ static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEn
     }
 
     ERL_NIF_TERM binary = enif_make_binary(env, &encoder_data->buffer);
+    encoder_data->owns_buffer = 0;
     ERL_NIF_TERM result = enif_make_sub_binary(env, binary, 0, encoder_data->index);
 
     return result;
@@ -947,7 +1085,14 @@ static void write_header(ErlNifEnv* env, EncoderData* encoder_data) {
     prepend(encoder_data, buffer, HEADER_SIZE);
 }
 
+/* The buffer goes to the result on success; a failed or abandoned encode
+ * still holds it when the garbage collector frees the resource. */
 void encoder_destroy(ErlNifEnv* env, void* obj) {
+    EncoderData *encoder_data = (EncoderData *)obj;
+    if (encoder_data->owns_buffer) {
+        enif_release_binary(&encoder_data->buffer);
+        encoder_data->owns_buffer = 0;
+    }
 }
 
 static void encode_varint(ErlNifUInt64 intValue) {
@@ -1104,6 +1249,7 @@ static int init_encoder_data(EncoderData* encoder_data){
     if ( !enif_alloc_binary(BUF_SIZE, &encoder_data->buffer) ) {
         return 0;
     }
+    encoder_data->owns_buffer = 1;
 
     encoder_data->index   = 0;
     encoder_data->options = 0;

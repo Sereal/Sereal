@@ -15,9 +15,18 @@ copy_test_() ->
      %% ["ab", COPY 2] is fine
      ?_assertEqual({ok, [[<<"ab">>, <<"ab">>]]},
                    sereal:decode(binary:decode_hex(<<"3df3726c0300426261622f02">>), [{arrayref_to_list}])),
-     %% ALIAS shares COPY's code, so the rule against nesting is still
-     %% checked: ["ab", [COPY 2], ALIAS 5] aliases the array holding a COPY
-     ?_assertEqual('COPY inside a COPY is not allowed', err(<<"3df3726c03004362616241" "2f022e05">>)),
+     %% ALIAS names a tracked value, as REFP does: ["ab", [COPY 2], ALIAS 5]
+     %% names an array that was never tracked
+     ?_assertEqual('ALIAS target is not a tracked value', err(<<"3df3726c03004362616241" "2f022e05">>)),
+     %% ["k", tracked [COPY 2], ALIAS 4]: the aliased array holds a COPY,
+     %% which used to count as a COPY inside a COPY
+     ?_assertEqual({ok, [[<<"k">>, [<<"k">>], [<<"k">>]]]},
+                   sereal:decode(binary:decode_hex(<<"3df3726c030043616bc12f022e04">>), [{arrayref_to_list}])),
+     %% [tracked 7, ALIAS 2]
+     ?_assertEqual({ok, [[7, 7]]},
+                   sereal:decode(binary:decode_hex(<<"3df3726c030042872e02">>), [{arrayref_to_list}])),
+     %% ALIAS forward, to the array that holds it
+     ?_assertEqual('ALIAS target is not a tracked value', err(<<"3df3726c0300c12e01">>)),
      %% COPY pointing at itself
      ?_assertEqual('COPY offset out of range', err(<<"3df3726c03002f01">>)),
      %% COPY offset 0 points into the header, before the first value
@@ -45,3 +54,15 @@ v1_copy_into_header_test_() ->
     [?_assertMatch({error, {_, 'COPY offset out of range'}},
                    catch sereal:decode(<<"=srl", 16#21, N, (binary:copy(<<"a">>, N))/binary, 4, 2, 4, 16#2f, 0>>, Opts))
      || N <- [0, 8, 64, 120], Opts <- [[], [{bytes_per_iter, 0}], [{bytes_per_iter, 1}]]].
+
+%% the state stack grew 64 entries at a time, so a large array took time
+%% quadratic in its length, all of it on one scheduler without yielding
+big_array_test_() ->
+    {timeout, 20, fun() ->
+        N = 1000000,
+        Doc = <<16#3d, 16#f3, 16#72, 16#6c, 3, 0, 16#28, 16#2b,
+                16#c0, 16#84, 16#3d, (binary:copy(<<1>>, N))/binary>>,
+        {T, {ok, [L]}} = timer:tc(fun() -> sereal:decode(Doc, [{arrayref_to_list}]) end),
+        ?assertEqual(N, length(L)),
+        ?assert(T < 5000000)
+    end}.
