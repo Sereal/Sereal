@@ -50,6 +50,22 @@ On the decoder, `require_checksum=True` requires at least `require_v1`.
 You can combine it with a stronger minimum. Combining it with `ignore`
 or `ignore-warn` raises `ValueError`.
 
+### Native decoder
+
+The optional C extension `sereal._csereal` decodes much faster than the
+pure Python decoder: on a document of 10,000 small records it is about
+50 times faster and on par with `json.loads`. `SrlDecoder` uses it
+whenever it is importable, with the same options, values and errors. The
+extension bundles Snappy, so it reads Snappy documents without
+`python-snappy`, and it uses the same zlib and zstd bindings as the pure
+Python decoder.
+
+Build it in place with `python3 setup.py build_ext --inplace`. Without a
+compiler, installation still succeeds and the pure Python decoder runs.
+To force the pure Python decoder, set the `SEREAL_PURE_PYTHON`
+environment variable to `1` or pass `pure_python=True` to `SrlDecoder`.
+The `uses_native` property shows which decoder an instance uses.
+
 ### Decoder behaviour settings
 
     object_factory: Function to customize the construction of an object.
@@ -72,9 +88,9 @@ or `ignore-warn` raises `ValueError`.
 ### Miscellaneous
 
 - Compression supports `raw`, incremental `snappy`, `zlib` from v3 and
-  `zstd` from v4. Snappy requires `python-snappy`. Zstd uses Python 3.14+
-  `compression.zstd` or the `zstandard` package. The decoder also reads legacy
-  v1 Snappy packets.
+  `zstd` from v4. Snappy requires `python-snappy`, except when the C
+  decoder reads it. Zstd uses Python 3.14+ `compression.zstd` or the
+  `zstandard` package. The decoder also reads legacy v1 Snappy packets.
 - The encoder accepts `None`, booleans, 64-bit integers, floats, Unicode
   strings, bytes, compiled regular expressions, lists, tuples and
   dictionaries with string or byte keys.
@@ -107,6 +123,9 @@ or `ignore-warn` raises `ValueError`.
   - Weak references become strong references. Aliased Perl array and hash
     slots become ordinary Python entries.
 
-Run the tests from `Python/` with `python3 -m unittest discover -s sereal/tests`.
-Set `SEREAL_PERL` to a Perl executable with Sereal on its module search path
-to run the two-way interoperability tests.
+Run the tests from `Python/` with
+`python3 -m unittest discover -s sereal/tests`. Decoder tests run
+against the C extension when it is built and against the pure Python
+decoder in classes with a `PurePython` suffix. Set `SEREAL_PERL` to a
+Perl executable with Sereal on its module search path to run the two-way
+interoperability tests.
