@@ -367,11 +367,13 @@ csnappy_decompress_noheader(
 			}
 			if (unlikely(length > 60)) {
 				extra_bytes = length - 60;
+				if (unlikely((uint32_t)available < extra_bytes))
+					return CSNAPPY_E_DATA_MALFORMED;
 				length = get_unaligned_le(src, extra_bytes) + 1;
 				src += extra_bytes;
 				available = end_minus5 + 5 - src;
 			}
-                        if (unlikely(available < (int32_t)length))
+                        if (unlikely((uint32_t)available < length))
 				return CSNAPPY_E_DATA_MALFORMED;
 			ret = SAW__Append(&writer, src, length);
 			if (ret < 0)
