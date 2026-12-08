@@ -107,6 +107,28 @@ func TestMalformedHeaderEmptySuffix(t *testing.T) {
 	}
 }
 
+func TestCopyRequiresString(t *testing.T) {
+	doc := mustHex(t, "3df3726c030042072f02")
+	var value interface{}
+	var ints []int
+	for _, dst := range []interface{}{&value, &ints} {
+		if err := Unmarshal(doc, dst); err != (ErrCorrupt{errCopyTarget}) {
+			t.Errorf("Unmarshal into %T: got %v, want invalid COPY target", dst, err)
+		}
+	}
+	if _, err := NewMerger().Append(doc); err != (ErrCorrupt{errCopyTarget}) {
+		t.Errorf("Merger.Append: got %v, want invalid COPY target", err)
+	}
+
+	for _, target := range []string{"e161", "a60161", "a70161"} {
+		doc := mustHex(t, "3df3726c030042"+target+"2f02")
+		var strings []string
+		if err := Unmarshal(doc, &strings); err != nil || !reflect.DeepEqual(strings, []string{"a", "a"}) {
+			t.Errorf("Unmarshal with target %s: got %q, %v", target, strings, err)
+		}
+	}
+}
+
 func TestMalformedOffsets(t *testing.T) {
 	tests := []struct {
 		name string
