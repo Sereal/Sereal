@@ -19,9 +19,9 @@ typedef struct __srl_encoder_t {
     ssize_t   *ofx; // offset
     BOOL       shk; // strict hash keys
     BOOL        bs; // binary strings
-    CFTypeRef   es; // encoded strings
-    CFTypeRef   eb; // encoded binary data
-    CFTypeRef   ei; // encoded instances
+    void       *es; // encoded strings
+    void       *eb; // encoded binary data
+    void       *ei; // encoded instances
 } srl_encoder_t;
 
 static void srl_encode(srl_encoder_t *enc, id obj);
@@ -63,7 +63,8 @@ static void append_varint(srl_encoder_t *enc, unsigned long long value)
 static BOOL reuse_object(srl_encoder_t *enc, id obj)
 {
     NSMutableDictionary *encodedInstances = (__bridge NSMutableDictionary *)(enc->ei);
-    NSNumber *encodedKey = [NSNumber numberWithInt:(int)obj];
+    /* the whole address: an int would truncate it on 64-bit hosts */
+    NSNumber *encodedKey = [NSNumber numberWithUnsignedLongLong:(uintptr_t)(__bridge void *)obj];
     NSNumber *encodedOffset = [encodedInstances objectForKey:encodedKey];
     if (encodedOffset) {
         ssize_t prevOffset = [encodedOffset longLongValue] - 1;
@@ -80,7 +81,9 @@ static BOOL reuse_object(srl_encoder_t *enc, id obj)
         enc->hdr[prevOffset] |= SRL_HDR_TRACK_FLAG;
         return YES;
     } else if (obj != [NSNull null] && ![obj isKindOfClass:[NSNumber class]] &&
-               !(enc->shk && [obj isKindOfClass:[NSString class]]))
+               // strings and data are Perl scalars: a REFP to one decodes as a reference to it,
+               // so repeats are written again, or as a COPY, by encode_string and encode_binary
+               ![obj isKindOfClass:[NSString class]] && ![obj isKindOfClass:[NSData class]])
     {
         ssize_t offset = *enc->ofx + 1;
         
@@ -279,8 +282,14 @@ static void encode_object(srl_encoder_t *enc, id obj)
     if ([obj isKindOfClass:[SrlObject class]]) {
         data = ((SrlObject *)obj).objData;
         className = ((SrlObject *)obj).className;
+        frozen = ((SrlObject *)obj).frozen;
     } else {
+        // NSArchiver is deprecated on Apple, but its format is what existing
+        // documents hold and what the decoder reads back.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
         data = [NSArchiver archivedDataWithRootObject:obj];
+#pragma clang diagnostic pop
         className = [obj className];
         frozen = YES;
     }
@@ -366,9 +375,9 @@ static void srl_encode(srl_encoder_t *enc, id obj)
         .ofx = &encoder_offset,
         .shk = self.strictHashKeys,
         .bs  = self.binaryStrings,
-        .es = CFBridgingRetain([[NSMutableDictionary alloc] init]),
-        .ei = CFBridgingRetain([[NSMutableDictionary alloc] init]),
-        .eb = CFBridgingRetain([[NSMutableDictionary alloc] init]),
+        .es = (__bridge_retained void *)[[NSMutableDictionary alloc] init],
+        .ei = (__bridge_retained void *)[[NSMutableDictionary alloc] init],
+        .eb = (__bridge_retained void *)[[NSMutableDictionary alloc] init],
     };
     
     @try {
@@ -426,9 +435,9 @@ static void srl_encode(srl_encoder_t *enc, id obj)
                                 userInfo:[NSDictionary dictionaryWithObject:errorMessage
                                                                      forKey:NSLocalizedDescriptionKey]];
     }
-    CFBridgingRelease(enc.ei);
-    CFBridgingRelease(enc.es);
-    CFBridgingRelease(enc.eb);
+    (void)(__bridge_transfer id)enc.ei;
+    (void)(__bridge_transfer id)enc.es;
+    (void)(__bridge_transfer id)enc.eb;
     free(enc.hdr);
     return data;
 }

@@ -67,7 +67,7 @@
     encoder.compressionThreshold = compressionThreshold;
 }
 
-- (BOOL)decodeBinaryAsLatin1
+- (BOOL)binaryStrings
 {
     return (decoder.binaryStrings && encoder.binaryStrings);
 }
