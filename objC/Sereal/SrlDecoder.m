@@ -20,6 +20,10 @@
 #include <zstd.h>
 #endif
 
+@interface SrlDecoder ()
+- (void)warn:(NSString *)message;
+@end
+
 typedef struct __srl_decoder_t {
     char    *hdr;
     ssize_t  len;
@@ -31,6 +35,7 @@ typedef struct __srl_decoder_t {
     unsigned char ver; // protocol version
     unsigned char ldsz; // payload size a v7 LONG_DOUBLE declaration allows, 0 without one
     void *td; // tracking dictionary, owned through ARC bridging
+    __unsafe_unretained SrlDecoder *owner; // receives warnings; outlives the decode
     NSUInteger depth;
     NSUInteger maxdepth;
 } srl_decoder_t;
@@ -421,10 +426,16 @@ static void create_decoders_lookup()
         if ([object isKindOfClass:[NSData class]]) {
             id unarchivedObject = nil;
             @try {
+                // NSArchiver's format is what the encoder writes for objects
+                // Sereal cannot represent; Apple deprecated it in macOS 10.13
+                // but keyed archives would not read existing documents.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
                 unarchivedObject = [NSUnarchiver unarchiveObjectWithData:object];
+#pragma clang diagnostic pop
             }
             @catch (NSException *exception) {
-                NSLog(@"Can't unarchive data for object of type: %@", className);
+                [dec->owner warn:[NSString stringWithFormat:@"Can't unarchive data for object of type: %@", className]];
             }
             @finally {
                 return unarchivedObject;
@@ -446,10 +457,16 @@ static void create_decoders_lookup()
         if ([object isKindOfClass:[NSData class]]) {
             id unarchivedObject = nil;
             @try {
+                // NSArchiver's format is what the encoder writes for objects
+                // Sereal cannot represent; Apple deprecated it in macOS 10.13
+                // but keyed archives would not read existing documents.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
                 unarchivedObject = [NSUnarchiver unarchiveObjectWithData:object];
+#pragma clang diagnostic pop
             }
             @catch (NSException *exception) {
-                NSLog(@"Can't unarchive data for object of type: %@", className);
+                [dec->owner warn:[NSString stringWithFormat:@"Can't unarchive data for object of type: %@", className]];
             }
             @finally {
                 return unarchivedObject;
@@ -624,6 +641,7 @@ typedef struct {
     BOOL b2s;
     NSUInteger maxdepth;
     NSUInteger maxusize;
+    __unsafe_unretained SrlDecoder *owner; // receives warnings
 } srl_options_t;
 
 // allocates the buffer a compressed body of ulen bytes expands into, after header_len zeroed bytes
@@ -720,6 +738,7 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
         .b2s = opt->b2s,
         .ver = version,
         .maxdepth = opt->maxdepth,
+        .owner = opt->owner,
         .td  = (__bridge_retained void *)[[NSMutableDictionary alloc] init]
     };
     id object = nil;
@@ -1036,7 +1055,7 @@ static int parse_checksum_policy(NSString *name)
 - (id)decodeDocument:(NSData *)someData header:(id *)header buffer:(char **)uncompressed
 {
     srl_options_t opt = { .b2s = self.binaryStrings, .maxdepth = self.maxRecursionDepth,
-                          .maxusize = self.maxUncompressedSize };
+                          .maxusize = self.maxUncompressedSize, .owner = self };
     char *bytes = (char *)[someData bytes];
     ssize_t total = someData.length;
     ssize_t index = 0;

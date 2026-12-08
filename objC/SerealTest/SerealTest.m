@@ -662,7 +662,6 @@ static NSData *hex(const char *string)
     NSData *data = [dict encodeSrl];//[sereal encode:dict];
     
     id obj = [data decodeSrl];//[sereal decode:data];
-    NSLog(@"%@", obj);
 
     STAssertTrue([obj isKindOfClass:[NSDictionary class]], @"Didn't get back a dictionary");
     STAssertTrue([obj count] == [dict count], @"Didn't get the same amount of items in the decoded dictionary");

@@ -283,7 +283,12 @@ static void encode_object(srl_encoder_t *enc, id obj)
         data = ((SrlObject *)obj).objData;
         className = ((SrlObject *)obj).className;
     } else {
+        // NSArchiver is deprecated on Apple, but its format is what existing
+        // documents hold and what the decoder reads back.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
         data = [NSArchiver archivedDataWithRootObject:obj];
+#pragma clang diagnostic pop
         className = [obj className];
         frozen = YES;
     }
