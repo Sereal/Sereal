@@ -40,8 +40,6 @@ public class TokenDecoder {
     private final int type;
     private int total, remaining;
     private int originalPosition;
-    // a sub-decode started for a COPY token
-    private boolean isCopy;
 
     Context(Context outer, int type, int remaining) {
       this.outer = outer;
@@ -114,8 +112,6 @@ public class TokenDecoder {
   private byte[] bigintBuffer;
 
   private Context currentContext;
-  // number of enclosing sub-decodes following a COPY
-  private int copyDepth;
   private SerealToken currentToken = SerealToken.NONE;
   private boolean isSecondTime;
   private int trackOffset, tokenOffset;
@@ -268,7 +264,6 @@ public class TokenDecoder {
     firstValuePosition = protocolVersion >= 7 ? position : 0;
 
     currentContext = new Context(null, CONTEXT_ROOT, 1);
-    copyDepth = 0;
   }
 
   private void parseHeader() throws SerealException {
@@ -353,7 +348,6 @@ public class TokenDecoder {
     }
 
     currentContext = new Context(null, CONTEXT_ROOT, 1);
-    copyDepth = 0;
   }
 
   private void uncompressSnappy() throws SerealException {
@@ -617,9 +611,6 @@ public class TokenDecoder {
         case CONTEXT_OBJECT:
           return (currentToken = SerealToken.OBJECT_END);
         case CONTEXT_SUBDECODE:
-          if (popped.isCopy) {
-            copyDepth--;
-          }
           position = popped.originalPosition;
           return (currentToken = SerealToken.SUBDECODE_END);
       }
@@ -763,10 +754,6 @@ public class TokenDecoder {
           return (currentToken = SerealToken.OBJECT_START);
         case SerealHeader.SRL_HDR_COPY:
           backreferenceOffset = readCopyTarget(position - 1);
-          // a COPY target may not contain a COPY, except for hash keys and class names
-          if (copyDepth > 0 && !isHashKey()) {
-            throw new SerealException("Nested COPY at offset " + tokenOffset + " inside another COPY");
-          }
           return (currentToken = SerealToken.COPY);
         case SerealHeader.SRL_HDR_ALIAS:
           backreferenceOffset = readBackreference(position - 1);
@@ -811,10 +798,6 @@ public class TokenDecoder {
       throw new SerealException("Sub-decode offset " + offset + " is outside the document");
     }
     currentContext = new Context(currentContext, CONTEXT_SUBDECODE, 1, position);
-    if (currentToken == SerealToken.COPY && offset == backreferenceOffset) {
-      currentContext.isCopy = true;
-      copyDepth++;
-    }
     position = (int) target;
   }
 
@@ -1054,12 +1037,9 @@ public class TokenDecoder {
     return (int) offset;
   }
 
-  // a COPY offset is a backreference whose target is not itself a COPY
   private int readCopyTarget(int tag) throws SerealException {
     int offset = readBackreference(tag);
-    if ((byte) (data[offset + baseOffset] & ~SerealHeader.SRL_HDR_TRACK_FLAG) == SerealHeader.SRL_HDR_COPY) {
-      throw new SerealException("COPY at byte " + tag + " refers to another COPY");
-    }
+    Decoder.checkCopyTarget(data[offset + baseOffset], tag);
     return offset;
   }
 
@@ -1096,7 +1076,7 @@ public class TokenDecoder {
   private void readString() throws SerealException {
     checkNoEOD();
 
-    byte tag = data[position++];
+    byte tag = (byte) (data[position++] & ~SerealHeader.SRL_HDR_TRACK_FLAG);
 
     if ((tag & SerealHeader.SRL_HDR_SHORT_BINARY_LOW) == SerealHeader.SRL_HDR_SHORT_BINARY_LOW) {
       readShortBinary(tag);
@@ -1147,7 +1127,6 @@ public class TokenDecoder {
     hasChecksum = checkPayloadEnd = false;
     payloadStart = payloadEnd = -1;
     isSecondTime = false;
-    copyDepth = 0;
   }
 
   /**

@@ -482,7 +482,7 @@ public class TokenEncoder {
   /**
    * Append a Sereal {@code COPY} tag.
    *
-   * @param offset Sereal document offset of the target of the copy.
+   * @param offset Sereal document offset of a binary or UTF-8 string tag.
    *
    * @throws SerealException tag cannot be encoded.
    */

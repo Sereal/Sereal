@@ -75,8 +75,6 @@ public class Decoder implements SerealHeader {
   private Inflater inflater;
 
   private int recursionDepth = 0;
-  // set while decoding the target of a COPY tag, which may not contain another COPY
-  private boolean inCopy;
 
   /** Create a new Decoder with default options. */
   public Decoder() {
@@ -249,7 +247,6 @@ public class Decoder implements SerealHeader {
     int originalPosition = position, originalSize = end;
     int originalBaseOffset = baseOffset, originalFirstValuePosition = firstValuePosition;
     recursionDepth = 0;
-    inCopy = false;
     try {
       data = originalData;
       end = (int) (userHeaderPosition + userHeaderSize);
@@ -309,7 +306,6 @@ public class Decoder implements SerealHeader {
   public Object decode() throws SerealException {
 
     recursionDepth = 0;
-    inCopy = false;
 
     if (data == null) {
       throw new SerealException("No data set");
@@ -958,38 +954,19 @@ public class Decoder implements SerealHeader {
     return buf;
   }
 
-  /**
-   * From the spec: Sometimes it is convenient to be able to reuse a previously emitted sequence in
-   * the packet to reduce duplication. For instance a data structure with many hashes with the same
-   * keys. The COPY tag is used for this. Its argument is a varint which is the offset of a
-   * previously emitted tag, and decoders are to behave as though the tag it references was inserted
-   * into the packet stream as a replacement for the COPY tag.
-   *
-   * <p>Note, that in this case the track flag is not set. It is assumed the decoder can jump back
-   * to reread the tag from its location alone.
-   *
-   * <p>Copy tags are forbidden from referring to another COPY tag, and are also forbidden from
-   * referring to anything containing a COPY tag, with the exception that a COPY tag used as a value
-   * may refer to an tag that uses a COPY tag for a classname or hash key.
-   */
   private Object read_copy() throws SerealException {
     int copyTag = position - 1;
-    int originalPosition = copyTarget(copyTag);
-    if (inCopy) {
-      throw new SerealException("Nested COPY at byte " + copyTag + " inside another COPY");
-    }
-    int currentPosition = position, currentEnd = end; // remember where we parked
+    int target = readCopyTarget(copyTag);
+    int currentPosition = position, currentEnd = end;
 
-    position = originalPosition;
-    // the copied value, including anything nested in it, must precede the COPY tag
+    position = target;
     end = copyTag;
-    inCopy = true;
-    Object copy = readSingleValue();
-    inCopy = false;
-    end = currentEnd;
-    position = currentPosition; // go back to where we were
-
-    return copy;
+    try {
+      return readSingleValue();
+    } finally {
+      end = currentEnd;
+      position = currentPosition;
+    }
   }
 
   /**
@@ -1001,10 +978,7 @@ public class Decoder implements SerealHeader {
    *     target is an OBJECT's class name)
    */
   private String readStringCopy(int tag, boolean allowCopyTarget) throws SerealException {
-    int originalPosition = copyTarget(tag);
-    if (!allowCopyTarget && data[originalPosition] == SRL_HDR_COPY) {
-      throw new SerealException("COPY at byte " + tag + " refers to another COPY");
-    }
+    int originalPosition = allowCopyTarget ? readBackreference(tag) : readCopyTarget(tag);
     int currentPosition = position; // remember where we parked
 
     position = originalPosition;
@@ -1015,13 +989,26 @@ public class Decoder implements SerealHeader {
   }
 
   // read a backreference offset, which must point strictly before the tag at position tag
-  private int copyTarget(int tag) throws SerealException {
+  private int readBackreference(int tag) throws SerealException {
     long offset = read_varint();
     long target = baseOffset + offset;
     if (offset < 1 || target < firstValuePosition || target >= tag) {
       throw new SerealException("COPY target " + offset + " at byte " + tag + " must precede its own tag");
     }
     return (int) target;
+  }
+
+  private int readCopyTarget(int tag) throws SerealException {
+    int target = readBackreference(tag);
+    checkCopyTarget(data[target], tag);
+    return target;
+  }
+
+  static void checkCopyTarget(byte targetTag, int copyPosition) throws SerealException {
+    int tag = targetTag & ~SRL_HDR_TRACK_FLAG;
+    if (tag != SRL_HDR_BINARY && tag != SRL_HDR_STR_UTF8 && tag < SRL_HDR_SHORT_BINARY_LOW) {
+      throw new SerealException("COPY at byte " + copyPosition + " must refer to a string tag");
+    }
   }
 
   private String read_UTF8() throws SerealException {
@@ -1114,7 +1101,7 @@ public class Decoder implements SerealHeader {
   private String readString() throws SerealException {
     checkNoEOD();
 
-    byte tag = data[position++];
+    byte tag = (byte) (data[position++] & ~SRL_HDR_TRACK_FLAG);
 
     if ((tag & SRL_HDR_SHORT_BINARY_LOW) == SRL_HDR_SHORT_BINARY_LOW) {
       int length = tag & SRL_MASK_SHORT_BINARY_LEN;

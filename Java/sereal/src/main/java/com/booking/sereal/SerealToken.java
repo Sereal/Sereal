@@ -107,7 +107,7 @@ public enum SerealToken {
   OBJECT_END,
 
   /**
-   * Sereal copy tag, referring to a previous value.
+   * Sereal copy tag, referring to a previous binary or UTF-8 string.
    */
   COPY,
 
