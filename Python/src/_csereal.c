@@ -21,6 +21,16 @@
 #include <Python.h>
 #include <stdint.h>
 #include <string.h>
+#include <limits.h>
+
+/* Bundled codecs: csnappy from Python/shared/snappy and miniz from
+ * Python/shared/miniz, both copied from Perl/shared. zstd comes from the
+ * system library when setup.py finds one. */
+#include "csnappy.h"
+#include "miniz.h"
+#ifdef SRL_HAVE_ZSTD
+#include <zstd.h>
+#endif
 
 #define SRL_MAX_RECURSION_DEPTH 200
 
@@ -954,24 +964,323 @@ check_payload_end(srl_dec *d)
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Compressed bodies                                                    */
+
+static int
+check_uncompressed_limit(srl_dec *d, uint64_t size, const char *codec)
+{
+    PyObject *max = d->max_uncompressed, *size_obj;
+    int enabled, over;
+
+    enabled = PyObject_IsTrue(max);
+    if (enabled <= 0)
+        return enabled;
+    size_obj = PyLong_FromUnsignedLongLong(size);
+    if (!size_obj)
+        return -1;
+    over = PyObject_RichCompareBool(size_obj, max, Py_GT);
+    Py_DECREF(size_obj);
+    if (over < 0)
+        return -1;
+    if (over) {
+        srl_error("bad %s payload: uncompressed size %llu exceeds limit %S",
+                  codec, (unsigned long long)size, max);
+        return -1;
+    }
+    return 0;
+}
+
+static const unsigned char *
+read_compressed_slice(srl_dec *d, uint64_t compressed_len, const char *codec)
+{
+    if (compressed_len == 0) {
+        srl_error("bad %s payload: empty compressed data", codec);
+        return NULL;
+    }
+    if (compressed_len > (uint64_t)REMAINING(d)) {
+        srl_error("bad %s payload: compressed size exceeds remaining input", codec);
+        return NULL;
+    }
+    return read_exact(d, compressed_len);
+}
+
+/* Output buffer that grows towards a declared size, so a forged size in
+ * a small document costs no more memory than the data really expands to. */
+typedef struct {
+    unsigned char *buf;
+    size_t len;
+    size_t cap;
+} out_buf;
+
+static int
+out_grow(out_buf *o, size_t limit, size_t hint)
+{
+    size_t cap = o->cap ? o->cap * 2 : hint;
+    unsigned char *buf;
+    if (cap < 4096)
+        cap = 4096;
+    if (cap > limit)
+        cap = limit;
+    buf = PyMem_Realloc(o->buf, cap ? cap : 1);
+    if (!buf) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    o->buf = buf;
+    o->cap = cap;
+    return 0;
+}
+
+#define SIZE_LIMIT ((uint64_t)PY_SSIZE_T_MAX - 1)
+
+/* Mirrors SrlDecoder._decompress_zlib: <uncompressed_len><compressed_len><blob> */
+static int
+decompress_zlib(srl_dec *d, out_buf *o)
+{
+    uint64_t uncompressed_len, compressed_len;
+    const unsigned char *src;
+    mz_stream strm;
+    size_t limit;
+    int status;
+
+    if (read_varint(d, &uncompressed_len) < 0
+            || check_uncompressed_limit(d, uncompressed_len, "zlib") < 0
+            || read_varint(d, &compressed_len) < 0
+            || !(src = read_compressed_slice(d, compressed_len, "zlib")))
+        return -1;
+    if (uncompressed_len == 0) {
+        srl_error("bad zlib payload: empty uncompressed size");
+        return -1;
+    }
+    if (uncompressed_len > SIZE_LIMIT) {
+        srl_error("bad zlib payload: stream length mismatch or trailing data");
+        return -1;
+    }
+    /* One spare byte shows whether the stream holds more than declared. */
+    limit = (size_t)uncompressed_len + 1;
+
+    memset(&strm, 0, sizeof strm);
+    if (mz_inflateInit(&strm) != MZ_OK) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    strm.next_in = src;
+    strm.avail_in = (unsigned int)(compressed_len > UINT_MAX ? UINT_MAX : compressed_len);
+    for (;;) {
+        if (o->len == o->cap) {
+            if (o->cap == limit)
+                break;
+            if (out_grow(o, limit, compressed_len < (1 << 20) ? (size_t)compressed_len * 4 : (1 << 22)) < 0) {
+                mz_inflateEnd(&strm);
+                return -1;
+            }
+        }
+        strm.next_out = o->buf + o->len;
+        strm.avail_out = (unsigned int)(o->cap - o->len > UINT_MAX ? UINT_MAX : o->cap - o->len);
+        {
+            unsigned int before = strm.avail_out;
+            status = mz_inflate(&strm, MZ_SYNC_FLUSH);
+            o->len += before - strm.avail_out;
+        }
+        if (status == MZ_STREAM_END)
+            break;
+        if (status == MZ_OK)
+            continue;
+        if (status == MZ_BUF_ERROR && o->len == o->cap)
+            continue;
+        if (status == MZ_BUF_ERROR)
+            break;      /* input exhausted before the end of the stream */
+        srl_error("bad zlib payload: Error %d while decompressing data: %s",
+                  status, mz_error(status) ? mz_error(status) : "unknown error");
+        mz_inflateEnd(&strm);
+        return -1;
+    }
+    mz_inflateEnd(&strm);
+    if (status != MZ_STREAM_END || strm.avail_in || compressed_len > UINT_MAX
+            || o->len > uncompressed_len) {
+        srl_error("bad zlib payload: stream length mismatch or trailing data");
+        return -1;
+    }
+    if (o->len != uncompressed_len) {
+        srl_error("bad zlib payload: declared %llu bytes, got %zu bytes",
+                  (unsigned long long)uncompressed_len, o->len);
+        return -1;
+    }
+    return 0;
+}
+
+/* Mirrors SrlDecoder._decompress_snappy for both snappy document types. */
+static int
+decompress_snappy(srl_dec *d, out_buf *o)
+{
+    uint64_t compressed_len, expected;
+    const unsigned char *src;
+    srl_dec sub;
+    uint32_t header_len = 0, produced;
+    int n, rc;
+
+    if (d->doc_type == SRL_ENCODING_SNAPPY)
+        compressed_len = (uint64_t)REMAINING(d);
+    else if (read_varint(d, &compressed_len) < 0)
+        return -1;
+    if (!(src = read_compressed_slice(d, compressed_len, "snappy")))
+        return -1;
+    memset(&sub, 0, sizeof sub);
+    sub.start = sub.pos = src;
+    sub.end = src + compressed_len;
+    if (read_varint(&sub, &expected) < 0
+            || check_uncompressed_limit(d, expected, "snappy") < 0)
+        return -1;
+    if (compressed_len > UINT32_MAX) {
+        srl_error("bad snappy payload: compressed data too large");
+        return -1;
+    }
+    n = csnappy_get_uncompressed_length((const char *)src, (uint32_t)compressed_len,
+                                        &header_len);
+    /* Each snappy element emits at most 64 bytes for every byte read, so a
+     * larger claim is corrupt and is rejected before allocating. */
+    if (n < 0 || header_len != expected || expected / 64 > compressed_len) {
+        srl_error("bad snappy payload: invalid input");
+        return -1;
+    }
+    if (expected) {
+        o->buf = PyMem_Malloc((size_t)expected);
+        if (!o->buf) {
+            PyErr_NoMemory();
+            return -1;
+        }
+        o->cap = (size_t)expected;
+    }
+    produced = (uint32_t)expected;
+    rc = csnappy_decompress_noheader((const char *)src + n,
+                                     (uint32_t)compressed_len - (uint32_t)n,
+                                     (char *)o->buf, &produced);
+    if (rc != CSNAPPY_E_OK) {
+        srl_error("bad snappy payload: invalid input (error %d)", rc);
+        return -1;
+    }
+    o->len = produced;
+    if (produced != expected) {
+        srl_error("bad snappy payload: uncompressed size mismatch");
+        return -1;
+    }
+    return 0;
+}
+
+#ifdef SRL_HAVE_ZSTD
+/* Mirrors SrlDecoder._decompress_zstd: <compressed_len><one zstd frame> */
+static int
+decompress_zstd(srl_dec *d, out_buf *o)
+{
+    uint64_t compressed_len;
+    unsigned long long expected;
+    const unsigned char *src;
+    size_t frame_len, limit, ret;
+    ZSTD_DStream *zds;
+    ZSTD_inBuffer in;
+    ZSTD_outBuffer out;
+
+    if (read_varint(d, &compressed_len) < 0
+            || !(src = read_compressed_slice(d, compressed_len, "zstd")))
+        return -1;
+    expected = ZSTD_getFrameContentSize(src, (size_t)compressed_len);
+    if (expected == ZSTD_CONTENTSIZE_ERROR) {
+        srl_error("bad zstd payload: not a valid zstd frame");
+        return -1;
+    }
+    if (expected == ZSTD_CONTENTSIZE_UNKNOWN || expected == 0) {
+        srl_error("bad zstd payload: missing or empty frame content size");
+        return -1;
+    }
+    if (check_uncompressed_limit(d, expected, "zstd") < 0)
+        return -1;
+    /* The payload is exactly one frame. */
+    frame_len = ZSTD_findFrameCompressedSize(src, (size_t)compressed_len);
+    if (ZSTD_isError(frame_len)) {
+        srl_error("bad zstd payload: %s", ZSTD_getErrorName(frame_len));
+        return -1;
+    }
+    if (frame_len != compressed_len || expected > SIZE_LIMIT) {
+        srl_error("bad zstd payload: uncompressed size mismatch");
+        return -1;
+    }
+    limit = (size_t)expected + 1;
+
+    zds = ZSTD_createDStream();
+    if (!zds) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    in.src = src;
+    in.size = frame_len;
+    in.pos = 0;
+    ret = 1;
+    while (ret != 0) {
+        if (o->len == o->cap) {
+            if (o->cap == limit)
+                break;
+            if (out_grow(o, limit, frame_len < (1 << 20) ? frame_len * 8 : (1 << 23)) < 0) {
+                ZSTD_freeDStream(zds);
+                return -1;
+            }
+        }
+        out.dst = o->buf;
+        out.size = o->cap;
+        out.pos = o->len;
+        ret = ZSTD_decompressStream(zds, &out, &in);
+        o->len = out.pos;
+        if (ZSTD_isError(ret)) {
+            srl_error("bad zstd payload: %s", ZSTD_getErrorName(ret));
+            ZSTD_freeDStream(zds);
+            return -1;
+        }
+        if (ret != 0 && in.pos == in.size && o->len < o->cap)
+            break;      /* truncated frame */
+    }
+    ZSTD_freeDStream(zds);
+    if (ret != 0 || o->len != expected) {
+        srl_error("bad zstd payload: uncompressed size mismatch");
+        return -1;
+    }
+    return 0;
+}
+#endif
+
 static PyObject *
 decode_body(srl_dec *d)
 {
     Py_ssize_t header_size = TELL(d);
-    PyObject *value;
+    out_buf body = {NULL, 0, 0};
+    PyObject *value = NULL;
+    int rc = 0;
 
     d->offset_base = d->version == 1 ? 0 : header_size - 1;
     if (d->doc_type != SRL_ENCODING_RAW) {
-        /* compressed bodies are handled by the pure Python decoder */
-        PyErr_SetNone(Fallback);
-        return NULL;
+        if (d->doc_type == SRL_ENCODING_ZLIB)
+            rc = decompress_zlib(d, &body);
+#ifdef SRL_HAVE_ZSTD
+        else if (d->doc_type == SRL_ENCODING_ZSTD)
+            rc = decompress_zstd(d, &body);
+#endif
+        else
+            rc = decompress_snappy(d, &body);
+        if (rc < 0 || check_payload_end(d) < 0)
+            goto done;
+        d->start = d->pos = body.buf;
+        d->end = body.buf + body.len;
+        /* V1 offsets include the header even when only the decompressed
+         * body remains. */
+        d->offset_base = d->version == 1 ? -header_size : -1;
     }
     if (d->version == 7 && read_declaration(d) < 0)
-        return NULL;
+        goto done;
     d->value_start = TELL(d);
     value = decode_bytes(d, 0, NULL, 0);
     if (value && check_payload_end(d) < 0)
         Py_CLEAR(value);
+done:
+    PyMem_Free(body.buf);
     return value;
 }
 
@@ -1055,7 +1364,15 @@ decode_header(srl_dec *d, PyObject *self, int read_metadata,
         srl_error("bad header: unsupported document type %d", doc_type);
         return -1;
     }
-    if (doc_type != SRL_ENCODING_RAW || d->is_protected) {
+#ifndef SRL_HAVE_ZSTD
+    if (doc_type == SRL_ENCODING_ZSTD) {
+        /* built without libzstd: the pure Python decoder may have a zstd
+         * binding */
+        PyErr_SetNone(Fallback);
+        return -1;
+    }
+#endif
+    if (d->is_protected) {
         /* handled by the pure Python decoder for now */
         PyErr_SetNone(Fallback);
         return -1;

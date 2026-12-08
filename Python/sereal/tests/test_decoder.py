@@ -192,18 +192,20 @@ class TestDecoderCompatibility(unittest.TestCase):
                 self.assertIn('exceeds limit', str(cm.exception))
 
     def test_snappy_incremental_missing_and_mocked(self):
+        # The mocks replace the Python snappy binding, which only the pure
+        # Python decoder uses; the C decoder bundles its own snappy.
         packet = _wrap_packet(4, 2, _encode_varint(3) + b'\x04xy')
         with mock.patch.object(decoder_mod, '_snappy', None):
             with self.assertRaises(SrlError) as cm:
-                SrlDecoder().decode(packet)
+                SrlDecoder(pure_python=True).decode(packet)
             self.assertIn('snappy', str(cm.exception))
 
         fake_snappy = mock.Mock()
         fake_snappy.uncompress.return_value = b'\x42\x01\x61a'
         with mock.patch.object(decoder_mod, '_snappy', fake_snappy):
-            self.assertEqual(SrlDecoder().decode(packet), [1, 'a'])
+            self.assertEqual(SrlDecoder(pure_python=True).decode(packet), [1, 'a'])
             with self.assertRaises(SrlError) as cm:
-                SrlDecoder(max_uncompressed_size=2).decode(packet)
+                SrlDecoder(pure_python=True, max_uncompressed_size=2).decode(packet)
             self.assertIn('exceeds limit', str(cm.exception))
 
     def test_max_uncompressed_size_validation(self):
