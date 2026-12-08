@@ -25,7 +25,8 @@ module Sereal {
         private debug: boolean = false;
         // Nesting of arrays and hashes, the containers Perl counts. Each
         // level may also hold a REFN and a WEAKEN, which recurse here too,
-        // so maxFrames bounds the recursion itself.
+        // so maxFrames bounds the recursion itself. It protects the stack,
+        // not the depth policy, so a lower maxDepth never lowers it.
         private maxDepth: number = 1000;
         private depth: number = 0;
         private maxFrames: number = 3 * 1000 + 16;
@@ -48,7 +49,7 @@ module Sereal {
                 if (Math.floor(depth) !== depth || depth < 1 || depth > 100000)
                     throw new SerealException("maxDepth must be an integer from 1 to 100000");
                 this.maxDepth = depth;
-                this.maxFrames = 3 * depth + 16;
+                this.maxFrames = 3 * Math.max(depth, 1000) + 16;
             }
             if (options.maxUncompressedSize != null) {
                 var limit = options.maxUncompressedSize;

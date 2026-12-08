@@ -362,6 +362,11 @@ ok(depthOf(new Sereal.Decoder({maxDepth: 1200}).decodeDocument(nestedLong(1200))
 rejectsWith(function () { new Sereal.Decoder({maxDepth: 10}).decodeDocument(nestedLong(11)); }, /nesting deeper than 10/,
     "maxDepth lowers the limit");
 rejectsWith(function () { new Sereal.Decoder({maxDepth: 0}); }, /maxDepth/, "maxDepth must be positive");
+var scalarRefs = [];                // 24 nested scalar references, no containers
+for (var r = 0; r < 24; r++) scalarRefs.push(0x28);
+scalarRefs.push(1);
+ok(new Sereal.Decoder({maxDepth: 1}).decodeDocument(v3doc(scalarRefs)).body !== undefined,
+    "a low maxDepth still allows scalar references, which are not containers");
 (function () {
     var b = [];
     for (var i = 0; i < 100000; i++) b.push(0x3f);
