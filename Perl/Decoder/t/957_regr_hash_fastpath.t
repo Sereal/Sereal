@@ -325,4 +325,35 @@ my $native_double = pack( 'd', 1.25 );
     like( $@, qr/duplicate key/, 'COPY duplicate UTF-8 hash key croaks cleanly' );
 }
 
+# A leaf value that fails to decode must not leave a broken entry in a hash
+# the caller can still reach through decode's output argument. The fast path
+# once stored PL_sv_undef as a placeholder, so after the croak the key could
+# not even be referenced ("Modification of non-creatable hash value").
+{
+    my $k1 = pack_short_bin('k1') . chr(1);
+    my $k2 = pack_short_bin('k2');
+    my %bad = (
+        'string over max_string_length' => [ { max_string_length => 10 },
+            $k2 . pack_short_bin( 'x' x 20 ) ],
+        'truncated VARINT' => [ {}, $k2 . chr(SRL_HDR_VARINT) . "\x80\x80" ],
+        'truncated DOUBLE' => [ {}, $k2 . chr(SRL_HDR_DOUBLE) . "\x00\x00" ],
+    );
+    for my $name ( sort keys %bad ) {
+        my ( $opt, $tail ) = @{ $bad{$name} };
+        my $pkt = $hdr6 . chr( SRL_HDR_HASHREF_LOW + 2 ) . $k1 . $tail;
+        my $into;
+        ok( !eval { Sereal::Decoder->new($opt)->decode( $pkt, $into ); 1 }, "$name croaks" );
+        is( ref $into, 'HASH', "$name leaves the partial hash in the output argument" );
+        my @broken = grep { !eval { my $r = \$into->{$_}; $into->{$_} = 'w'; 1 } } keys %$into;
+        is( "@broken", '', "$name leaves every entry of the partial hash writable" );
+        is( $into->{k1}, 'w', "$name keeps the entry decoded before the failure" );
+    }
+
+    # a duplicate key whose value is a leaf still croaks, without a leak of
+    # the value read for it
+    my $dup = $hdr6 . chr( SRL_HDR_HASHREF_LOW + 2 ) . $k1 . pack_short_bin('k1') . chr(2);
+    eval { Sereal::Decoder->new->decode($dup); 1 };
+    like( $@, qr/duplicate key/, 'duplicate key with a leaf value croaks' );
+}
+
 done_testing();
