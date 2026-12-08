@@ -13,18 +13,22 @@ _ENCODINGS = {'raw': 0, 'snappy': 2, 'zlib': 3, 'zstd': 4}
 
 
 class SrlEncoder(object):
-    def __init__(self, protocol_version=7, compression='raw', *, checksum_key=None, checksum_type=2):
+    def __init__(self, protocol_version=7, compression='raw', *, checksum_key=None, checksum_type=2,
+                 checksum_policy='die'):
         if type(protocol_version) is not int or not 1 <= protocol_version <= 7:
             raise ValueError('protocol_version must be an integer from 1 to 7')
         if compression not in _ENCODINGS:
             raise ValueError('unsupported compression {!r}'.format(compression))
         if (compression == 'zlib' and protocol_version < 3) or (compression == 'zstd' and protocol_version < 4):
             raise ValueError('{} is unavailable in protocol version {}'.format(compression, protocol_version))
-        checksum.check_key(checksum_key)
+        policy = checksum.parse_policy(checksum_policy, checksum_key)
         if checksum_key is not None and protocol_version < 6:
             raise ValueError('keyed checksums require protocol version 6 or later')
         if type(checksum_type) is not int or not 0 <= checksum_type < len(checksum.TAG_LENGTHS):
             raise ValueError('checksum_type must be 0, 1 or 2')
+        minimum = checksum.REQUIRED_MODE.get(policy, 0)
+        if checksum_type + 1 < minimum:
+            raise ValueError('checksum_policy {!r} requires checksum mode v{} or higher'.format(policy, minimum))
         self.protocol_version = protocol_version
         self.compression = compression
         self.checksum_key = checksum_key

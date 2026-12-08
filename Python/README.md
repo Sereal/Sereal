@@ -27,8 +27,28 @@ Versions 6 and 7 support keyed checksums. Pass a 16-byte `checksum_key`
 to the encoder and decoder. `sereal.checksum.prepare_checksum_key(secret,
 salt)` derives a compatible key from bytes. The encoder defaults to wire
 checksum type 2 and can also write types 0 and 1 with `checksum_type`.
-The decoder requires a valid key for every protected packet. Set
-`require_checksum=True` to reject unprotected packets too.
+
+Both constructors accept `checksum_policy`. Hyphens and underscores are
+interchangeable at every separator, so `verify_if-available` and
+`verify-if-available` select the same policy.
+
+- `die` (the Python default) and `allow_unsigned` accept unprotected
+  packets. For protected packets, the decoder requires a supported
+  checksum type, a key, and a matching tag.
+- `verify-if-available` verifies protected packets when possible. A missing
+  key or unknown checksum type triggers a warning and decoding continues.
+  A mismatched tag raises an error.
+- `require`, `require_key`, and `require_v1` require a key at construction
+  and a valid checksum on every packet. `require_v2` and `require_v3` also
+  set the weakest checksum mode the encoder can write or the decoder can
+  accept. Modes v1, v2, and v3 correspond to wire checksum types 0, 1, and 2.
+- `ignore` and `ignore-warn` skip verification. The decoder checks the
+  envelope framing under both policies. `ignore-warn` warns when it reads
+  a protected packet. The encoder signs whenever you supply a key.
+
+On the decoder, `require_checksum=True` requires at least `require_v1`.
+You can combine it with a stronger minimum. Combining it with `ignore`
+or `ignore-warn` raises `ValueError`.
 
 ### Decoder behaviour settings
 

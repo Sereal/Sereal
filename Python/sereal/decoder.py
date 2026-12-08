@@ -1,5 +1,6 @@
 import os
 import re
+import warnings
 import zlib
 from collections import namedtuple
 from hmac import compare_digest
@@ -68,7 +69,7 @@ def _vstring_components(spelling):
 
 class SrlDecoder(object):
     def __init__(self, object_factory=None, *, preserve_regexps=False, preserve_references=False,
-                 checksum_key=None, require_checksum=False, **settings):
+                 checksum_key=None, require_checksum=False, checksum_policy='die', **settings):
         super(SrlDecoder, self).__init__()
 
         # default decode behaviour settings
@@ -99,11 +100,9 @@ class SrlDecoder(object):
         self.object_factory = object_factory if object_factory is not None else self._default_object_factory
         self.preserve_regexps = preserve_regexps
         self.preserve_references = preserve_references
-        checksum.check_key(checksum_key)
-        if require_checksum and checksum_key is None:
-            raise ValueError('require_checksum needs a checksum_key')
+        self.checksum_policy = checksum.parse_policy(checksum_policy, checksum_key, require_checksum=require_checksum)
         self.checksum_key = checksum_key
-        self.require_checksum = require_checksum
+        self.require_checksum = self.checksum_policy in checksum.REQUIRED_MODE
         self.protected = False
 
     def decode(self, byte_str):
@@ -185,21 +184,38 @@ class SrlDecoder(object):
                     self.scalar_references = {}
 
     def _verify_checksum(self):
-        if self.checksum_key is None:
+        policy = self.checksum_policy
+        if self.checksum_key is None and policy == 'die':
             raise exception.SrlError('keyed checksum envelope requires a checksum_key')
         checksum_type = self.reader.read_uint8()
-        if checksum_type >= len(checksum.TAG_LENGTHS):
-            raise exception.SrlError('unsupported checksum type {}'.format(checksum_type))
+        known_type = checksum_type < len(checksum.TAG_LENGTHS)
         tag_length = self.reader.read_varint()
-        if tag_length != checksum.TAG_LENGTHS[checksum_type]:
+        if known_type and tag_length != checksum.TAG_LENGTHS[checksum_type]:
             raise exception.SrlError('invalid checksum length')
+        if tag_length > self.reader.remaining():
+            raise exception.SrlError('unexpected end of input in checksum')
         tag_start = self.reader.tell()
-        tag = self.reader.read_bin(tag_length)
+        self.reader.seek(tag_length)
         tag_end = self.reader.tell()
         payload_length = self.reader.read_varint()
         if payload_length != self.reader.remaining():
             raise exception.SrlError('checksummed payload length mismatch')
+        if policy == 'ignore_warn':
+            warnings.warn('ignoring checksum authentication by request', stacklevel=5)
+        if policy in ('ignore', 'ignore_warn'):
+            return
+        if not known_type or self.checksum_key is None:
+            reason = ('unsupported checksum type {}'.format(checksum_type) if not known_type
+                      else 'keyed checksum envelope requires a checksum_key')
+            if policy == 'verify_if_available':
+                warnings.warn('decoding without authentication: ' + reason, stacklevel=5)
+                return
+            raise exception.SrlError(reason)
+        minimum = checksum.REQUIRED_MODE.get(policy, 0)
+        if checksum_type + 1 < minimum:
+            raise exception.SrlError('checksum_policy {!r} requires checksum mode v{} or higher'.format(policy, minimum))
         data = self.reader.contents()
+        tag = data[tag_start:tag_end]
         actual = checksum.digest(self.checksum_key, checksum_type, data[:tag_start], data[tag_end:])
         if not compare_digest(tag, actual):
             raise exception.SrlError('checksum verification failed')
