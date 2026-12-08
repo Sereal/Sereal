@@ -45,11 +45,17 @@ class PerlReference:
         self.value = value
 
 
-def _perl_no_capture(pattern):
-    """Rewrite the unnamed capturing groups of pattern as (?:...), as Perl's
-    /n modifier treats them. Escapes, bracket classes (POSIX classes
-    included) and groups that already start with ? or * are left alone, so
-    named groups still capture. pattern may be str or bytes."""
+_PERL_GROUP_NAME = re.compile(r"\(\?(?:<([A-Za-z_]\w*)>|'([A-Za-z_]\w*)')")
+_PERL_NAMED_BACKREF = re.compile(r"\\(?:k<([A-Za-z_]\w*)>|k'([A-Za-z_]\w*)'|[kg]\{([A-Za-z_]\w*)\})")
+
+
+def _perl_to_python_pattern(pattern, no_capture=False):
+    """Rewrite Perl pattern syntax Python spells differently: named groups
+    (?<name>...) and (?'name'...) become (?P<name>...), and named
+    backreferences \\k<name>, \\k'name', \\k{name} and \\g{name} become
+    (?P=name). With no_capture, as under Perl's /n, unnamed capturing groups
+    become (?:...). Escapes and bracket classes (POSIX classes included)
+    are copied unchanged. pattern may be str or bytes."""
     text = isinstance(pattern, str)
     chars = pattern if text else pattern.decode('latin-1')
     out = []
@@ -57,8 +63,13 @@ def _perl_no_capture(pattern):
     while i < n:
         c = chars[i]
         if c == '\\':
-            out.append(chars[i:i + 2])
-            i += 2
+            m = _PERL_NAMED_BACKREF.match(chars, i)
+            if m:
+                out.append('(?P={})'.format(m.group(1) or m.group(2) or m.group(3)))
+                i = m.end()
+            else:
+                out.append(chars[i:i + 2])
+                i += 2
             continue
         if c == '[':
             j = i + 1
@@ -76,9 +87,18 @@ def _perl_no_capture(pattern):
             out.append(chars[i:j + 1])
             i = j + 1
             continue
+        if c == '(':
+            m = _PERL_GROUP_NAME.match(chars, i)
+            if m:
+                out.append('(?P<{}>'.format(m.group(1) or m.group(2)))
+                i = m.end()
+                continue
+            out.append(c)
+            if no_capture and (i + 1 >= n or chars[i + 1] not in '?*'):
+                out.append('?:')
+            i += 1
+            continue
         out.append(c)
-        if c == '(' and (i + 1 >= n or chars[i + 1] not in '?*'):
-            out.append('?:')
         i += 1
     result = ''.join(out)
     return result if text else result.encode('latin-1')
@@ -663,15 +683,15 @@ class SrlDecoder(object):
         _validate_modifiers(modifiers)
         if self.preserve_regexps:
             return PerlRegexp(pattern, modifiers)
-        # Keep the Perl meaning as closely as Python can. n (no captures)
+        # Keep the Perl meaning as closely as Python can. Named groups and
+        # backreferences take Python's (?P...) spelling. n (no captures)
         # turns unnamed groups into non-capturing ones, so numbered groups
         # and backreferences count as in Perl. d (default rules) and p
         # (preserve) do not change what matches. xx is x that also ignores
         # blanks in bracket classes; VERBOSE is the nearest. Python allows u
         # only for text and l only for bytes.
         flags = modifiers.decode('latin-1')
-        if 'n' in flags:
-            pattern = _perl_no_capture(pattern)
+        pattern = _perl_to_python_pattern(pattern, 'n' in flags)
         text = isinstance(pattern, str)
         supported = {'i': re.I, 'm': re.M, 's': re.S, 'x': re.X, 'a': re.A,
                      'u': re.U if text else 0, 'l': 0 if text else re.L, 'p': 0, 'n': 0, 'd': 0}

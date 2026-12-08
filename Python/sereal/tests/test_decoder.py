@@ -278,6 +278,17 @@ class TestDecoderCompatibility(unittest.TestCase):
         self.assertIsNone(n.fullmatch('aba'))
         self.assertEqual(n.groups, 1)
 
+    def test_perl_regexp_named_groups_use_python_spelling(self):
+        # qr/^(?<x>a)\k<x>$/ and qr/^(?'y'b)\k{y}\g{y}$/ from Perl
+        angle = SrlDecoder().decode(bytes.fromhex(
+            '3df3726c03002c6652656765787028316e5e283f3c783e61295c6b3c783e2460'))
+        self.assertEqual(angle.pattern, '^(?P<x>a)(?P=x)$')
+        self.assertTrue(angle.fullmatch('aa'))
+        quoted = SrlDecoder().decode(bytes.fromhex(
+            '3df3726c03002c665265676578702831735e283f27792762295c6b7b797d5c677b797d2460'))
+        self.assertTrue(quoted.fullmatch('bbb'))
+        self.assertEqual(quoted.groupindex, {'y': 1})
+
     def test_perl_regexp_modifiers_without_python_flags(self):
         # n leaves no unnamed captures; xx is nearest to VERBOSE.
         n = SrlDecoder().decode(bytes.fromhex('3df3726c03002c66526567657870283163286129616e'))
