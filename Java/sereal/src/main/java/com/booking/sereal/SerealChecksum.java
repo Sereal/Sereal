@@ -195,7 +195,7 @@ public final class SerealChecksum {
     int version = versionAndType & SerealHeader.SRL_PROTOCOL_VERSION_MASK;
     int encoding = (versionAndType >> 4) & SerealHeader.SRL_ENCODING_BASE_MASK;
     boolean hasChecksum = (versionAndType & 0x80) != 0;
-    if (version < 1 || version > 6) {
+    if (version < 1 || version > SerealHeader.MAX_PROTOCOL_VERSION) {
       throw new SerealException(
           String.format("Invalid Sereal header: unsupported protocol version %d", version));
     }
@@ -209,7 +209,7 @@ public final class SerealChecksum {
       return null;
     }
     int[] pos = {offset + 5};
-    long suffixSize = readVarint(data, pos, end);
+    long suffixSize = ByteArray.readVarint(data, pos, end);
     if (Long.compareUnsigned(suffixSize, end - pos[0]) > 0) {
       throw new SerealException("Sereal header suffix exceeds the available input");
     }
@@ -239,7 +239,7 @@ public final class SerealChecksum {
     }
     int type = data[pos++] & 0xff;
     int[] cursor = {pos};
-    long tagLength = readVarint(data, cursor, end);
+    long tagLength = ByteArray.readVarint(data, cursor, end);
     pos = cursor[0];
     if (Long.compareUnsigned(tagLength, end - pos) > 0) {
       throw new SerealException("Sereal checksum length exceeds the available input");
@@ -252,7 +252,7 @@ public final class SerealChecksum {
     int tagStart = pos;
     int tagEnd = pos + (int) tagLength;
     cursor[0] = tagEnd;
-    long payloadLength = readVarint(data, cursor, end);
+    long payloadLength = ByteArray.readVarint(data, cursor, end);
     int payloadStart = cursor[0];
     if (Long.compareUnsigned(payloadLength, end - payloadStart) > 0) {
       throw new SerealException("Checksummed Sereal payload length exceeds the available input");
@@ -379,27 +379,6 @@ public final class SerealChecksum {
   /** The default warning handler: mirrors Perl's {@code warn}. */
   static void defaultWarning(String msg) {
     System.err.println("Sereal: " + msg);
-  }
-
-  // bounded unsigned varint reader; pos[0] is advanced past the varint
-  private static long readVarint(byte[] data, int[] pos, int end) throws SerealException {
-    long value = 0;
-    int p = pos[0];
-    for (int shift = 0; ; shift += 7) {
-      if (p >= end) {
-        throw new SerealException("Unexpected end of data at byte " + p);
-      }
-      if (shift > 63) {
-        throw new SerealException("Varint too long at byte " + p);
-      }
-      byte b = data[p++];
-      value |= (long) (b & 0x7f) << shift;
-      if (b >= 0) {
-        break;
-      }
-    }
-    pos[0] = p;
-    return value;
   }
 
   /**

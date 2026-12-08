@@ -252,7 +252,7 @@ public class V6TokenDecoderTest {
         () -> body(keyed(), V6Vectors.CHECKSUM_ON_V5));
     assertFails("Checksummed Sereal documents require protocol version 6 or later",
         () -> body(unkeyed().checksumPolicy(Policy.DIE), V6Vectors.CHECKSUM_ON_V5));
-    assertFails("unsupported protocol version 7", () -> body(keyed(), V6Vectors.VERSION_7 + "0007"));
+    assertFails("unsupported protocol version 8", () -> body(keyed(), V6Vectors.VERSION_8 + "0007"));
     assertEquals("LONG:7", single(keyed(), V6Vectors.PLAIN_V6_7 + "3f"));
     assertEquals("LONG:7", single(keyed(), V6Vectors.PLAIN_V5_7 + "3f"));
   }

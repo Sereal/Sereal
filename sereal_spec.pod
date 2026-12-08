@@ -1094,10 +1094,11 @@ raw bytes and rejects native LONG_DOUBLE values.
 
 =item Java (C<Java/>)
 
-Decodes protocol versions 1 through 6 in C<Decoder>, C<TokenDecoder> and the
+Decodes protocol versions 1 through 7 in C<Decoder>, C<TokenDecoder> and the
 jackson data format, including all checksum types and the v-string extended
-tags. Encodes protocol versions 1 through 6 (default 4). FLOAT_128 is carried
-as its raw bytes. The decoders reject native LONG_DOUBLE values.
+tags. Encodes protocol versions 1 through 7, with version 4 as the default.
+Use C<EncoderOptions.protocolVersion(...)> to select a version. The library
+carries FLOAT_128 as raw bytes and rejects native LONG_DOUBLE values.
 
 =item Python (C<Python/>)
 

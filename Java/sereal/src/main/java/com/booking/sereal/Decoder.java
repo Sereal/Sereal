@@ -65,6 +65,7 @@ public class Decoder implements SerealHeader {
   private int protocolVersion = -1;
   private int encoding = -1;
   private int baseOffset = Integer.MAX_VALUE;
+  private int firstValuePosition;
   private long userHeaderPosition = -1;
   private long userHeaderSize = -1;
   // checksum envelope (protocol version 6): the body lives in [payloadStart, payloadEnd)
@@ -180,7 +181,7 @@ public class Decoder implements SerealHeader {
     protocolVersion = protoAndFlags & SRL_PROTOCOL_VERSION_MASK; // 4 bits for version
     hasChecksum = (protoAndFlags & SRL_ENCODING_CHECKSUM_FLAG & 0xff) != 0;
 
-    if (protocolVersion < 1 || protocolVersion > 6) {
+    if (protocolVersion < 1 || protocolVersion > MAX_PROTOCOL_VERSION) {
       throw new SerealException(
           String.format("Invalid Sereal header: unsupported protocol version %d", protocolVersion));
     }
@@ -248,12 +249,17 @@ public class Decoder implements SerealHeader {
     if (userHeaderSize <= 0) throw new SerealException("Sereal user header not present");
     byte[] originalData = data;
     int originalPosition = position, originalSize = end;
+    int originalBaseOffset = baseOffset, originalFirstValuePosition = firstValuePosition;
     recursionDepth = 0;
     inCopy = false;
     try {
       data = originalData;
       end = (int) (userHeaderPosition + userHeaderSize);
       position = (int) userHeaderPosition;
+      if (protocolVersion >= 7) {
+        baseOffset = position - 1;
+        firstValuePosition = position;
+      }
 
       return readSingleValue();
     } catch (StackOverflowError error) {
@@ -262,6 +268,8 @@ public class Decoder implements SerealHeader {
       data = originalData;
       end = originalSize;
       position = originalPosition;
+      baseOffset = originalBaseOffset;
+      firstValuePosition = originalFirstValuePosition;
       resetTracked();
     }
   }
@@ -329,11 +337,15 @@ public class Decoder implements SerealHeader {
     }
     Object out;
     try {
+      if (protocolVersion >= 7) {
+        position = V7Declarations.rootPosition(data, position, end);
+        firstValuePosition = position;
+      }
       out = readSingleValue();
     } catch (StackOverflowError error) {
       throw new SerealException("StackOverflowError: Reached recursion limit during deserialization");
     }
-    if (hasChecksum && encoding == 0 && position != payloadEnd) {
+    if (hasChecksum && (encoding == 0 || protocolVersion >= 7) && position != end) {
       throw new SerealException(SerealChecksum.PAYLOAD_LENGTH_MISMATCH);
     }
 
@@ -711,6 +723,8 @@ public class Decoder implements SerealHeader {
           out = new Float128(Arrays.copyOfRange(data, position, position + 16));
           position += 16;
           break;
+        case SRL_HDR_LONG_DOUBLE:
+          throw new SerealException(V7Declarations.UNSUPPORTED_LONG_DOUBLE);
         case SRL_HDR_NEG_VARINT:
           checkMinVersion(6, "NEG_VARINT tag requires protocol version 6");
           out = readNegVarint();
@@ -887,6 +901,9 @@ public class Decoder implements SerealHeader {
     checkNoEOD();
     int id = data[position++] & 0xff;
     switch (id) {
+      case SRL_EXT_DECLARE:
+        checkMinVersion(7, "DECLARE tag requires protocol version 7");
+        throw new SerealException(V7Declarations.MISPLACED);
       case SRL_EXT_UNDEF_DEADLY:
         if ("die".equals(undefDeadlyPolicy)) {
           throw new SerealException("Encountered UNDEF_DEADLY extended tag");
@@ -1003,7 +1020,7 @@ public class Decoder implements SerealHeader {
   private int copyTarget(int tag) throws SerealException {
     long offset = read_varint();
     long target = baseOffset + offset;
-    if (offset < 1 || target < 0 || target >= tag) {
+    if (offset < 1 || target < firstValuePosition || target >= tag) {
       throw new SerealException("COPY target " + offset + " at byte " + tag + " must precede its own tag");
     }
     return (int) target;
@@ -1165,6 +1182,7 @@ public class Decoder implements SerealHeader {
     data = null;
     protocolVersion = encoding = -1;
     baseOffset = Integer.MAX_VALUE;
+    firstValuePosition = 0;
     userHeaderPosition = userHeaderSize = -1;
     hasChecksum = false;
     payloadStart = payloadEnd = -1;

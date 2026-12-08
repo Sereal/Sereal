@@ -3,8 +3,8 @@ package com.booking.sereal;
 import java.util.Arrays;
 
 /**
- * The 16 raw bytes of a Perl quadmath {@code __float128} (Sereal FLOAT_128 tag, protocol version
- * 5+). Java has no 128-bit float type, so the value is carried uninterpreted.
+ * The 16 wire bytes of an IEEE binary128 value (Sereal FLOAT_128 tag, protocol version 5 or later).
+ * Protocol version 7 requires little-endian bytes. Java carries the bytes without converting them.
  */
 public final class Float128 {
   private final byte[] bytes;

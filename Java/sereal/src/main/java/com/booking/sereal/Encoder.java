@@ -110,6 +110,7 @@ public class Encoder {
     checksumKey = checksumType < 0 ? null : keys[checksumType].clone();
 
     switch (protocolVersion) {
+      case 7:
       case 6:
       case 5:
         // same body encodings as protocol version 4

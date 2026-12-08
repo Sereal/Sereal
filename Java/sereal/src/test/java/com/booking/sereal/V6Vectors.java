@@ -117,7 +117,7 @@ public final class V6Vectors {
   public static final String VSTRING_V127_AS_UTF8 = "3df3726c06003e270476313237";
   public static final String EXTEND_V5 = "3df3726c05003e260676312e322e33";
   public static final String CHECKSUM_ON_V5 = "3df3726c85000210787878787878787878787878787878780107";
-  public static final String VERSION_7 = "3df3726c0700";
+  public static final String VERSION_8 = "3df3726c0800";
   public static final String PLAIN_V6_7 = "3df3726c060007";
   public static final String PLAIN_V5_7 = "3df3726c050007";
 }

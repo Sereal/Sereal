@@ -101,13 +101,14 @@ public class TokenDecoder {
   private int protocolVersion = -1;
   private int encoding = -1;
   private int baseOffset = Integer.MAX_VALUE;
+  private int firstValuePosition;
   private int userHeaderPosition = -1;
   private int userHeaderSize = -1;
   // checksum envelope (protocol version 6): the body lives in [payloadStart, payloadEnd)
   private boolean hasChecksum;
   private int payloadStart = -1;
   private int payloadEnd = -1;
-  // true while iterating over an uncompressed checksummed body, which must end at payloadEnd
+  // The root token must consume the entire decoded body when this is set.
   private boolean checkPayloadEnd;
   private Inflater inflater;
   private byte[] bigintBuffer;
@@ -183,7 +184,7 @@ public class TokenDecoder {
     if (magic != SerealHeader.MAGIC && magic != SerealHeader.MAGIC_V3) {
       throw new SerealException(
         String.format("Invalid Sereal header (%08x): doesn't match magic", magic));
-    } else if (protocolVersion < 1 || protocolVersion > 6) {
+    } else if (protocolVersion < 1 || protocolVersion > SerealHeader.MAX_PROTOCOL_VERSION) {
       throw new SerealException(
           String.format("Invalid Sereal header: unsupported protocol version %d", protocolVersion));
     } else if (magic == SerealHeader.MAGIC && protocolVersion > 2) {
@@ -266,6 +267,7 @@ public class TokenDecoder {
 
     // because offsets start at 1
     baseOffset = position - 1;
+    firstValuePosition = protocolVersion >= 7 ? position : 0;
 
     currentContext = new Context(null, CONTEXT_ROOT, 1);
     copyDepth = 0;
@@ -338,13 +340,18 @@ public class TokenDecoder {
     data = bodyData;
     position = bodyPosition;
     end = bodySize;
-    checkPayloadEnd = hasChecksum && encoding == 0;
+    checkPayloadEnd = hasChecksum && (encoding == 0 || protocolVersion >= 7);
 
     if (protocolVersion == 1) {
       baseOffset = 0;
     } else {
       // because offsets start at 1
       baseOffset = position - 1;
+    }
+
+    if (protocolVersion >= 7) {
+      position = V7Declarations.rootPosition(data, position, end);
+      firstValuePosition = position;
     }
 
     currentContext = new Context(null, CONTEXT_ROOT, 1);
@@ -488,6 +495,9 @@ public class TokenDecoder {
     checkNoEOD();
     int id = data[position++] & 0xff;
     switch (id) {
+      case SerealHeader.SRL_EXT_DECLARE:
+        checkMinVersion(7, "DECLARE tag requires protocol version 7");
+        throw new SerealException(V7Declarations.MISPLACED);
       case SerealHeader.SRL_EXT_UNDEF_DEADLY:
         if ("die".equals(undefDeadlyPolicy)) {
           throw new SerealException("Encountered UNDEF_DEADLY extended tag");
@@ -596,7 +606,7 @@ public class TokenDecoder {
       currentContext = popped.outer;
       switch (popped.type) {
         case CONTEXT_ROOT:
-          if (checkPayloadEnd && position != payloadEnd) {
+          if (checkPayloadEnd && position != end) {
             // undo the pop, so the error is reported again on a retry
             currentContext = popped;
             throw new SerealException(SerealChecksum.PAYLOAD_LENGTH_MISMATCH);
@@ -720,6 +730,8 @@ public class TokenDecoder {
           binarySliceEnd = position + 16;
           position += 16;
           return (currentToken = SerealToken.FLOAT128);
+        case SerealHeader.SRL_HDR_LONG_DOUBLE:
+          throw new SerealException(V7Declarations.UNSUPPORTED_LONG_DOUBLE);
         case SerealHeader.SRL_HDR_NEG_VARINT:
           checkMinVersion(6, "NEG_VARINT tag requires protocol version 6");
           longValue = readNegVarint();
@@ -797,7 +809,7 @@ public class TokenDecoder {
    */
   public void startSubDecode(int offset) throws SerealException {
     long target = (long) offset + baseOffset;
-    if (offset < 1 || target < 0 || target >= end) {
+    if (offset < 1 || target < firstValuePosition || target >= end) {
       throw new SerealException("Sub-decode offset " + offset + " is outside the document");
     }
     currentContext = new Context(currentContext, CONTEXT_SUBDECODE, 1, position);
@@ -1038,7 +1050,7 @@ public class TokenDecoder {
   private int readBackreference(int tag) throws SerealException {
     long offset = readVarint();
     long target = baseOffset + offset;
-    if (offset < 1 || target < 0 || target >= tag) {
+    if (offset < 1 || target < firstValuePosition || target >= tag) {
       throw new SerealException("Backreference " + offset + " at byte " + tag + " must precede its own tag");
     }
     return (int) offset;
@@ -1132,6 +1144,7 @@ public class TokenDecoder {
     data = bodyData = null;
     protocolVersion = encoding = -1;
     baseOffset = Integer.MAX_VALUE;
+    firstValuePosition = 0;
     userHeaderPosition = userHeaderSize = -1;
     hasChecksum = checkPayloadEnd = false;
     payloadStart = payloadEnd = -1;
