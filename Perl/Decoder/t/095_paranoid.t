@@ -117,20 +117,24 @@ isa_ok(
     'explicit refuse_objects setting takes precedence'
 );
 
+sub paranoid_limit_ok {
+    my ( $err, $name ) = @_;
+    return like( $err, qr/Reached recursion limit \(2048\)/, $name )
+        if $^O ne 'MSWin32';
+
+    # Windows lowers the default to what the thread's stack can hold.
+    my ($limit) = $err =~ /Reached recursion limit \((\d+)\)/;
+    ok( $limit && $limit <= 2048, $name ) or diag($err);
+}
+
 my $deep = $prefix . ( "\x28\x2b\x01" x 1025 ) . "\x01";
 $decoder = paranoid_decoder( {} );
 eval { $decoder->decode($deep) };
-like(
-    $@, qr/Reached recursion limit \(2048\)/,
-    'paranoid uses the tighter recursion limit'
-);
+paranoid_limit_ok( $@, 'paranoid uses the tighter recursion limit' );
 
 $decoder = paranoid_decoder( { max_recursion_depth => undef } );
 eval { $decoder->decode($deep) };
-like(
-    $@, qr/Reached recursion limit \(2048\)/,
-    'undefined recursion limit retains paranoid default'
-);
+paranoid_limit_ok( $@, 'undefined recursion limit retains paranoid default' );
 
 $decoder = paranoid_decoder( { max_recursion_depth => 10000 } );
 eval { $decoder->decode($deep) };

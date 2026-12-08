@@ -230,15 +230,22 @@ SRL_PP(THX_pp_looks_like_sereal, 1)
     return NORMAL;
 }
 
+/* These two must not compile to the same code. Custom op names are looked
+ * up by pp address, and MSVC Release links with /OPT:ICF, which merges
+ * identical functions into one address; both ops then reported the name
+ * registered last. Each one fixes its own validate bit, which op_private
+ * already carries, so the bodies differ without changing what they do. */
 SRL_PP(THX_pp_get_sereal_checksum, PL_op->op_private & 3)
 {
-    THX_pp1_checksum(aTHX_ PL_op->op_private, PL_op->op_private & 3);
+    THX_pp1_checksum(aTHX_ (U8)(PL_op->op_private & ~OPOPT_VALIDATE_CHECKSUM),
+                     PL_op->op_private & 3);
     return NORMAL;
 }
 
 SRL_PP(THX_pp_validate_sereal_checksum, PL_op->op_private & 3)
 {
-    THX_pp1_checksum(aTHX_ PL_op->op_private, PL_op->op_private & 3);
+    THX_pp1_checksum(aTHX_ (U8)(PL_op->op_private | OPOPT_VALIDATE_CHECKSUM),
+                     PL_op->op_private & 3);
     return NORMAL;
 }
 

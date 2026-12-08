@@ -181,4 +181,105 @@ srl_handle_unknown_option_keys(pTHX_ AV *keys, SV *policy_value,
 # define OpLASTSIB_set(op, parent) ((op)->op_sibling = NULL)
 #endif
 
+
+/* Scale a default recursion limit to the stack of the calling thread.
+ *
+ * The encoder and decoder recurse once or more per nesting level, so a
+ * depth limit only prevents a crash when the stack can hold that many
+ * levels. Elsewhere the default stack (8 MB on Linux and macOS) holds the
+ * default limits, but a stock Windows perl.exe reserves 1 MB, which an
+ * MSVC Debug build exhausts after one to two thousand levels.
+ *
+ * On Windows, cap the limit at what the stack left below the caller can
+ * hold, assuming SRL_STACK_BYTES_PER_LEVEL bytes per level and keeping
+ * SRL_STACK_RESERVE bytes for callbacks and the system. Measuring what is
+ * left, rather than the whole stack, also covers an encoder or decoder
+ * used from a FREEZE or THAW hook deep inside another one. Only defaults
+ * go through here: an explicit max_recursion_depth is the caller's to
+ * size.
+ *
+ * The limit is recomputed on each encode or decode call from the current
+ * stack position. The bottom of the stack comes from VirtualQuery, which
+ * is a system call, so it is cached with the top of the stack it belongs
+ * to, and looked up again when a call runs on a different stack. */
+/* The worst case measured with MSVC 19.44 was 944 bytes per level, for the
+ * encoder on hashes with sort_keys in an unoptimized (-Od) threaded build;
+ * optimized builds used 544 or less. 1280 leaves about 35% over the worst
+ * case, and also covers compilers that were not measured. */
+#ifndef SRL_STACK_BYTES_PER_LEVEL
+#   define SRL_STACK_BYTES_PER_LEVEL 1280
+#endif
+#ifndef SRL_STACK_RESERVE
+#   define SRL_STACK_RESERVE (128 * 1024)
+#endif
+#define SRL_STACK_MIN_DEPTH 64
+/* Measured on Windows Server 2022 with a 256 KB thread stack: about 13 KB
+ * at the end is unusable, and a croak at the deepest level needs about
+ * 4 KB more. 32 KB leaves room over both. */
+#ifndef SRL_STACK_END_MARGIN
+#   define SRL_STACK_END_MARGIN (32 * 1024)
+#endif
+
+#if defined(_WIN32) && !defined(__CYGWIN__)
+/* perl.h has included <windows.h> through win32.h */
+
+/* Set *limit from default_depth for the stack below the caller, unless
+ * default_depth is 0 (an explicit limit). stack[0] and stack[1] cache the
+ * bottom and top of the stack the last call ran on. The top is checked as
+ * well as the bottom because an embedder could reuse an object on another
+ * thread, whose stack may lie above the old one: the old bottom would then
+ * pass the range check and overstate the room. */
+static void
+srl_refresh_stack_limit(UV default_depth, void **stack, UV *limit)
+{
+    NT_TIB *tib;
+    char *here = (char *)&tib;
+    char *top, *bottom;
+    UV room, fits;
+
+    if (!default_depth)
+        return;
+    *limit = default_depth;
+    tib = (NT_TIB *)NtCurrentTeb();
+    if (!tib)
+        return;
+    top = (char *)tib->StackBase;
+    bottom = (char *)stack[0];
+    if (!bottom || (char *)stack[1] != top || here <= bottom || here >= top) {
+        /* The reservation's allocation base is the bottom of the stack,
+         * however much of it is committed so far. */
+        MEMORY_BASIC_INFORMATION mbi;
+        if (!VirtualQuery((LPCVOID)here, &mbi, sizeof(mbi)))
+            return;
+        bottom = (char *)mbi.AllocationBase;
+        if (here <= bottom || here >= top)
+            return;
+        stack[0] = bottom;
+        stack[1] = top;
+    }
+    room = (UV)(here - bottom);
+    fits = room > SRL_STACK_RESERVE
+         ? (room - SRL_STACK_RESERVE) / SRL_STACK_BYTES_PER_LEVEL
+         : 0;
+    /* The floor may use the reserve, but not its last SRL_STACK_END_MARGIN
+     * bytes: the guard page and stack guarantee at the end of a Windows
+     * stack are not usable, and a croak at the deepest level needs a few
+     * KB more to unwind. The result is never below 1, because the encoder
+     * reads a limit of 0 as no limit at all. */
+    if (fits < SRL_STACK_MIN_DEPTH) {
+        fits = room > SRL_STACK_END_MARGIN
+             ? (room - SRL_STACK_END_MARGIN) / SRL_STACK_BYTES_PER_LEVEL
+             : 0;
+        if (fits > SRL_STACK_MIN_DEPTH)
+            fits = SRL_STACK_MIN_DEPTH;
+        if (fits < 1)
+            fits = 1;
+    }
+    if (fits < default_depth)
+        *limit = fits;
+}
+#else
+#define srl_refresh_stack_limit(default_depth, stack, limit) ((void)0)
+#endif
+
 #endif

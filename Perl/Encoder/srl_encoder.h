@@ -47,6 +47,8 @@ typedef struct {
     U32 flags;                /* flag-like options: See SRL_F_* defines */
     U32 protocol_version;     /* The version of the Sereal protocol to emit. */
     UV max_recursion_depth;   /* Configurable limit on the number of recursive calls we're willing to make */
+    UV default_recursion_depth; /* default the limit derives from, 0 if set explicitly */
+    void *recursion_stack[2]; /* cached stack bottom and top, for the limit */
 
     UV recursion_depth;       /* current Perl-ref recursion depth */
     ptable_ptr ref_seenhash;  /* ptr table for avoiding circular refs */
