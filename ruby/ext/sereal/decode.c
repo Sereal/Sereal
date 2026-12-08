@@ -434,9 +434,11 @@ static VALUE s_read_copy(sereal_t *s, u8 tag) {
          * little memory. */
         VALUE key = UINT2NUM(target_pos);
         if (s->copy == Qnil) {
-            /* register first, as for the tracker */
+            /* as for the tracker in s_init_tracker */
+            VALUE copy = rb_hash_new();
+            s->copy = copy;
             rb_gc_register_address(&s->copy);
-            s->copy = rb_hash_new();
+            RB_GC_GUARD(copy);
         }
         VALUE cached = rb_hash_lookup2(s->copy,key,Qundef);
         if (cached == Qundef) {
