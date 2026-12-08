@@ -270,14 +270,16 @@ static void s_append_regexp(sereal_t *s, VALUE object) {
 #endif
     s_append_string(s,pattern);
 
+    /* Ruby's ^ and $ always match at line breaks, which is Perl's m, and
+     * Ruby's MULTILINE (dot matches newline) is Perl's s. */
     int flags = rb_reg_options(object);
-    VALUE f = rb_str_new("",0);
+    VALUE f = rb_str_new("m",1);
+    if (flags & MULTILINE)
+        rb_str_cat(f,"s",1);
     if (flags & IGNORECASE)
         rb_str_cat(f,"i",1);
     if (flags & EXTENDED)
         rb_str_cat(f,"x",1);
-    if (flags & MULTILINE)
-        rb_str_cat(f,"m",1);
     s_append_string(s,f);
 }
 

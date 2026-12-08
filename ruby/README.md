@@ -44,9 +44,22 @@ Zero rejects nonempty compressed bodies. Pass `max_uncompressed_size: nil`
 to allow the full 32-bit body size range. Raw packets are outside this limit.
 
 The decoder rounds `FLOAT_128` to a Ruby `Float`, treats `WEAKEN` as an
-ordinary reference, and rejects v7 native `LONG_DOUBLE`.
-Ruby's regexp engine may reject Perl-only syntax. Cycles through Perl
-scalar references or blessed scalar values can fail to decode.
+ordinary reference, and rejects v7 native `LONG_DOUBLE`. Cycles through
+Perl scalar references or blessed scalar values can fail to decode.
+
+Perl regular expressions decode to plain Ruby `Regexp` objects using
+Ruby's matching rules. Perl `s` becomes Ruby `m`, and the encoder writes
+Ruby `m` as Perl `s`. Ruby's `^` and `$` always match at line breaks, so
+the encoder also writes Perl `m` on every regexp. Incoming Perl patterns
+without `m` still use Ruby's line anchors.
+
+The decoder uses inline `(?u)` or `(?a)` for Perl's character-class
+modes, with the same ASCII mode for both `a` and `aa`. Case folding can
+differ between engines. Perl `n` turns unnamed groups into `(?:...)`.
+Ruby rejects a numbered backreference in a pattern with named groups.
+Perl `l`, `d` and `p` use Ruby's defaults. Perl `xx` becomes Ruby `x`,
+so blanks inside a bracket class stay literal. Unknown modifiers raise
+`TypeError`, and patterns Ruby cannot compile raise `RegexpError`.
 
 Use the v7 writer for Perl interoperability. It writes little-endian floats
 and accepts string or symbol hash keys. Ruby binary strings (`ASCII-8BIT`,
