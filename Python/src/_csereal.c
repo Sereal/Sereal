@@ -29,6 +29,7 @@
  * stays as optional as it is there. */
 #include "csnappy.h"
 #include "srl_siphash.h"
+#include "srl_encoder.h"
 
 #define SRL_MAX_RECURSION_DEPTH 200
 
@@ -1587,12 +1588,19 @@ static PyMethodDef csereal_methods[] = {
     {"setup", csereal_setup, METH_VARARGS,
      "Registers the decoder module and the classes and helpers the C\n"
      "decoder builds values with."},
+    {"encode", (PyCFunction)(void (*)(void))csereal_encode, METH_FASTCALL,
+     "encode(encoder, value, header_data=None) -> bytes\n\n"
+     "Encodes one Sereal document using the options of the SrlEncoder\n"
+     "instance passed as encoder."},
+    {"setup_encoder", csereal_setup_encoder, METH_VARARGS,
+     "Registers the classes and helpers the C encoder writes values with."},
     {NULL, NULL, 0, NULL}
 };
 
 static struct PyModuleDef csereal_module = {
     PyModuleDef_HEAD_INIT, "sereal._csereal",
-    "Native Sereal decoder used by sereal.decoder.SrlDecoder.",
+    "Native Sereal decoder and encoder used by sereal.decoder.SrlDecoder\n"
+    "and sereal.encoder.SrlEncoder.",
     -1, csereal_methods
 };
 
@@ -1627,6 +1635,8 @@ PyInit__csereal(void)
     INTERN(s_stdlib_zstd, "_stdlib_zstd");
     INTERN(s_zstandard, "_zstandard");
 #undef INTERN
+    if (csereal_encoder_init() < 0)
+        goto fail;
     return m;
 fail:
     Py_DECREF(m);

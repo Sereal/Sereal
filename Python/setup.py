@@ -1,13 +1,13 @@
 """Build script for the Sereal Python port.
 
 The C extension sereal._csereal is optional: when it cannot be built the
-package still installs and SrlDecoder uses the pure Python decoder.
+package still installs and SrlDecoder and SrlEncoder use pure Python.
 Build it in place for the test suite with
 
     python3 setup.py build_ext --inplace
 
 Snappy support is bundled. zlib and zstd use the same Python bindings as
-the pure Python decoder, so the extension needs no codec libraries.
+pure Python, so the extension needs no codec libraries.
 """
 import os
 
@@ -20,10 +20,13 @@ def native_extension():
         'sereal._csereal',
         sources=[
             os.path.join('src', '_csereal.c'),
+            os.path.join('src', 'srl_encoder.c'),
+            os.path.join(snappy, 'csnappy_compress.c'),
             os.path.join(snappy, 'csnappy_decompress.c'),
         ],
         depends=[
             os.path.join('src', 'srl_siphash.h'),
+            os.path.join('src', 'srl_encoder.h'),
             os.path.join(snappy, 'csnappy.h'),
             os.path.join(snappy, 'csnappy_compat.h'),
             os.path.join(snappy, 'csnappy_internal.h'),

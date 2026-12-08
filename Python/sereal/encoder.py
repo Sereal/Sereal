@@ -1,3 +1,4 @@
+import os
 import re
 import struct
 import zlib
@@ -8,13 +9,26 @@ from sereal.decoder import (Float128, PerlObject, PerlReference, PerlRegexp, VSt
                             _validate_modifiers, _vstring_components, _zstandard)
 from sereal.exception import SrlError
 
+# The native encoder is optional, like the native decoder: SrlEncoder uses
+# it when the extension is importable, unless SEREAL_PURE_PYTHON is set to
+# a non-empty value other than 0 or an encoder is constructed with
+# pure_python=True.
+if os.environ.get('SEREAL_PURE_PYTHON', '') not in ('', '0'):
+    _csereal = None
+else:
+    try:
+        from sereal import _csereal
+    except ImportError:
+        _csereal = None
+    if _csereal is not None and not hasattr(_csereal, 'setup_encoder'):
+        _csereal = None  # an extension built before the encoder existed
 
 _ENCODINGS = {'raw': 0, 'snappy': 2, 'zlib': 3, 'zstd': 4}
 
 
 class SrlEncoder(object):
     def __init__(self, protocol_version=7, compression='raw', *, checksum_key=None, checksum_type=2,
-                 checksum_policy='die'):
+                 checksum_policy='die', pure_python=False):
         if type(protocol_version) is not int or not 1 <= protocol_version <= 7:
             raise ValueError('protocol_version must be an integer from 1 to 7')
         if compression not in _ENCODINGS:
@@ -33,8 +47,19 @@ class SrlEncoder(object):
         self.compression = compression
         self.checksum_key = checksum_key
         self.checksum_type = checksum_type
+        self._native = None if pure_python or _csereal is None else _csereal.encode
+
+    @property
+    def uses_native(self):
+        """True when this encoder uses the C extension."""
+        return self._native is not None
 
     def encode(self, value, header_data=None):
+        if self._native is not None:
+            return self._native(self, value, header_data)
+        return self._encode(value, header_data)
+
+    def _encode(self, value, header_data=None):
         magic = b'=srl' if self.protocol_version < 3 else b'=\xf3rl'
         version_and_type = (_ENCODINGS[self.compression] << 4) | self.protocol_version
         if self.checksum_key is not None:
@@ -298,3 +323,9 @@ class _BodyEncoder(object):
         else:
             for item in value:
                 self.write(item, depth + 1)
+
+
+if _csereal is not None:
+    _csereal.setup_encoder(SrlError, PerlObject, PerlReference, Float128, VString, PerlRegexp, re.Pattern,
+                           SrlEncoder._encode, _float128_bytes, _vstring_bytes, _regexp_parts,
+                           _zlib_compress, _zstd_compress)
