@@ -170,6 +170,9 @@ static char encoded_test[] = {
     ASSERT_REJECTS("=srl\x22\x00\x07\xf0\xff\xff\xff\x0f\x04" "a", @"a snappy stream with a huge declared length");
     // malformed snappy length header
     ASSERT_REJECTS("=srl\x22\x00\x06\xff\xff\xff\xff\xff\xff", @"a malformed snappy header");
+    // literal "\x64\x00", then a copy with one of its two offset bytes; the
+    // missing byte must not come from csnappy's scratch buffer
+    ASSERT_REJECTS("=srl\x22\x00\x06\x05\x04\x64\x00\x0a\x01", @"a snappy copy with a truncated offset");
 }
 
 - (void)testHugeCounts
@@ -549,6 +552,38 @@ static NSData *hex(const char *string)
     STAssertEqualObjects(data, [NSData dataWithBytes:expected length:sizeof expected - 1], @"unexpected encoding %@", data);
 }
 
+- (void)testPerlFrozenObjects
+{
+    // [Pt->new(x => 5), Pt->new(x => 6)] from Perl with freeze_callbacks, where
+    // Pt's FREEZE returns ($self->{x}, "y"): OBJECT_FREEZE, then OBJECTV_FREEZE
+    const char packet[] = "=\xf3rl\x03\x00\x42\x32\x62" "Pt" "\x28\x2b\x02\x05\x61" "y"
+        "\x33\x03\x28\x2b\x02\x06\x61" "y";
+    SrlDecoder *decoder = [[SrlDecoder alloc] init];
+    decoder.binaryStrings = YES;
+    NSError *err = nil;
+    NSArray *objs = [decoder decode:[NSData dataWithBytes:packet length:sizeof packet - 1] error:&err];
+    STAssertNil(err, @"Perl frozen objects refused: %@", err);
+    STAssertTrue([objs count] == 2, @"expected two objects, got %@", objs);
+    for (NSUInteger i = 0; i < [objs count]; i++) {
+        SrlObject *obj = [objs objectAtIndex:i];
+        STAssertTrue([obj isKindOfClass:[SrlObject class]] && obj.frozen, @"object %lu is not a frozen SrlObject: %@", (unsigned long)i, obj);
+        STAssertEqualObjects(obj.className, @"Pt", @"wrong class name");
+        NSArray *values = obj.objData;
+        STAssertTrue([values count] == 2 && [[values objectAtIndex:0] intValue] == (int)(5 + i), @"wrong FREEZE values %@", values);
+    }
+    // written back as frozen objects, so the writer's THAW can rebuild them
+    SrlEncoder *encoder = [[SrlEncoder alloc] init];
+    encoder.binaryStrings = YES;
+    NSData *encoded = [encoder encode:objs];
+    NSData *args = hex("282b0205");
+    STAssertTrue([encoded rangeOfData:args options:0 range:NSMakeRange(0, encoded.length)].location != NSNotFound,
+                 @"FREEZE arguments should use REFN followed by ARRAY: %@", encoded);
+    NSArray *again = [decoder decode:encoded error:&err];
+    STAssertNil(err, @"re-encoded frozen objects refused: %@", err);
+    STAssertTrue([[again objectAtIndex:1] isKindOfClass:[SrlObject class]] && ((SrlObject *)[again objectAtIndex:1]).frozen,
+                 @"frozen flag lost in a round trip: %@", again);
+}
+
 - (void)testUncompressedSizeLimit
 {
     NSData *data = fixture(@"snappy_v7");
@@ -623,6 +658,19 @@ static NSData *hex(const char *string)
     STAssertTrue([[dict2 objectForKey:@"c"] isEqual:@"kakka"], @"'c' is not what expected in the second dictionary");
 }
 
+- (void)testFacadeOptionsReadBack
+{
+    // binaryStrings had a setter but no getter, so it, and perlCompatible
+    // which reads it, always read back as NO
+    Sereal *sereal = [[Sereal alloc] init];
+    sereal.perlCompatible = YES;
+    STAssertTrue(sereal.binaryStrings, @"binaryStrings does not read back");
+    STAssertTrue(sereal.perlCompatible, @"perlCompatible does not read back");
+    STAssertTrue(sereal.decoder.binaryStrings && sereal.encoder.binaryStrings, @"binaryStrings not passed on");
+    sereal.binaryStrings = NO;
+    STAssertFalse(sereal.perlCompatible, @"perlCompatible ignores binaryStrings");
+}
+
 - (void)testRoundTrip
 {
     NSDate *date = [NSDate date];
@@ -649,7 +697,6 @@ static NSData *hex(const char *string)
     NSData *data = [dict encodeSrl];//[sereal encode:dict];
     
     id obj = [data decodeSrl];//[sereal decode:data];
-    NSLog(@"%@", obj);
 
     STAssertTrue([obj isKindOfClass:[NSDictionary class]], @"Didn't get back a dictionary");
     STAssertTrue([obj count] == [dict count], @"Didn't get the same amount of items in the decoded dictionary");

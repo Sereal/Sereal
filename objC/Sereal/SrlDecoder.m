@@ -272,6 +272,32 @@ static inline void fill_dictionary(NSMutableDictionary *dict, int items, srl_dec
     }
 }
 
+// A frozen object is either one this port wrote, an NSArchiver archive of an
+// object Sereal cannot represent, or one a FREEZE method wrote, such as
+// Perl's, whose data is the array of values FREEZE returned. Unarchive the
+// first; keep anything else as a frozen SrlObject that encodes back as it came.
+static id decode_frozen(srl_decoder_t *dec, NSString *className, id object)
+{
+    if ([object isKindOfClass:[NSData class]]) {
+        id unarchived = nil;
+        @try {
+            // NSArchiver's format is what the encoder writes for objects
+            // Sereal cannot represent; Apple deprecated it in macOS 10.13
+            // but keyed archives would not read existing documents.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            unarchived = [NSUnarchiver unarchiveObjectWithData:object];
+#pragma clang diagnostic pop
+        }
+        @catch (NSException *exception) {
+            unarchived = nil;
+        }
+        if (unarchived)
+            return unarchived;
+    }
+    return [SrlObject srlObject:className data:object frozen:YES];
+}
+
 static void create_decoders_lookup()
 {
     memset(decoders, 0, sizeof(decoders));
@@ -418,21 +444,7 @@ static void create_decoders_lookup()
     decoders[SRL_HDR_OBJECT_FREEZE] = ^id (srl_decoder_t *dec) {
         NSString *className = srl_decode(dec);
         id object = srl_decode(dec);
-        if ([object isKindOfClass:[NSData class]]) {
-            id unarchivedObject = nil;
-            @try {
-                unarchivedObject = [NSUnarchiver unarchiveObjectWithData:object];
-            }
-            @catch (NSException *exception) {
-                NSLog(@"Can't unarchive data for object of type: %@", className);
-            }
-            @finally {
-                return unarchivedObject;
-            }
-            
-        }
-        // TODO - Error Messages
-        return NULL;
+        return decode_frozen(dec, className, object);
     };
     
     decoders[SRL_HDR_OBJECTV_FREEZE] = ^id (srl_decoder_t *dec) {
@@ -443,21 +455,7 @@ static void create_decoders_lookup()
         srl_decoder_t copy_dec = COPY_DECODER(dec, offset, tag);
         NSString *className = srl_decode(&copy_dec);
         id object = srl_decode(dec);
-        if ([object isKindOfClass:[NSData class]]) {
-            id unarchivedObject = nil;
-            @try {
-                unarchivedObject = [NSUnarchiver unarchiveObjectWithData:object];
-            }
-            @catch (NSException *exception) {
-                NSLog(@"Can't unarchive data for object of type: %@", className);
-            }
-            @finally {
-                return unarchivedObject;
-            }
-            
-        }
-        // TODO - Error Messages
-        return NULL;
+        return decode_frozen(dec, className, object);
     };
     
     decoders[SRL_HDR_OBJECT] = ^id (srl_decoder_t *dec) {
