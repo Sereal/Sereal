@@ -17,6 +17,8 @@ from the the Encoder and Decoder changelogs:
 ****************************************************************
 
 7.011
+    * Decoder: the two checksum ops keep their own names in MSVC Release
+      builds.
     * Copyright notices name Yves Orton alongside Steffen Mueller, with the
       years each has worked on Sereal.
     * Decoder: reject Snappy bodies that end inside a copy offset.
