@@ -797,10 +797,16 @@ func TestUnmarshalHeaderError(t *testing.T) {
 	}
 }
 
+// TestPrepareFreezeRoundtrip checks the round trip in memory. With
+// WRITE_FREEZE=1, as "make compat" sets it, it also writes its documents
+// to test_freeze/ for test-compat.pl to read with Perl; a plain go test
+// leaves that directory alone.
 func TestPrepareFreezeRoundtrip(t *testing.T) {
-	_, err := os.Stat("test_freeze")
-	if os.IsNotExist(err) {
-		return
+	writeFiles := os.Getenv("WRITE_FREEZE") == "1"
+	if writeFiles {
+		if err := os.MkdirAll("test_freeze", 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	now := time.Now()
@@ -872,9 +878,11 @@ func TestPrepareFreezeRoundtrip(t *testing.T) {
 				continue
 			}
 
-			err = ioutil.WriteFile("test_freeze/"+name+"-go.out", x, 0600)
-			if err != nil {
-				t.Error(err)
+			if writeFiles {
+				err = ioutil.WriteFile("test_freeze/"+name+"-go.out", x, 0600)
+				if err != nil {
+					t.Error(err)
+				}
 			}
 
 			routvar := reflect.New(reflect.TypeOf(v.outvar))
