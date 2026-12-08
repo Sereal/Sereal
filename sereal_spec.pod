@@ -387,12 +387,12 @@ This field may contain an arbitrary set of bytes, either determined
 implicitly by the tag (such as for FLOAT), explicitly in the tag (as in
 SHORT_BINARY) or in a varint following the tag (such as for STRING).
 
-When referring to an offset below, what's meant is a varint encoded
-absolute integer byte position in the document body.
-That is, an offset of 10 refers to the
-tenth byte in the Sereal document body (ie. excluding its header).
-Sereal version 1 used to mandate offsets from the start of the document
-header.
+When referring to an offset below, what's meant in protocol version 2 and later
+is a varint encoded 1-based integer byte position in the document body
+(an offset of 1 refers to the first byte of the body, excluding the header).
+Sereal protocol version 1 instead used 0-based offsets measured from the
+start of the document header (excluding any incremental-Snappy length varint
+in compressed v1 packets).
 
 =head3 Tags
 
@@ -1019,11 +1019,12 @@ See L</"Dealing with undefined values"> for details.
 
 =head2 Protocol Version 2
 
-In Sereal protocol version 2, offsets were changed from being relative to
-the start of the document (including header) to being relative to the start
+In Sereal protocol version 2, offsets were changed from being 0-based
+relative to the start of the document (including header, excluding any
+incremental-Snappy length varint) to being 1-based relative to the start
 of the document body (ie. excluding the document header). This means that
 Sereal document bodies are now self-contained - relocatable within the document.
-Note that the offset is 1-based, which means that to point the first byte
+Note that the v2+ offset is 1-based, which means that to point the first byte
 of the body its value must be 1.
 
 Additionally, protocol version 2 introduced the 8bit bit-field (8bit-BITFIELD)
