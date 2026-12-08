@@ -470,15 +470,74 @@ module Sereal {
                 throw new SerealException("Expecting SHORT_BINARY for modifiers of regexp, got: " + tag);
             }
 
-            // i, m and s mean the same in Perl and JavaScript. JavaScript's \w,
-            // \d and \s are always ASCII, which is Perl's a; a pattern marked u
-            // or l keeps those ASCII rules. d, p and n do not change what
-            // matches. JavaScript has nothing like x or xx, so they are refused.
+            // i, m and s mean the same in Perl and JavaScript. JavaScript's \w
+            // and \d are always ASCII, which is Perl's a; a pattern marked u or
+            // l keeps those ASCII rules. Its \s matches Unicode spaces, so under
+            // a it is narrowed to ASCII. n makes unnamed groups non-capturing.
+            // d and p do not change what matches. JavaScript has nothing like x
+            // or xx, so they are refused.
             if (!/^[imspadlun]*$/.test(flags))
                 throw new SerealException("unsupported regular expression modifiers '" + flags + "'");
             var jsFlags = "";
             "ims".split("").forEach(function (f) { if (flags.indexOf(f) >= 0) jsFlags += f; });
+            if (flags.indexOf("n") >= 0 || flags.indexOf("a") >= 0)
+                regex = Decoder.rewritePerlPattern(regex, flags.indexOf("n") >= 0, flags.indexOf("a") >= 0);
             return new RegExp(regex, jsFlags);
+        }
+
+        // Rewrites a Perl pattern for JavaScript: with noCapture, unnamed
+        // groups become (?:...) as under Perl's n; with asciiSpace, \s and \S
+        // match only the ASCII spaces Perl's a allows. Escapes and bracket
+        // classes are skipped over; inside a class \s becomes the ASCII list,
+        // while \S, which has no such spelling there, is left as it is.
+        static rewritePerlPattern(pattern: string, noCapture: boolean, asciiSpace: boolean): string {
+            var SPACES = "\\t\\n\\v\\f\\r ";
+            var out = "", i = 0, n = pattern.length, inClass = false;
+            while (i < n) {
+                var c = pattern.charAt(i);
+                if (c === "\\") {
+                    var e = pattern.charAt(i + 1);
+                    if (asciiSpace && e === "s")
+                        out += inClass ? SPACES : "[" + SPACES + "]";
+                    else if (asciiSpace && e === "S" && !inClass)
+                        out += "[^" + SPACES + "]";
+                    else
+                        out += pattern.substr(i, 2);
+                    i += 2;
+                    continue;
+                }
+                if (inClass) {
+                    if (c === "[" && pattern.charAt(i + 1) === ":") {
+                        var end = pattern.indexOf(":]", i + 2);
+                        if (end >= 0) {
+                            out += pattern.substring(i, end + 2);
+                            i = end + 2;
+                            continue;
+                        }
+                    }
+                    if (c === "]")
+                        inClass = false;
+                    out += c;
+                    i++;
+                    continue;
+                }
+                if (c === "[") {
+                    inClass = true;
+                    out += c;
+                    i++;
+                    if (pattern.charAt(i) === "^") { out += "^"; i++; }
+                    // Perl reads a leading ] as literal; JavaScript ends the class
+                    if (pattern.charAt(i) === "]") { out += "\\]"; i++; }
+                    continue;
+                }
+                out += c;
+                if (noCapture && c === "(" && i + 1 < n && "?*".indexOf(pattern.charAt(i + 1)) < 0)
+                    out += "?:";
+                else if (noCapture && c === "(" && i + 1 >= n)
+                    out += "?:";
+                i++;
+            }
+            return out;
         }
 
         read_object(): Object {

@@ -368,6 +368,7 @@ declare module Sereal {
         read_neg_varint(): any;
         read_extend(): any;
         read_regex(): RegExp;
+        static rewritePerlPattern(pattern: string, noCapture: boolean, asciiSpace: boolean): string;
         read_object(): Object;
         read_tracked_item(): Object;
         track(pos: number, val: Object): void;

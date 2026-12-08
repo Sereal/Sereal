@@ -356,5 +356,13 @@ ok(Object.prototype.toString.call(unicodeRe) === "[object RegExp]" && unicodeRe.
     "Perl u is accepted");
 rejectsWith(function () { perlDoc("3df3726c03002c665265676578702831636120626178"); },
     /unsupported regular expression modifiers 'x'/, "Perl x is refused");
+// Perl n makes unnamed groups non-capturing, so \1 is the named group:
+// Perl matches "abb" and not "aba".
+var noCapture = perlDoc("3df3726c03002c6652656765787028316e5e286129283f3c783e62295c3124616e");   // qr/^(a)(?<x>b)\1$/n
+ok(noCapture.test("abb") && !noCapture.test("aba"), "Perl n counts groups as Perl does");
+// Perl a keeps \s to ASCII spaces; JavaScript's \s also matches U+00A0.
+var asciiSpace = perlDoc("3df3726c03002c665265676578702831645e5c73246161");   // qr/^\s$/a
+ok(asciiSpace.test(" ") && asciiSpace.test("\u000b") && !asciiSpace.test("\u00a0"), "Perl a keeps \\s ASCII");
+ok(Sereal.Decoder.rewritePerlPattern("[]a](b)", true, false) === "[\\]a](?:b)", "a leading ] stays literal in a class");
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");
