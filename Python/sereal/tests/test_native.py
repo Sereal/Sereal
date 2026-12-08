@@ -8,6 +8,7 @@ import sys
 import tracemalloc
 import unittest
 import zlib
+from unittest import mock
 
 from sereal import decoder as decoder_mod
 from sereal.checksum import prepare_checksum_key
@@ -62,9 +63,9 @@ def outcome(packet, pure, method='decode', **options):
     try:
         return 'ok', shape(getattr(decoder, method)(packet))
     except SrlError as error:
-        message = str(error)
+        message = error.arg
         for codec in ('zlib', 'snappy', 'zstd'):
-            prefix = "'bad {} payload: ".format(codec)
+            prefix = 'bad {} payload: '.format(codec)
             if message.startswith(prefix) and 'exceeds' not in message:
                 message = prefix
         return 'error', message
@@ -215,6 +216,8 @@ class TestNative(unittest.TestCase):
                     continue
                 if codec == 'zstd' and decoder_mod._stdlib_zstd is None and decoder_mod._zstandard is None:
                     continue
+                if codec == 'snappy' and decoder_mod._snappy is None:
+                    continue
                 with self.subTest(version=version, codec=codec):
                     metadata = [value[0], value[0]] if version >= 2 else None
                     packet = SrlEncoder(version, codec).encode([value, value[0]], metadata)
@@ -223,6 +226,17 @@ class TestNative(unittest.TestCase):
                     self.assertEqual(text, value[0])
                     if version >= 2:
                         self.assertEqual(meta, [value[0], value[0]])
+
+    def test_snappy_needs_no_python_binding(self):
+        # ARRAYREF_2 [1, "abc"] as one snappy literal, in an incremental
+        # snappy document
+        body = bytes.fromhex('420163616263')
+        stream = bytes([len(body), (len(body) - 1) << 2]) + body
+        packet = b'=\xf3rl\x24\x00' + bytes([len(stream)]) + stream
+        with mock.patch.object(decoder_mod, '_snappy', None):
+            self.assertEqual(SrlDecoder().decode(packet), [1, 'abc'])
+            with self.assertRaisesRegex(SrlError, 'snappy library not installed'):
+                SrlDecoder(pure_python=True).decode(packet)
 
     def test_cycles_are_collectable(self):
         graph = {'name': 'node'}
