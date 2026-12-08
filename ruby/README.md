@@ -49,13 +49,18 @@ Perl scalar references or blessed scalar values can fail to decode.
 
 Perl blesses every regexp into `Regexp`, so the decoder returns a Perl
 regexp as a plain Ruby `Regexp`, not a `SerealPerlObject`. Regexp
-modifiers keep their Perl meaning. Perl `s` becomes Ruby `m`, and Ruby
-`m` is written as Perl `s`. Ruby's `^` and `$` always match at line
-breaks, as Perl's do under `m`, so Ruby writes `m` on every regexp and
-needs nothing for it when reading. A Perl regexp without `m` still
-matches at line breaks in Ruby. Perl `u` needs no flag. The decoder
-raises a `TypeError` for `a`, `aa`, `l`, `n` and `xx`, which have no
-Ruby equivalent. Ruby's regexp engine may also reject Perl-only syntax.
+modifiers keep their Perl meaning as closely as Ruby allows. Perl `s`
+becomes Ruby `m`, and Ruby `m` is written as Perl `s`. Ruby's `^` and
+`$` always match at line breaks, as Perl's do under `m`, so Ruby writes
+`m` on every regexp and needs nothing for it when reading. A Perl regexp
+without `m` still matches at line breaks in Ruby. Perl `u` and `a`
+choose Unicode or ASCII rules for `\w`, `\d`, `\s` and POSIX classes;
+Ruby defaults to ASCII, so they become an inline `(?u)` or `(?a)` at the
+start of the pattern, which Perl reads back unchanged. Perl `n`, `l`,
+`d` and `p` do not change what a pattern matches and are ignored. Perl
+`xx` becomes `x`, so blanks inside a bracket class stay literal. Any
+other modifier raises a `TypeError`. Ruby's regexp engine may also
+reject Perl-only syntax.
 
 Use the v7 writer for Perl interoperability. It writes little-endian floats
 and accepts string or symbol hash keys. Ruby binary strings (`ASCII-8BIT`,

@@ -240,29 +240,39 @@ static VALUE s_read_regexp(sereal_t *s, u8 tag) {
     VALUE pattern = s_read_next_rb_string_bang(s);
     VALUE modifiers = s_read_next_rb_string_bang(s);
 
-    /* Perl's s (dot matches newline) is Ruby's MULTILINE. Perl's m makes
-     * ^ and $ match at line breaks, which Ruby always does, and Ruby
-     * patterns are already Unicode, so m and u need no flag. The other
-     * modifiers change what a pattern matches and Ruby has no equivalent,
-     * so refuse them rather than match differently. */
+    /* Map Perl's modifiers to what they mean in Ruby, as closely as Ruby
+     * can, and refuse only modifiers Perl itself would not write.
+     * - s (dot matches newline) is Ruby's MULTILINE.
+     * - m makes ^ and $ match at line breaks, which Ruby always does.
+     * - u and a pick Unicode or ASCII rules for \w, \d, \s and POSIX
+     *   classes. Ruby's default is ASCII, so u becomes an inline (?u) and
+     *   a (or aa) an inline (?a); Perl reads both back unchanged.
+     * - n (no capture groups), l (locale), d (default rules) and p
+     *   (preserve) do not change which strings match.
+     * - xx is x that also ignores blanks inside bracket classes; Ruby has
+     *   only x, so a blank in [a b] stays literal. */
     u32 flags = 0;
+    const char *charset = NULL;
     const char *m = RSTRING_PTR(modifiers);
     long len = RSTRING_LEN(modifiers);
     for (long i = 0; i < len; i++) {
         switch (m[i]) {
         case 'i': flags |= IGNORECASE; break;
         case 's': flags |= MULTILINE; break;
-        case 'x':
-            if (i + 1 < len && m[i + 1] == 'x')
-                s_raise(s,rb_eTypeError,"Perl regexp modifier xx has no Ruby equivalent");
-            flags |= EXTENDED;
-            break;
-        case 'm': case 'u': break;
+        case 'x': flags |= EXTENDED; break;
+        case 'u': charset = "(?u)"; break;
+        case 'a': charset = "(?a)"; break;
+        case 'm': case 'n': case 'l': case 'd': case 'p': break;
         default:
             if (m[i] >= 0x20 && m[i] < 0x7f)
-                s_raise(s,rb_eTypeError,"Perl regexp modifier %c has no Ruby equivalent",m[i]);
+                s_raise(s,rb_eTypeError,"unknown Perl regexp modifier %c",m[i]);
             s_raise(s,rb_eTypeError,"invalid regexp modifier byte 0x%02x",(u8) m[i]);
         }
+    }
+    if (charset) {
+        VALUE prefixed = rb_enc_str_new(charset,4,rb_enc_get(pattern));
+        rb_str_append(prefixed,pattern);
+        pattern = prefixed;
     }
 
 #ifdef RUBINIUS

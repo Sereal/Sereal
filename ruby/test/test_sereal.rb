@@ -354,11 +354,18 @@ class TestSereal < Test::Unit::TestCase
     assert_equal(/a.b/m, perl['s'])
     assert_match(perl['s'], "a\nb")
     assert_equal(/a/mix, perl['msix'])
-    assert_equal(Regexp.new("\u263a"), perl['u'])
-    # Modifiers Ruby cannot express are refused, not dropped.
-    %w[a n xx].each do |modifier|
-      assert_kind_of(TypeError, perl[modifier], modifier)
-      assert_match(/has no Ruby equivalent/, perl[modifier].message)
+    # Perl u is Unicode rules for \w and friends; Ruby defaults to ASCII.
+    assert_equal(Regexp.new("(?u)☺"), perl['u'])
+    # Perl a: ASCII rules, so \w does not match an accented letter.
+    assert_equal(Regexp.new('(?a)\w'), perl['a'])
+    assert_no_match(perl['a'], "é")
+    # n and xx have no exact Ruby equivalent; they match the same strings
+    # (xx apart from blanks inside bracket classes).
+    assert_equal(/(a)/, perl['n'])
+    assert_equal(/[a b]/x, perl['xx'])
+    # A modifier Perl never writes is refused.
+    assert_raise_message(/unknown Perl regexp modifier z/) do
+      Sereal.decode(['3df3726c0300316161617a'].pack('H*'))
     end
   end
 
