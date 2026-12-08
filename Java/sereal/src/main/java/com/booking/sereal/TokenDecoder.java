@@ -198,9 +198,7 @@ public class TokenDecoder {
     if (hasChecksum && protocolVersion < 6) {
       throw new SerealException("Checksummed Sereal documents require protocol version 6 or later");
     }
-    if (!hasChecksum && checksumPolicy == SerealChecksum.Policy.REQUIRE_KEY) {
-      throw new SerealException("checksum_policy 'require_key' requires a checksummed packet");
-    }
+    checksumPolicy.checkPresence(hasChecksum);
 
     encoding = (versionAndType >> 4) & SerealHeader.SRL_ENCODING_BASE_MASK;
     if (encoding > 4) {

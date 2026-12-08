@@ -165,8 +165,12 @@ public class Encoder {
     if (type >= 0 && protocolVersion < 6) {
       throw new IllegalArgumentException("Checksum keys require Sereal protocol version 6 or later");
     }
-    if (type < 0 && policy == SerealChecksum.Policy.REQUIRE_KEY) {
-      throw new IllegalArgumentException("checksum policy REQUIRE_KEY requires at least one checksum key");
+    if (type < 0 && policy.minimumType >= 0) {
+      throw new IllegalArgumentException("checksum policy " + policy + " requires at least one checksum key");
+    }
+    if (type < policy.minimumType) {
+      throw new IllegalArgumentException("Checksum policy " + policy + " requires checksum type "
+          + policy.minimumType + " or higher");
     }
     return type;
   }

@@ -326,4 +326,12 @@ public class V6TokenDecoderTest {
     assertFalse(decoder.binaryIsUtf8());
     assertFails("Unexpected end of data", () -> body(keyed(), "3df3726c05003800010203040506070809"));
   }
+
+  @Test
+  public void requiredChecksumType() throws SerealException {
+    DecoderOptions options = keyed().checksumPolicy(Policy.REQUIRE_V3);
+    assertFails("requires a checksummed packet", () -> body(options, V6Vectors.PLAIN_V6));
+    assertFails("requires checksum type 2", () -> body(options, V6Vectors.RAW_V1KEY));
+    assertEquals("LONG:7", single(options, V6Vectors.RAW_V2KEY_7));
+  }
 }
