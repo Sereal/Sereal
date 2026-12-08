@@ -8,6 +8,40 @@ var Sereal;
 (function (Sereal) {
     var Checksum;
     (function (Checksum) {
+        (function (Policy) {
+            Policy[Policy["Die"] = 0] = "Die";
+            Policy[Policy["VerifyIfAvailable"] = 1] = "VerifyIfAvailable";
+            Policy[Policy["Ignore"] = 2] = "Ignore";
+            Policy[Policy["IgnoreWarn"] = 3] = "IgnoreWarn";
+            Policy[Policy["RequireV1"] = 4] = "RequireV1";
+            Policy[Policy["RequireV2"] = 5] = "RequireV2";
+            Policy[Policy["RequireV3"] = 6] = "RequireV3";
+        })(Checksum.Policy || (Checksum.Policy = {}));
+        var Policy = Checksum.Policy;
+        function parsePolicy(name) {
+            if (name == null)
+                return Policy.Die;
+            if (typeof name === "string") {
+                switch (name.replace(/-/g, "_")) {
+                    case "die":
+                    case "allow_unsigned": return Policy.Die;
+                    case "verify_if_available": return Policy.VerifyIfAvailable;
+                    case "ignore": return Policy.Ignore;
+                    case "ignore_warn": return Policy.IgnoreWarn;
+                    case "require":
+                    case "require_key":
+                    case "require_v1": return Policy.RequireV1;
+                    case "require_v2": return Policy.RequireV2;
+                    case "require_v3": return Policy.RequireV3;
+                }
+            }
+            throw new Sereal.SerealException("invalid checksumPolicy");
+        }
+        Checksum.parsePolicy = parsePolicy;
+        function requiredMode(policy) {
+            return policy >= Policy.RequireV1 ? policy - Policy.RequireV1 + 1 : 0;
+        }
+        Checksum.requiredMode = requiredMode;
         function tagLength(type) {
             return type === 0 ? 8 : type === 1 || type === 2 ? 16 : 0;
         }
@@ -682,7 +716,6 @@ var Sereal;
             this.protectedPayload = false;
             this.maxUncompressedSize = Sereal.Compression.DEFAULT_MAX_SIZE;
             this.binaryAsUint8Array = false;
-            this.requireChecksum = false;
             this.tagReaders = new Array(128);
             this.binaryAsUint8Array = !!options.binaryAsUint8Array;
             if (options.maxUncompressedSize != null) {
@@ -695,9 +728,15 @@ var Sereal;
                 Sereal.Checksum.checkKey(options.checksumKey);
                 this.checksumKey = new Uint8Array(options.checksumKey);
             }
-            this.requireChecksum = !!options.requireChecksum;
-            if (this.requireChecksum && this.checksumKey == null)
+            this.checksumPolicy = Sereal.Checksum.parsePolicy(options.checksumPolicy);
+            if (options.requireChecksum && (this.checksumPolicy === Sereal.Checksum.Policy.Ignore ||
+                this.checksumPolicy === Sereal.Checksum.Policy.IgnoreWarn))
+                throw new Sereal.SerealException("requireChecksum conflicts with checksumPolicy ignore or ignore-warn");
+            this.minChecksumMode = Math.max(Sereal.Checksum.requiredMode(this.checksumPolicy), options.requireChecksum ? 1 : 0);
+            if (options.requireChecksum && this.checksumKey == null)
                 throw new Sereal.SerealException("requireChecksum needs a checksumKey");
+            if (this.minChecksumMode && this.checksumKey == null)
+                throw new Sereal.SerealException("checksumPolicy requires a checksumKey");
             this.mapTagReaders();
         }
         Decoder.prototype.init = function (data) {
@@ -747,7 +786,7 @@ var Sereal;
             if (doc.header.magic !== (this.version < 3 ? Sereal.Consts.MAGIC_OLD : Sereal.Consts.MAGIC))
                 throw new Sereal.SerealException("bad magic for protocol version " + this.version);
             this.protectedPayload = this.version >= 6 && doc.header.type >= 8 && doc.header.type <= 12;
-            if (this.requireChecksum && !this.protectedPayload)
+            if (this.minChecksumMode && !this.protectedPayload)
                 throw new Sereal.SerealException("a keyed checksum is required");
             var type = this.protectedPayload ? doc.header.type - 8 : doc.header.type;
             doc.header.header_suffix_size = this.reader.readVarInt();
@@ -758,7 +797,7 @@ var Sereal;
                 suffix = this.reader.readBytes(doc.header.header_suffix_size);
             }
             if (this.protectedPayload)
-                doc.header.checksum_type = this.verifyChecksum(start);
+                doc.header.checksum_type = this.readChecksum(start);
             if (suffix != null && this.version >= 2) {
                 doc.header.eight_bit_field = { value: suffix[0] };
                 doc.header.eight_bit_field.has_user_metadata = (doc.header.eight_bit_field.value & 1) !== 0;
@@ -793,20 +832,32 @@ var Sereal;
             }
             return doc;
         };
-        Decoder.prototype.verifyChecksum = function (start) {
-            if (this.checksumKey == null)
+        Decoder.prototype.readChecksum = function (start) {
+            if (this.checksumPolicy === Sereal.Checksum.Policy.Die && this.checksumKey == null)
                 throw new Sereal.SerealException("keyed checksum envelope requires a checksumKey");
             var type = this.reader.readByte();
             var length = this.reader.readVarInt();
-            if (!Sereal.Checksum.tagLength(type))
-                throw new Sereal.SerealException("unsupported checksum type " + type);
-            if (length !== Sereal.Checksum.tagLength(type))
+            var expectedLength = Sereal.Checksum.tagLength(type);
+            if (expectedLength && length !== expectedLength)
                 throw new Sereal.SerealException("invalid checksum length");
             var tagStart = this.reader.pos;
             var tag = this.reader.readBytes(length);
             var tagEnd = this.reader.pos;
             if (this.reader.readVarInt() !== this.reader.remaining())
                 throw new Sereal.SerealException("checksummed payload length mismatch");
+            if (this.checksumPolicy === Sereal.Checksum.Policy.IgnoreWarn)
+                this.log.warn("Ignoring Sereal checksum authentication by request");
+            if (this.checksumPolicy === Sereal.Checksum.Policy.Ignore || this.checksumPolicy === Sereal.Checksum.Policy.IgnoreWarn)
+                return type;
+            if (!expectedLength || this.checksumKey == null) {
+                if (!this.minChecksumMode && this.checksumPolicy === Sereal.Checksum.Policy.VerifyIfAvailable) {
+                    this.log.warn("Decoding checksummed Sereal document without authentication: no matching checksum key is configured");
+                    return type;
+                }
+                throw new Sereal.SerealException("unsupported checksum type " + type);
+            }
+            if (type + 1 < this.minChecksumMode)
+                throw new Sereal.SerealException("checksumPolicy requires checksum mode v" + this.minChecksumMode + " or higher");
             var bytes = this.reader.asUint8Array();
             var actual = Sereal.Checksum.digest(this.checksumKey, type, bytes.subarray(start, tagStart), bytes.subarray(tagEnd));
             var difference = 0;
@@ -1297,6 +1348,11 @@ var Sereal;
                 Sereal.Checksum.checkKey(options.checksumKey);
                 this.checksumKey = new Uint8Array(options.checksumKey);
             }
+            var minChecksumMode = Sereal.Checksum.requiredMode(Sereal.Checksum.parsePolicy(options.checksumPolicy));
+            if (minChecksumMode && this.checksumKey == null)
+                throw new Sereal.SerealException("checksumPolicy requires a checksumKey");
+            if (this.checksumType + 1 < minChecksumMode)
+                throw new Sereal.SerealException("checksumPolicy requires checksum mode v" + minChecksumMode + " or higher");
         }
         Encoder.prototype.encode = function (value, metadata) {
             var type = { raw: 0, snappy: 2, zlib: 3, zstd: 4 }[this.compression];
