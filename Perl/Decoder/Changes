@@ -11,6 +11,10 @@ Revision history for Perl extension Sereal-Decoder
 ****************************************************************
 
 7.011
+    * Accept hyphens and underscores interchangeably in checksum policy
+      names.
+    * Allocate the reference table on demand and speed up decoding scalar
+      hash values (PR #357).
     * Compare bundled Snappy literal lengths as unsigned values so large
       lengths are checked against the available input correctly (PR #100).
     * Use the configured archiver for bundled Zstd, including configure-time

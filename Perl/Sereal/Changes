@@ -17,6 +17,8 @@ from the the Encoder and Decoder changelogs:
 ****************************************************************
 
 7.011
+    * Accept either separator in checksum policy names. Speed up reference-
+      free decoding, decoding hashes, and encoding sorted hashes (PR #357).
     * Coordinate this Perl release with protocol v7 support in Go and Java.
       The specification now identifies itself as 7.00 and clarifies the
       checksum options for each implementation.

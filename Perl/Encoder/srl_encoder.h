@@ -17,9 +17,25 @@
 #   define SRL_ENC_BUF_REUSE_MAX_SIZE (1024 * 1024)
 #endif
 
+/* Cap retained sort scratch slots on reusable encoders so an occasional huge
+ * sorted hash does not permanently pin excess heap memory. */
+#ifndef SRL_ENC_SORT_BUF_REUSE_MAX_CAP
+#   define SRL_ENC_SORT_BUF_REUSE_MAX_CAP 8192
+#endif
+
 #include "srl_inline.h"
 #include "srl_buffer_types.h"
 #include "srl_str_dedupe.h"
+
+typedef struct {
+    union {
+        SV *sv;
+    } key;
+    union {
+        HE *he;
+        SV *sv;
+    } val;
+} HE_SV;
 
 typedef struct PTABLE * ptable_ptr;
 struct srl_encoder_frame;
@@ -43,6 +59,9 @@ typedef struct {
     ptable_ptr freezeobj_svhash; /* ptr table for tracking objects and their frozen replacments via FREEZE */
     srl_str_dedupe_tbl_t str_dedupe_tbl; /* open-addressed C table for COPY/ALIAS string deduplication */
     struct srl_encoder_frame *frames; /* live C traversal state, not input snapshots */
+    HE_SV *sort_buf;          /* reusable scratch buffer for sorted hash traversal */
+    size_t sort_buf_cap;      /* allocated HE_SV slots in sort_buf */
+    size_t sort_buf_used;     /* active HE_SV slots across live recursion frames */
     ptable_ptr callback_seen;
     struct PTABLE_entry *callback_spare; /* reusable callback_seen entries */
     UV callback_spare_count;
@@ -74,16 +93,6 @@ typedef struct {
     SV *sv;
     U32 hash;
 } sv_with_hash;
-
-typedef struct {
-    union {
-        SV *sv;
-    } key;
-    union {
-        HE *he;
-        SV *sv;
-    } val;
-} HE_SV;
 
 /* constructor from options */
 srl_encoder_t *srl_build_encoder_struct(pTHX_ HV *opt, sv_with_hash *options,
