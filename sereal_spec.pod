@@ -76,7 +76,7 @@ magic string.
 
 In protocol version 3 and higher the magic string has been changed to
 "=\xF3rl", where \xF3 is "s" with the high bit set. The little endian integer
-form of this string is 0x6C72F33D. Having a hight bit set in the magic string
+form of this string is 0x6C72F33D. Having a high bit set in the magic string
 makes it easy to detect when a Sereal document has been accidentally UTF-8
 encoded because the \xF3 is translated to \xC3\xB3.
 
@@ -387,7 +387,7 @@ OPT-DATA section (in the case of SHORT_BINARY).
 
 This field may contain an arbitrary set of bytes, either determined
 implicitly by the tag (such as for FLOAT), explicitly in the tag (as in
-SHORT_BINARY) or in a varint following the tag (such as for STRING).
+SHORT_BINARY) or in a varint following the tag (such as for BINARY or STR_UTF8).
 
 When referring to an offset below, what's meant in protocol version 2 and later
 is a varint encoded 1-based integer byte position in the document body
@@ -419,7 +419,7 @@ in compressed v1 packets).
     POS_13            | "\r" |  13 | 0x0d | 0b00001101 |
     POS_14            |      |  14 | 0x0e | 0b00001110 |
     POS_15            |      |  15 | 0x0f | 0b00001111 | small positive integer - value in low 4 bits (identity)
-    NEG_16            |      |  16 | 0x10 | 0b00010000 | small negative integer - value in low 4 bits (k+32)
+    NEG_16            |      |  16 | 0x10 | 0b00010000 | small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32)
     NEG_15            |      |  17 | 0x11 | 0b00010001 |
     NEG_14            |      |  18 | 0x12 | 0b00010010 |
     NEG_13            |      |  19 | 0x13 | 0b00010011 |
@@ -434,7 +434,7 @@ in compressed v1 packets).
     NEG_4             |      |  28 | 0x1c | 0b00011100 |
     NEG_3             |      |  29 | 0x1d | 0b00011101 |
     NEG_2             |      |  30 | 0x1e | 0b00011110 |
-    NEG_1             |      |  31 | 0x1f | 0b00011111 | small negative integer - value in low 4 bits (k+32)
+    NEG_1             |      |  31 | 0x1f | 0b00011111 | small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32)
     VARINT            | " "  |  32 | 0x20 | 0b00100000 | <VARINT> - Varint variable length integer
     ZIGZAG            | "!"  |  33 | 0x21 | 0b00100001 | <ZIGZAG-VARINT> - Zigzag variable length integer
     FLOAT             | "\"" |  34 | 0x22 | 0b00100010 | <IEEE-FLOAT>
@@ -751,7 +751,7 @@ contents may be arbitrary binary data or text in the application's native
 encoding.
 
 SHORT_BINARY stores the length of the string in the tag itself and is used
-for strings of less than 32 characters long. Both BINARY and STR_UTF8
+for strings of less than 32 bytes long. Both BINARY and STR_UTF8
 use a varint to indicate the number of B<bytes> (octets) in the string.
 
 Note that the use of the term "BINARY" simply means that we do not know
@@ -759,9 +759,9 @@ what encoding the data uses, it does not imply that such data is B<not>
 text, nor does STR_UTF8 imply that the data B<is> text (although it is
 likely).
 
-What STR_UTF8 B<does> imply that the data is encoded using the
+What STR_UTF8 B<does> imply is that the data is encoded using the
 rules for encoding C<utf8>, which is similar but subtly distinct from
-true C<UTF-8>. The main distinction between the two is that Perls
+true C<UTF-8>. The main distinction between the two is that Perl's
 C<utf8> can be used to represent a wider range of codepoints than
 C<UTF-8>, including codepoints that are forbidden in C<UTF-8>, such as
 codepoints C<U+D800> through C<U+DFFF> inclusive (which are used ONLY in
@@ -823,7 +823,7 @@ string definitions from aliasable values.
 =head3 Handling Objects
 
 Objects are serialized as a class name and a tag which represents the
-objects data. In Perl land this will always be a reference. Mapping Perl
+object's data. In Perl land this will always be a reference. Mapping Perl
 objects to other languages is left to the future, but the OBJECT_FREEZE
 and OBJECTV_FREEZE tags provide a basic method of doing that, see below.
 
@@ -860,7 +860,7 @@ C<THAW> calls are deferred until the packet is parsed and invoked in LIFO
 (last-in, first-out) order so inner frozen objects in an argument list
 are thawed before enclosing objects; the return value of that C<THAW>
 call replaces the frozen array reference in the final output structure.
-See the documentation of the Perl Sereal implemenation for examples of
+See the documentation of the Perl Sereal implementation for examples of
 FREEZE/THAW methods.
 
 =head3 Dealing with undefined values
@@ -1031,7 +1031,7 @@ relative to the start of the document (including header, excluding any
 incremental-Snappy length varint) to being 1-based relative to the start
 of the document body (ie. excluding the document header). This means that
 Sereal document bodies are now self-contained - relocatable within the document.
-Note that the v2+ offset is 1-based, which means that to point the first byte
+Note that the v2+ offset is 1-based, which means that to point to the first byte
 of the body its value must be 1.
 
 Additionally, protocol version 2 introduced the 8bit bit-field (8bit-BITFIELD)

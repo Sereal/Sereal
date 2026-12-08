@@ -23,7 +23,7 @@
     POS_13            | "\r" |  13 | 0x0d | 0b00001101 |
     POS_14            |      |  14 | 0x0e | 0b00001110 |
     POS_15            |      |  15 | 0x0f | 0b00001111 | small positive integer - value in low 4 bits (identity)
-    NEG_16            |      |  16 | 0x10 | 0b00010000 | small negative integer - value in low 4 bits (k+32)
+    NEG_16            |      |  16 | 0x10 | 0b00010000 | small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32)
     NEG_15            |      |  17 | 0x11 | 0b00010001 |
     NEG_14            |      |  18 | 0x12 | 0b00010010 |
     NEG_13            |      |  19 | 0x13 | 0b00010011 |
@@ -38,7 +38,7 @@
     NEG_4             |      |  28 | 0x1c | 0b00011100 |
     NEG_3             |      |  29 | 0x1d | 0b00011101 |
     NEG_2             |      |  30 | 0x1e | 0b00011110 |
-    NEG_1             |      |  31 | 0x1f | 0b00011111 | small negative integer - value in low 4 bits (k+32)
+    NEG_1             |      |  31 | 0x1f | 0b00011111 | small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32)
     VARINT            | " "  |  32 | 0x20 | 0b00100000 | <VARINT> - Varint variable length integer
     ZIGZAG            | "!"  |  33 | 0x21 | 0b00100001 | <ZIGZAG-VARINT> - Zigzag variable length integer
     FLOAT             | "\"" |  34 | 0x22 | 0b00100010 | <IEEE-FLOAT>
@@ -191,9 +191,9 @@
 #define SRL_HDR_POS_LOW         ((U8)0)       /* small positive integer - value in low 4 bits (identity) */
 #define SRL_HDR_POS_HIGH        ((U8)15)      /* small positive integer - value in low 4 bits (identity) */
 
-#define SRL_HDR_NEG             ((U8)16)      /* small negative integer - value in low 4 bits (k+32) */
-#define SRL_HDR_NEG_LOW         ((U8)16)      /* small negative integer - value in low 4 bits (k+32) */
-#define SRL_HDR_NEG_HIGH        ((U8)31)      /* small negative integer - value in low 4 bits (k+32) */
+#define SRL_HDR_NEG             ((U8)16)      /* small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32) */
+#define SRL_HDR_NEG_LOW         ((U8)16)      /* small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32) */
+#define SRL_HDR_NEG_HIGH        ((U8)31)      /* small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32) */
 
 #define SRL_HDR_VARINT          ((U8)32)      /* <VARINT> - Varint variable length integer */
 #define SRL_HDR_ZIGZAG          ((U8)33)      /* <ZIGZAG-VARINT> - Zigzag variable length integer */
