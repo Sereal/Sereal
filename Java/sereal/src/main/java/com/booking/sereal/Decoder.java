@@ -122,7 +122,7 @@ public class Decoder implements SerealHeader {
     }
   }
 
-  private void checkHeader() throws SerealException {
+  private int checkHeader() throws SerealException {
 
     if ((end - position) < 4) {
       throw new SerealException("Invalid Sereal header: too few bytes");
@@ -138,6 +138,7 @@ public class Decoder implements SerealHeader {
       throw new SerealException(
           String.format("Invalid Sereal header (%08x): doesn't match magic", magic));
     }
+    return magic;
   }
 
   private void checkHeaderSuffix() throws SerealException {
@@ -169,7 +170,7 @@ public class Decoder implements SerealHeader {
     }
   }
 
-  private void checkProtoAndFlags() throws SerealException {
+  private void checkProtoAndFlags(int magic) throws SerealException {
 
     if ((end - position) < 1) {
       throw new SerealException("Invalid Sereal header: no protocol/version byte");
@@ -183,6 +184,12 @@ public class Decoder implements SerealHeader {
       throw new SerealException(
           String.format("Invalid Sereal header: unsupported protocol version %d", protocolVersion));
     }
+    if (magic == MAGIC && protocolVersion > 2) {
+      throw new SerealException("Invalid Sereal header: magic v1 with protocol version " + protocolVersion);
+    }
+    if (magic == MAGIC_V3 && protocolVersion < 3) {
+      throw new SerealException("Invalid Sereal header: magic v3 with protocol version " + protocolVersion);
+    }
     if (hasChecksum && protocolVersion < 6) {
       throw new SerealException("Checksummed Sereal documents require protocol version 6 or later");
     }
@@ -194,6 +201,8 @@ public class Decoder implements SerealHeader {
       throw new SerealException("Non-incremental Snappy compression requires protocol version 1");
     } else if ((encoding == 1 || encoding == 2) && refuseSnappy) {
       throw new SerealException("Unsupported encoding: Snappy");
+    } else if (encoding == 3 && protocolVersion < 3) {
+      throw new SerealException("Zlib compression requires protocol version 3 or later");
     } else if (encoding == 3 && refuseZlib) {
       throw new SerealException("Unsupported encoding: Zlib");
     } else if (encoding == 4 && refuseZstd) {
@@ -243,24 +252,23 @@ public class Decoder implements SerealHeader {
     parseHeader();
 
     if (userHeaderSize <= 0) throw new SerealException("Sereal user header not present");
-    byte[] originalData = data;
+    byte[] savedData = data;
     int originalPosition = position, originalSize = end;
     int originalBaseOffset = baseOffset, originalFirstValuePosition = firstValuePosition;
     recursionDepth = 0;
     try {
-      data = originalData;
+      data = originalData.array;
       end = (int) (userHeaderPosition + userHeaderSize);
       position = (int) userHeaderPosition;
-      if (protocolVersion >= 7) {
-        baseOffset = position - 1;
-        firstValuePosition = position;
-      }
+      baseOffset = position - 1;
+      firstValuePosition = position;
+      resetTracked();
 
       return readSingleValue();
     } catch (StackOverflowError error) {
       throw new SerealException("StackOverflowError: Reached recursion limit during deserialization");
     } finally {
-      data = originalData;
+      data = savedData;
       end = originalSize;
       position = originalPosition;
       baseOffset = originalBaseOffset;
@@ -271,10 +279,10 @@ public class Decoder implements SerealHeader {
 
   private void parseHeader() throws SerealException {
     if (userHeaderSize >= 0) return;
+    if (originalData == null) throw new SerealException("No data set");
 
     try {
-      checkHeader();
-      checkProtoAndFlags();
+      checkProtoAndFlags(checkHeader());
       checkHeaderSuffix();
 
       if (hasChecksum) {
@@ -307,14 +315,12 @@ public class Decoder implements SerealHeader {
 
     recursionDepth = 0;
 
-    if (data == null) {
-      throw new SerealException("No data set");
-    }
-
     parseHeader();
 
+    data = originalData.array;
     position = payloadStart;
     end = payloadEnd;
+    resetTracked();
     if (encoding != 0) {
       if (encoding == 1 || encoding == 2) uncompressSnappy();
       else if (encoding == 3) uncompressZlib();
@@ -322,13 +328,14 @@ public class Decoder implements SerealHeader {
       if (protocolVersion == 1) baseOffset = 0;
       else
         // because offsets start at 1
-        baseOffset = -1;
+        baseOffset = position - 1;
     } else {
-      if (protocolVersion == 1) baseOffset = 0;
+      if (protocolVersion == 1) baseOffset = originalData.start;
       else
         // because offsets start at 1
         baseOffset = position - 1;
     }
+    firstValuePosition = position;
     Object out;
     try {
       if (protocolVersion >= 7) {
@@ -386,7 +393,7 @@ public class Decoder implements SerealHeader {
     inflater.reset();
 
     long uncompressedLength = read_varint();
-    if (uncompressedLength > this.maxSize) {
+    if (uncompressedLength < 0 || uncompressedLength > this.maxSize) {
       throw new SerealException("The expected uncompressed size is larger than the allowed maximum size");
     }
 
@@ -399,16 +406,17 @@ public class Decoder implements SerealHeader {
     try (ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
       byte[] buffer = new byte[this.decodeBufferSize];
       while (!inflater.finished()) {
-        if (outputStream.size() > this.maxSize) {
-          throw new SerealException("The uncompressed size is larger than the allowed maximum size");
-        } else if (outputStream.size() > uncompressedLength) {
-          throw new SerealException("The uncompressed size is larger than the expected size");
-        }
         int count = inflater.inflate(buffer);
-        if (count == 0 ) {
+        if (count == 0) {
           break;
         }
+        if (count > uncompressedLength - outputStream.size()) {
+          throw new SerealException("The uncompressed size is larger than the expected size");
+        }
         outputStream.write(buffer, 0, count);
+      }
+      if (!inflater.finished() || outputStream.size() != uncompressedLength || inflater.getRemaining() != 0) {
+        throw new SerealException("Error in zlib-compressed data");
       }
       this.data = outputStream.toByteArray();
     } catch (DataFormatException | IOException e) {

@@ -2,8 +2,10 @@ package com.booking.sereal;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Arrays;
 import java.util.Map;
 import org.junit.Test;
 
@@ -60,5 +62,54 @@ public class HeaderTest {
 
 		assertTrue(decoder.hasHeader());
 		assertEquals(9, decoder.headerSize());
+	}
+
+	@Test
+	public void headerChecksMagicAndMinimumCompressionVersion() {
+		assertInvalidHeader(TestUtils.byteArray(0x3d, 0x73, 0x72, 0x6c, 0x03, 0, 1),
+			"magic v1 with protocol version 3");
+		assertInvalidHeader(TestUtils.byteArray(0x3d, 0xf3, 0x72, 0x6c, 0x02, 0, 1),
+			"magic v3 with protocol version 2");
+		assertInvalidHeader(TestUtils.byteArray(0x3d, 0x73, 0x72, 0x6c, 0x32, 0, 1),
+			"Zlib compression requires protocol version 3");
+	}
+
+	private void assertInvalidHeader(byte[] packet, String message) {
+		decoder.setData(packet);
+		assertTrue(assertThrows(SerealException.class, decoder::hasHeader).getMessage().contains(message));
+	}
+
+	@Test
+	public void headerOffsetsBeforeAndAfterReadingCompressedBody() throws SerealException {
+		for (int version = 2; version <= 7; version++) {
+			EncoderOptions.CompressionType compression = version == 2
+				? EncoderOptions.CompressionType.SNAPPY : EncoderOptions.CompressionType.ZLIB;
+			TokenEncoder writer = new TokenEncoder(new EncoderOptions().protocolVersion(version)
+				.compressionType(compression).compressionThreshold(0));
+			writer.startHeader();
+			writer.startArray(3);
+			writer.appendString("metadata");
+			int offset = writer.trackOffsetLastValue();
+			writer.appendCopy(offset);
+			writer.appendRefPrevious(offset);
+			writer.endArray();
+			writer.endHeader();
+			writer.startDocument();
+			writer.startArray(2);
+			writer.appendString(largeString);
+			writer.appendCopy(writer.trackOffsetLastValue());
+			writer.endArray();
+			writer.endDocument();
+
+			byte[] packet = writer.getData();
+			assertTrue((packet[4] & 0x70) != 0);
+			byte[] padded = new byte[packet.length + 3];
+			System.arraycopy(packet, 0, padded, 3, packet.length);
+			decoder.setData(new ByteArray(padded, 3, packet.length));
+			assertEquals(Arrays.asList("metadata", "metadata", "metadata"), decoder.decodeHeader());
+			assertEquals(Arrays.asList(largeString, largeString), decoder.decode());
+			assertEquals(Arrays.asList("metadata", "metadata", "metadata"), decoder.decodeHeader());
+			assertEquals(Arrays.asList(largeString, largeString), decoder.decode());
+		}
 	}
 }

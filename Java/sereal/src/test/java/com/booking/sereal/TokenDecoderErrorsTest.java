@@ -90,11 +90,6 @@ public class TokenDecoderErrorsTest {
   }
 
   @Test
-  public void badEncodingSnappyV1() throws SerealException {
-    failEncoding(1, 2, "Unsupported encoding 2 (SNAPPY) for Sereal protocol 1");
-  }
-
-  @Test
   public void badEncodingZlibV1() throws SerealException {
     failEncoding(1, 3, "Unsupported encoding 3 (ZLIB) for Sereal protocol 1");
   }

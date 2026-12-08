@@ -44,6 +44,11 @@ public class TokenHeaderAndCompressionTest {
 
   @Test
   public void serealV1HeaderSnappy() throws IOException, SerealException {
+    checkV1SnappyHeader(false);
+    checkV1SnappyHeader(true);
+  }
+
+  private void checkV1SnappyHeader(boolean incremental) throws IOException, SerealException {
     byte[] compressedBody = new byte[Snappy.maxCompressedLength(1)];
     int compressed = Snappy.compress(TestUtils.byteArray(0x0f), 0, 1, compressedBody, 0);
     if (compressed <= 1) {
@@ -52,9 +57,10 @@ public class TokenHeaderAndCompressionTest {
 
     byte[] document = TestUtils.byteArrayNested(
       0x3d, 0x73, 0x72, 0x6c,
-      0x11,
+      incremental ? 0x21 : 0x11,
       // Sereal v1 did not require any header structure
       0x08, 0x01, 'g', 'a', 'r', 'b', 'a', 'g', 'e',
+      incremental ? TestUtils.byteArray(compressed) : new byte[0],
       Arrays.copyOf(compressedBody, compressed));
 
     TokenDecoder decoder = new TokenDecoder();
@@ -68,6 +74,11 @@ public class TokenHeaderAndCompressionTest {
     assertEquals(15, decoder.longValue());
 
     assertEquals(SerealToken.END, decoder.nextToken());
+
+    Decoder objectDecoder = new Decoder();
+    objectDecoder.setData(document);
+    assertFalse(objectDecoder.hasHeader());
+    assertEquals(15L, objectDecoder.decode());
   }
 
   @Test

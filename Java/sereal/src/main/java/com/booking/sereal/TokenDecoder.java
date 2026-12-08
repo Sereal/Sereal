@@ -71,7 +71,7 @@ public class TokenDecoder {
   private static final AllowedEncoding[] ALLOWED_ENCODINGS = new AllowedEncoding[] {
     new AllowedEncoding(EncoderOptions.CompressionType.NONE, 0, 1, Integer.MAX_VALUE),
     new AllowedEncoding(EncoderOptions.CompressionType.SNAPPY, 1, 1, 1),
-    new AllowedEncoding(EncoderOptions.CompressionType.SNAPPY, 2, 2, Integer.MAX_VALUE),
+    new AllowedEncoding(EncoderOptions.CompressionType.SNAPPY, 2, 1, Integer.MAX_VALUE),
     new AllowedEncoding(EncoderOptions.CompressionType.ZLIB, 3, 3, Integer.MAX_VALUE),
     new AllowedEncoding(EncoderOptions.CompressionType.ZSTD, 4, 4, Integer.MAX_VALUE),
   };
@@ -402,7 +402,7 @@ public class TokenDecoder {
     byte[] uncompressed = new byte[(int) uncompressedLength];
     try {
       int inflatedSize = inflater.inflate(uncompressed);
-      if (inflatedSize != uncompressedLength || !inflater.finished()) {
+      if (inflatedSize != uncompressedLength || !inflater.finished() || inflater.getRemaining() != 0) {
         throw new SerealException("Error in zlib-compressed data");
       }
     } catch (DataFormatException e) {
