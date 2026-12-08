@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.List;
 import java.util.Map;
 import org.junit.Test;
 
@@ -44,6 +45,18 @@ public class HeaderTest {
 		assertEquals(203, decoder.headerSize());
 		assertEquals(largeString, decoder.decodeHeader());
 		assertEquals(1L, decoder.decode());
+	}
+
+	@Test
+	public void repeatedHeaderKeys() throws SerealException {
+		Encoder encoder = new Encoder(new EncoderOptions().protocolVersion(7));
+		for (String key : List.of("item", largeString)) {
+			List<Map<String, Long>> records = List.of(Map.of(key, 1L), Map.of(key, 2L));
+			decoder.setData(encoder.write(records, records).getData());
+
+			assertEquals(records, decoder.decodeHeader());
+			assertEquals(records, decoder.decode());
+		}
 	}
 
 	@Test

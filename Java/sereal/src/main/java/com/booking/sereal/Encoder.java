@@ -215,6 +215,8 @@ public class Encoder {
 
     // be optimistic about encoded header size
     size += 2; // one for the size, one for 8bit bitfield
+    // The first user-data tag has offset 1, even if the suffix length grows.
+    headerOffset = (int) size - 1;
     encode(header);
 
     int suffixSize = (int) (size - originalSize - 1);
