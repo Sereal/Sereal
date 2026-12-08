@@ -63,8 +63,8 @@ public interface SerealHeader {
   byte SRL_HDR_REGEXP            = (byte)  49; /*  49 0x31 0b00110001 <PATTERN-STR-TAG> <MODIFIERS-STR-TAG> */
   byte SRL_HDR_OBJECT_FREEZE     = (byte)  50; /*  50 0x32 0b00110010 <STR-TAG> <ITEM-TAG> - class, object-item. Need to call "THAW" method on class after decoding */
   byte SRL_HDR_OBJECTV_FREEZE    = (byte)  51; /*  51 0x33 0b00110011 <OFFSET-VARINT> <ITEM-TAG> - (OBJECTV_FREEZE is to OBJECT_FREEZE as OBJECTV is to OBJECT) */
-  byte SRL_HDR_NO                = (byte)  52; /*  52 0x34 0b00110100 SvIsBOOL() == PL_No,  5.36 and later only (json false) */
-  byte SRL_HDR_YES               = (byte)  53; /*  53 0x35 0b00110101 SvIsBOOL() == PL_Yes, 5.36 and later only (json true) */
+  byte SRL_HDR_NO                = (byte)  52; /*  52 0x34 0b00110100 Perl 5.36+ boolean false (SvIsBOOL(), json false) */
+  byte SRL_HDR_YES               = (byte)  53; /*  53 0x35 0b00110101 Perl 5.36+ boolean true (SvIsBOOL(), json true) */
   byte SRL_HDR_RESERVED          = (byte)  54; /*  54 0x36 0b00110110 reserved */
   byte SRL_HDR_RESERVED_LOW      = (byte)  54; /*  54 0x36 0b00110110 reserved */
   byte SRL_HDR_RESERVED_1        = (byte)  55; /*  55 0x37 0b00110111 reserved */

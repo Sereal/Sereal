@@ -59,8 +59,8 @@
     REGEXP            | "1"  |  49 | 0x31 | 0b00110001 | <PATTERN-STR-TAG> <MODIFIERS-STR-TAG>
     OBJECT_FREEZE     | "2"  |  50 | 0x32 | 0b00110010 | <STR-TAG> <ITEM-TAG> - class, object-item. Need to call "THAW" method on class after decoding
     OBJECTV_FREEZE    | "3"  |  51 | 0x33 | 0b00110011 | <OFFSET-VARINT> <ITEM-TAG> - (OBJECTV_FREEZE is to OBJECT_FREEZE as OBJECTV is to OBJECT)
-    NO                | "4"  |  52 | 0x34 | 0b00110100 | SvIsBOOL() == PL_No,  5.36 and later only (json false)
-    YES               | "5"  |  53 | 0x35 | 0b00110101 | SvIsBOOL() == PL_Yes, 5.36 and later only (json true)
+    NO                | "4"  |  52 | 0x34 | 0b00110100 | Perl 5.36+ boolean false (SvIsBOOL(), json false)
+    YES               | "5"  |  53 | 0x35 | 0b00110101 | Perl 5.36+ boolean true (SvIsBOOL(), json true)
     RESERVED_0        | "6"  |  54 | 0x36 | 0b00110110 | reserved
     RESERVED_1        | "7"  |  55 | 0x37 | 0b00110111 | reserved
     FLOAT_128         | "8"  |  56 | 0x38 | 0b00111000 | IEEE binary128
@@ -219,8 +219,8 @@
 #define SRL_HDR_OBJECT_FREEZE   ((U8)50)      /* <STR-TAG> <ITEM-TAG> - class, object-item. Need to call "THAW" method on class after decoding */
 #define SRL_HDR_OBJECTV_FREEZE  ((U8)51)      /* <OFFSET-VARINT> <ITEM-TAG> - (OBJECTV_FREEZE is to OBJECT_FREEZE as OBJECTV is to OBJECT) */
 
-#define SRL_HDR_NO             ((U8)52)      /* SvIsBOOL() == PL_No,  5.36 and later only (json false) */
-#define SRL_HDR_YES            ((U8)53)      /* SvIsBOOL() == PL_Yes, 5.36 and later only (json true)*/
+#define SRL_HDR_NO             ((U8)52)      /* Perl 5.36+ boolean false (SvIsBOOL(), json false) */
+#define SRL_HDR_YES            ((U8)53)      /* Perl 5.36+ boolean true (SvIsBOOL(), json true) */
 
 /* Note: Can do reserved check with a range now, but as we start using
  *       them, might have to explicit == check later. */
