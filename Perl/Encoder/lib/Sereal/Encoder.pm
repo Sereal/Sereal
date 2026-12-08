@@ -640,6 +640,9 @@ unsigned packets but strictly verifies checksums when present.
 
 =back
 
+Hyphens and underscores are interchangeable in every policy name, so
+C<verify_if_available> and C<require-v2> work as well.
+
 Construction fails if a required key is missing or the selected mode is
 too low. C<'die'> and the C<'require'> policies require exactly 16 key
 bytes; other policies pad or truncate keys with a warning. Encoder's
