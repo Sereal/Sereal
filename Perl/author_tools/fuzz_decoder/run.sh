@@ -5,7 +5,17 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 STAGE="$HERE/stage_asan"
 ARCH=$(perl -MConfig -e 'print $Config{archname}')
-RTDIR=$(dirname "$(${CLANG:-clang} -print-file-name=libclang_rt.asan.so)")
+# The shared ASan runtime is libclang_rt.asan-<arch>.so in the per-target
+# layout clang uses since about version 15, libclang_rt.asan.so before that.
+# -print-file-name echoes a name it cannot find, so keep the first that
+# resolves to a path.
+RT=
+for name in "libclang_rt.asan-$(uname -m).so" libclang_rt.asan.so; do
+    RT=$(${CLANG:-clang} -print-file-name="$name")
+    [ -e "$RT" ] && break
+done
+[ -e "$RT" ] || { echo "cannot find clang's shared ASan runtime" >&2; exit 1; }
+RTDIR=$(dirname "$RT")
 
 export PERL5LIB="$STAGE/lib/perl5/$ARCH:$STAGE/lib/perl5${PERL5LIB:+:$PERL5LIB}"
 export LD_LIBRARY_PATH="$RTDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -21,5 +31,7 @@ if [ ! -d "$HERE/corpus" ] || [ -z "$(ls -A "$HERE/corpus" 2>/dev/null)" ]; then
     perl "$HERE/gen_seeds.pl" "$HERE/corpus"
 fi
 mkdir -p "$HERE/corpus_run"
-exec "$HERE/fuzz_decode" -detect_leaks=0 -rss_limit_mb=2560 -malloc_limit_mb=2048 \
+# ASan must be the first library loaded. Some toolchains link libstdc++
+# ahead of it, so preload it for the fuzzer, not for this script.
+LD_PRELOAD="$RT${LD_PRELOAD:+:$LD_PRELOAD}" exec "$HERE/fuzz_decode" -detect_leaks=0 -rss_limit_mb=2560 -malloc_limit_mb=2048 \
     "$@" "$HERE/corpus_run" "$HERE/corpus"
