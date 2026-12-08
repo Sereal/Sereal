@@ -406,8 +406,13 @@ namespace Sereal {
             for (var i = 0; i < num_keys; i++) {
                 var key = this.readText("hash key");
                 var val = this.read();
-                // defineProperty keeps a "__proto__" key an own property instead of setting the prototype
-                Object.defineProperty(hash, key, { value: val, enumerable: true, writable: true, configurable: true });
+                // Assignment to a key the prototype chain has would set
+                // __proto__, call a setter or fail on a frozen prototype, so
+                // only keys that are new or already own are assigned.
+                if (!(key in hash) || Object.prototype.hasOwnProperty.call(hash, key))
+                    hash[key] = val;
+                else
+                    Object.defineProperty(hash, key, { value: val, enumerable: true, writable: true, configurable: true });
             }
 
             return hash;
