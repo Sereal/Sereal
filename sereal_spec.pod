@@ -453,8 +453,8 @@ header.
     REGEXP            | "1"  |  49 | 0x31 | 0b00110001 | <PATTERN-STR-TAG> <MODIFIERS-STR-TAG>
     OBJECT_FREEZE     | "2"  |  50 | 0x32 | 0b00110010 | <STR-TAG> <ITEM-TAG> - class, object-item. Need to call "THAW" method on class after decoding
     OBJECTV_FREEZE    | "3"  |  51 | 0x33 | 0b00110011 | <OFFSET-VARINT> <ITEM-TAG> - (OBJECTV_FREEZE is to OBJECT_FREEZE as OBJECTV is to OBJECT)
-    NO                | "4"  |  52 | 0x34 | 0b00110100 | SvIsBOOL() == PL_No,  5.36 and later only (json false)
-    YES               | "5"  |  53 | 0x35 | 0b00110101 | SvIsBOOL() == PL_Yes, 5.36 and later only (json true)
+    NO                | "4"  |  52 | 0x34 | 0b00110100 | Perl 5.36+ boolean false (SvIsBOOL(), json false)
+    YES               | "5"  |  53 | 0x35 | 0b00110101 | Perl 5.36+ boolean true (SvIsBOOL(), json true)
     RESERVED_0        | "6"  |  54 | 0x36 | 0b00110110 | reserved
     RESERVED_1        | "7"  |  55 | 0x37 | 0b00110111 | reserved
     FLOAT_128         | "8"  |  56 | 0x38 | 0b00111000 | IEEE binary128
@@ -666,8 +666,11 @@ L<Sereal::Decoder/FLOATING-POINT INTEROPERABILITY> for Perl configuration.
 FALSE and TRUE, present since protocol version 1, have no payload and
 represent Perl's immortal boolean values C<PL_sv_no> and C<PL_sv_yes>.
 NO and YES, new in protocol version 5, represent the distinct boolean type
-introduced in Perl 5.36 (values for which C<SvIsBOOL()> is true). In Perl
-both pairs decode to the same values, C<PL_sv_no> and C<PL_sv_yes>. Other
+introduced in Perl 5.36 (values for which C<SvIsBOOL()> is true). In Perl,
+bare TRUE/FALSE and NO/YES both read as C<PL_sv_yes> / C<PL_sv_no> in boolean
+contexts, while C<REFN TRUE> / C<REFN FALSE> decode to references to immortal
+C<PL_sv_yes> / C<PL_sv_no> and C<REFN NO> / C<REFN YES> decode to references
+to distinct mutable boolean scalars (such as C<\do { my $z = !0 }>). Other
 languages map all four tags to their native false and true. NO and YES are
 only valid in protocol version 5 and later documents.
 
