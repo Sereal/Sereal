@@ -843,9 +843,9 @@ the C<CBOR::XS> CBOR implementation). If there is no C<FREEZE> method
 available, then a normal OBJECT or OBJECTV tag is emitted, serializing
 the object content deeply. If invoked, the C<FREEZE> method must return
 a list of data structures that are serializable by Sereal. The encoder
-shall emit an OBJECT_FREEZE or OBJECTV_FREEZE tag followed by a reference
-(REFN) to an array (ARRAY) of the Sereal-encoded data structures that
-were returned from C<FREEZE>.
+shall emit an OBJECT_FREEZE or OBJECTV_FREEZE tag followed by an array
+reference (such as C<ARRAYREF> or C<REFN> followed by C<ARRAY>) of the
+Sereal-encoded data structures that were returned from C<FREEZE>.
 
 Upon decoding OBJECT_FREEZE or OBJECTV_FREEZE, a compliant decoder
 (unless explicitly instructed not to) will invoke the C<THAW>
@@ -854,9 +854,12 @@ throw a fatal error if no such method exists for a class referenced
 by OBJECT(V)_FREEZE.) Arguments to that method will be the string
 C<Sereal> as first argument, and then the decoded data structures
 that were returned from the C<FREEZE> call.
-The return value of that C<THAW> call needs
-to be included in the final output structure. See the documentation
-of the Perl Sereal implemenation for examples of FREEZE/THAW methods.
+C<THAW> calls are deferred until the packet is parsed and invoked in LIFO
+(last-in, first-out) order so inner frozen objects in an argument list
+are thawed before enclosing objects; the return value of that C<THAW>
+call replaces the frozen array reference in the final output structure.
+See the documentation of the Perl Sereal implemenation for examples of
+FREEZE/THAW methods.
 
 =head3 Dealing with undefined values
 
