@@ -105,8 +105,7 @@ rejects("27e8076162", /./, "string length past end");
 // REGEXP with pattern "(" and no flags
 rejects("31612860", /./, "invalid regexp");
 
-// ARRAYREF_3 ["a", COPY to offset 2, COPY to offset 4]: the second COPY targets the first,
-// so the error is raised while the decoder is inside a COPY
+// ARRAYREF_3 ["a", COPY to offset 2, COPY to offset 4]: the second COPY targets the first.
 var NESTED_COPY = "4361612f022f04";
 // ARRAYREF_2 [SHORT_BINARY_1 "a", COPY to offset 2]
 var VALID_COPY = "4261612f02";
@@ -139,6 +138,10 @@ var VALID_COPY = "4261612f02";
 var V7 = "3df3726c0700";
 decodes("4261612f07", ["a", "a"], "v1 COPY uses a document offset", "3d73726c0100");
 decodes("4261612f02", ["a", "a"], "v2 COPY uses a body offset", "3d73726c0200");
+decodes("42a601612f02", ["a", "a"], "COPY accepts tracked BINARY", V7);
+decodes("42a702cebb2f02", ["λ", "λ"], "COPY accepts tracked STR_UTF8", V7);
+var aliasOfCopy = decode("43e161af022e04", V7);
+ok(aliasOfCopy[2] instanceof Sereal.Alias && aliasOfCopy[2].obj === "a", "COPY can be tracked for ALIAS");
 decodes("44220000003f350034", [0.5, true, 0, false], "v5 portable values", "3df3726c0500");
 ok(decode("3cc300", V7) === -67, "v7 negative varint");
 ok(decode("20ffffffffffffffffff01", V7) === BigInt("18446744073709551615"), "lossless 64-bit varint");

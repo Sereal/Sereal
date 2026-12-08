@@ -24,7 +24,6 @@ module Sereal {
         private debug: boolean = false;
         private maxDepth: number = 1000;  // stays well below the stack depth of common engines
         private depth: number = 0;
-        private inCopy: boolean = false;
         private version = 3;
         private offsetBase = 0;
         private valueStart = 0;
@@ -62,9 +61,8 @@ module Sereal {
 
         init(data: any) {
             this.tracked = {};
-            // a previous document that threw may have left these set
+            // A previous document may have failed partway through decoding.
             this.depth = 0;
-            this.inCopy = false;
             this.version = 3;
             this.offsetBase = 0;
             this.valueStart = 0;
@@ -494,8 +492,6 @@ module Sereal {
         }
 
         track(pos: number, val: Object) {
-            if (this.inCopy)
-                return;
             if (this.debug) this.log.debug("track_stuff", "Saving ", val, " at offset ", pos);
             var ref = val; // autoboxing ftw
             var key = pos.toString();
@@ -510,40 +506,31 @@ module Sereal {
             return val;
         }
 
-        /**
-        * From the spec:
-        * Sometimes it is convenient to be able to reuse a previously emitted sequence in the packet to reduce duplication. For instance a data structure with many
-        * hashes with the same keys. The COPY tag is used for this. Its argument is a varint which is the offset of a previously emitted tag, and decoders are to
-        * behave as though the tag it references was inserted into the packet stream as a replacement for the COPY tag.
-        *
-        * Note, that in this case the track flag is not set. It is assumed the decoder can jump back to reread the tag from its location alone.
-        *
-        * Copy tags are forbidden from referring to another COPY tag, and are also forbidden from referring to anything containing a COPY tag, with the exception
-        * that a COPY tag used as a value may refer to an tag that uses a COPY tag for a classname or hash key.
-        *
-        * @return
-        * @throws SerealException
-        */
         read_copy(): any {
-
-            if (this.inCopy)
-                throw new SerealException("COPY tag inside COPY");
             var tagPos = this.reader.pos - 1;
             var offset = this.read_varint();
             var copyPos = offset - this.offsetBase - 1;
             if (copyPos < this.valueStart || copyPos >= tagPos)
                 throw new SerealException("COPY offset " + offset + " is not before the COPY tag");
-            var currentPos = this.reader.pos;
-            if (this.debug) console.log("copy_tag - jumping from " + currentPos + " to "+copyPos);
+            var original = this.reader;
+            var tag = original.view.getUint8(copyPos) & ~Consts.TRACK_FLAG;
+            var readString: (tag: number) => any;
+            if (tag >= Consts.SHORT_BINARY_LOW && tag <= Consts.SHORT_BINARY_HIGH)
+                readString = this.read_short_binary;
+            else if (tag === Tags.BINARY)
+                readString = this.read_binary;
+            else if (tag === Tags.STR_UTF8)
+                readString = this.read_UTF8;
+            else
+                throw new SerealException("COPY target " + offset + " is not a string");
 
-            this.reader.pos = copyPos;
-            this.inCopy = true;
-            var copy = this.read();
-            this.inCopy = false;
-            this.reader.pos = currentPos; // go back to where we were
-            if (this.debug) console.log("copy_tag - after reading from " +copyPos + " jumping back from " + this.reader.pos + " to " + currentPos);
-
-            return copy;
+            // A COPY reads only the earlier string, leaving tracking to the COPY tag itself.
+            this.reader = new DataReader(original.asUint8Array().subarray(copyPos + 1, tagPos));
+            try {
+                return readString.call(this, tag);
+            } finally {
+                this.reader = original;
+            }
         }
 
 
