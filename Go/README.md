@@ -54,16 +54,14 @@ Protocol v7 and checksums
 -------------------------
 
 The decoder reads protocol versions 1 to 7. `NewEncoderV7()` emits portable
-little-endian floats and writes aggregates as references. `sereal.Float128`
-holds the 16 wire bytes of a binary128 value. Pass little-endian bytes when
+little-endian floats. `sereal.Float128` holds the 16 wire bytes of a
+binary128 value. Pass little-endian bytes when
 writing v7. Go rejects native `LONG_DOUBLE` values. A zero-value `Encoder{}`
 writes version 3.
 
-When writing v1 through v6 for a Perl reader, set `enc.PerlCompat = true`
-and use maps with string keys. This makes the encoder wrap arrays and hashes
-in references. With the default settings, these versions can write bare
-arrays or hashes, which the Perl decoder rejects. The v7 encoder writes
-aggregate references and requires string keys with either setting.
+The encoder writes arrays and hashes as references in every protocol
+version, including in header metadata. Use maps with string keys when
+writing for Perl. The v7 encoder requires string map keys.
 
 `NewMergerV7()` accepts v7 input and writes v7 output. When it merges older
 documents, their floats must already use little-endian byte order and their

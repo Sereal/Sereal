@@ -176,7 +176,7 @@ func TestRoundtripCompat(t *testing.T) {
 		t.Errorf("perl compat: error during unmarshall: %s\n", err)
 	}
 
-	if !reflect.DeepEqual(expectGo, noyes) {
+	if !reflect.DeepEqual(expectPerlCompat, noyes) {
 		t.Errorf("perl compat: no yes failed: got %#v\n", noyes)
 	}
 
