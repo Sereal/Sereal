@@ -624,7 +624,7 @@ push @EXPORT_OK, keys %DEFINE;
 
     # autoupdated by Sereal.git:Perl/shared/author_tools/update_from_header.pl do not modify directly!
     {
-        "comment"    => "SvIsBOOL() == PL_No,  5.36 and later only (json false)",
+        "comment"    => "Perl 5.36+ boolean false (SvIsBOOL(), json false)",
         "name"       => "NO",
         "type_name"  => "NO",
         "type_value" => 52,
@@ -633,7 +633,7 @@ push @EXPORT_OK, keys %DEFINE;
 
     # autoupdated by Sereal.git:Perl/shared/author_tools/update_from_header.pl do not modify directly!
     {
-        "comment"    => "SvIsBOOL() == PL_Yes, 5.36 and later only (json true)",
+        "comment"    => "Perl 5.36+ boolean true (SvIsBOOL(), json true)",
         "name"       => "YES",
         "type_name"  => "YES",
         "type_value" => 53,
