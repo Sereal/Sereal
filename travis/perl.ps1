@@ -21,7 +21,8 @@ function In-Directory {
 
 Run-Command 'perl' @('-V')
 Run-Command 'cpanm' @('--notest', 'Test::Deep', 'Test::Differences',
-    'Test::Exception', 'Test::LongString', 'Test::Warn')
+    'Test::Exception', 'Test::LongString', 'Test::Warn',
+    'Test2::Tools::Warnings', 'Test2::Compare')
 
 # Check the trace definitions with the native MSVC preprocessor as well as
 # the compiler used by Perl. Syntax-only fixtures require no SDK headers.
