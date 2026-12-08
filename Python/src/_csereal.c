@@ -31,6 +31,7 @@
 #ifdef SRL_HAVE_ZSTD
 #include <zstd.h>
 #endif
+#include "srl_siphash.h"
 
 #define SRL_MAX_RECURSION_DEPTH 200
 
@@ -218,6 +219,12 @@ tt_set(tt_table *t, uint64_t key, PyObject *val)
 
 enum { FACTORY_DEFAULT, FACTORY_PERL_OBJECT, FACTORY_CALLABLE };
 
+/* checksum.parse_policy normalizes every accepted spelling to one of
+ * these names; POLICY_OTHER covers a value assigned after construction. */
+enum { POLICY_OTHER, POLICY_DIE, POLICY_VERIFY_IF_AVAILABLE, POLICY_IGNORE,
+       POLICY_IGNORE_WARN, POLICY_REQUIRE_V1, POLICY_REQUIRE_V2,
+       POLICY_REQUIRE_V3 };
+
 typedef struct {
     /* the buffer being read: the document, a decompressed body or the
      * header suffix */
@@ -238,6 +245,9 @@ typedef struct {
     PyObject *object_factory;       /* borrowed */
     int preserve_regexps;
     int preserve_references;
+    int policy;
+    PyObject *policy_name;          /* owned */
+    Py_buffer key;                  /* key.buf is NULL without a key */
 
     tt_table tracked;
     tt_table blessed;
@@ -1285,6 +1295,112 @@ done:
 }
 
 static int
+warn_user(const char *prefix, PyObject *reason)
+{
+    PyObject *msg = reason ? PyUnicode_FromFormat("%s%U", prefix, reason)
+                           : PyUnicode_FromString(prefix);
+    const char *text;
+    int rc;
+    if (!msg)
+        return -1;
+    text = PyUnicode_AsUTF8(msg);
+    /* stacklevel 2 names the caller of SrlDecoder.decode, as the pure
+     * Python decoder's warnings do */
+    rc = text ? PyErr_WarnEx(PyExc_UserWarning, text, 2) : -1;
+    Py_DECREF(msg);
+    return rc;
+}
+
+/* Mirrors SrlDecoder._verify_checksum. The reader sits just after the
+ * header suffix, at the checksum envelope. */
+static int
+verify_checksum(srl_dec *d)
+{
+    static const unsigned int tag_lengths[] = {8, 16, 16};
+    unsigned int checksum_type;
+    uint64_t tag_length, payload_length;
+    const unsigned char *tag_start, *tag_end;
+    PyObject *reason;
+    int known_type, minimum;
+
+    if (!d->key.buf && d->policy == POLICY_DIE) {
+        srl_error("keyed checksum envelope requires a checksum_key");
+        return -1;
+    }
+    if (read_u8(d, &checksum_type) < 0 || read_varint(d, &tag_length) < 0)
+        return -1;
+    known_type = checksum_type < 3;
+    if (known_type && tag_length != tag_lengths[checksum_type]) {
+        srl_error("invalid checksum length");
+        return -1;
+    }
+    if (tag_length > (uint64_t)REMAINING(d)) {
+        srl_error("unexpected end of input in checksum");
+        return -1;
+    }
+    tag_start = d->pos;
+    d->pos += tag_length;
+    tag_end = d->pos;
+    if (read_varint(d, &payload_length) < 0)
+        return -1;
+    if (payload_length != (uint64_t)REMAINING(d)) {
+        srl_error("checksummed payload length mismatch");
+        return -1;
+    }
+    if (d->policy == POLICY_IGNORE_WARN
+            && warn_user("ignoring checksum authentication by request", NULL) < 0)
+        return -1;
+    if (d->policy == POLICY_IGNORE || d->policy == POLICY_IGNORE_WARN)
+        return 0;
+    if (!known_type || !d->key.buf) {
+        int rc = -1;
+        reason = !known_type
+            ? PyUnicode_FromFormat("unsupported checksum type %u", checksum_type)
+            : PyUnicode_FromString("keyed checksum envelope requires a checksum_key");
+        if (!reason)
+            return -1;
+        if (d->policy == POLICY_VERIFY_IF_AVAILABLE)
+            rc = warn_user("decoding without authentication: ", reason);
+        else
+            srl_error("%U", reason);
+        Py_DECREF(reason);
+        return rc;
+    }
+    minimum = d->policy == POLICY_REQUIRE_V1 ? 1
+            : d->policy == POLICY_REQUIRE_V2 ? 2
+            : d->policy == POLICY_REQUIRE_V3 ? 3 : 0;
+    if ((int)checksum_type + 1 < minimum) {
+        srl_error("checksum_policy %R requires checksum mode v%d or higher",
+                  d->policy_name, minimum);
+        return -1;
+    }
+    {
+        srl_siphash_ctx ctx;
+        unsigned char actual[16];
+        unsigned int i, diff = 0;
+        srl_siphash_init(&ctx, (const U8 *)d->key.buf, (U8)checksum_type);
+        srl_siphash_update(&ctx, d->start, (size_t)(tag_start - d->start));
+        srl_siphash_update(&ctx, tag_end, (size_t)(d->end - tag_end));
+        if (checksum_type == SRL_CHECKSUM_VERSION_SIPHASH_2_4_64) {
+            srl_u64 h = srl_siphash_final64(&ctx);
+            for (i = 0; i < 8; i++)
+                actual[i] = (unsigned char)(h >> (8 * i));
+        }
+        else {
+            srl_siphash_final128(&ctx, actual);
+        }
+        /* constant time, like hmac.compare_digest */
+        for (i = 0; i < tag_length; i++)
+            diff |= actual[i] ^ tag_start[i];
+        if (diff) {
+            srl_error("checksum verification failed");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int
 set_header(PyObject *self, int version, int doc_type)
 {
     PyObject *header = PyObject_GetAttr(self, s_header);
@@ -1372,11 +1488,6 @@ decode_header(srl_dec *d, PyObject *self, int read_metadata,
         return -1;
     }
 #endif
-    if (d->is_protected) {
-        /* handled by the pure Python decoder for now */
-        PyErr_SetNone(Fallback);
-        return -1;
-    }
 
     if (read_varint(d, &suffix_size) < 0)
         return -1;
@@ -1386,6 +1497,8 @@ decode_header(srl_dec *d, PyObject *self, int read_metadata,
         return -1;
     }
     d->pos += suffix_size;
+    if (d->is_protected && verify_checksum(d) < 0)
+        return -1;
 
     d->version = version;
     d->doc_type = doc_type;
@@ -1469,6 +1582,48 @@ load_options(srl_dec *d, PyObject *self, PyObject **settings,
             || read_flag(self, s_preserve_references, &d->preserve_references) < 0
             || read_flag(self, s_require_checksum, require_checksum) < 0)
         return -1;
+
+    d->policy_name = PyObject_GetAttr(self, s_checksum_policy);
+    if (!d->policy_name)
+        return -1;
+    d->policy = POLICY_OTHER;
+    if (PyUnicode_Check(d->policy_name)) {
+        static const struct { const char *name; int policy; } names[] = {
+            {"die", POLICY_DIE},
+            {"verify_if_available", POLICY_VERIFY_IF_AVAILABLE},
+            {"ignore", POLICY_IGNORE},
+            {"ignore_warn", POLICY_IGNORE_WARN},
+            {"require_v1", POLICY_REQUIRE_V1},
+            {"require_v2", POLICY_REQUIRE_V2},
+            {"require_v3", POLICY_REQUIRE_V3},
+        };
+        size_t i;
+        for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+            if (PyUnicode_CompareWithASCIIString(d->policy_name, names[i].name) == 0) {
+                d->policy = names[i].policy;
+                break;
+            }
+        }
+    }
+
+    v = PyObject_GetAttr(self, s_checksum_key);
+    if (!v)
+        return -1;
+    if (v != Py_None) {
+        int rc = PyObject_GetBuffer(v, &d->key, PyBUF_SIMPLE);
+        if (rc == 0 && d->key.len != 16) {
+            PyBuffer_Release(&d->key);
+            d->key.buf = NULL;
+            rc = -1;
+        }
+        if (rc < 0) {
+            PyErr_Clear();
+            PyErr_SetString(PyExc_ValueError, "checksum_key must be exactly 16 bytes");
+        }
+        Py_DECREF(v);
+        return rc;
+    }
+    Py_DECREF(v);
     return 0;
 }
 
@@ -1511,6 +1666,9 @@ csereal_decode(PyObject *module, PyObject *args)
 done:
     dec_reset_tables(&d);
     Py_XDECREF(d.max_uncompressed);
+    Py_XDECREF(d.policy_name);
+    if (d.key.buf)
+        PyBuffer_Release(&d.key);
     Py_XDECREF(metadata);
     Py_XDECREF(value);
     Py_XDECREF(settings);
