@@ -741,11 +741,246 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
     return object;
 }
 
+/* Keyed checksums (protocol version 6): checksum type 0 is SipHash-2-4 with a 64 bit tag, type 1
+ * SipHash-2-4-128 and type 2 SipHash-3-6-128, all with a 16 byte key. The 128 bit variants use
+ * the SipHash-128 convention: v1 ^= 0xee after loading the key, v2 ^= 0xee before the first and
+ * v1 ^= 0xdd before the second finalization. */
+
+#define SRL_CHECKSUM_KEY_LENGTH 16
+
+typedef struct {
+    uint64_t v0, v1, v2, v3;
+    uint64_t total;
+    unsigned char tail[8];
+    unsigned tail_len, crounds, frounds;
+} srl_siphash_t;
+
+static inline uint64_t siphash_rotl(uint64_t x, unsigned b)
+{
+    return (x << b) | (x >> (64 - b));
+}
+
+static inline uint64_t siphash_load(const unsigned char *p)
+{
+    uint64_t v = 0;
+    for (int i = 7; i >= 0; i--)
+        v = v << 8 | p[i];
+    return v;
+}
+
+static void siphash_rounds(srl_siphash_t *h, unsigned n)
+{
+    while (n--) {
+        h->v0 += h->v1; h->v1 = siphash_rotl(h->v1, 13); h->v1 ^= h->v0; h->v0 = siphash_rotl(h->v0, 32);
+        h->v2 += h->v3; h->v3 = siphash_rotl(h->v3, 16); h->v3 ^= h->v2;
+        h->v0 += h->v3; h->v3 = siphash_rotl(h->v3, 21); h->v3 ^= h->v0;
+        h->v2 += h->v1; h->v1 = siphash_rotl(h->v1, 17); h->v1 ^= h->v2; h->v2 = siphash_rotl(h->v2, 32);
+    }
+}
+
+static void siphash_compress(srl_siphash_t *h, uint64_t m)
+{
+    h->v3 ^= m;
+    siphash_rounds(h, h->crounds);
+    h->v0 ^= m;
+}
+
+static void siphash_init(srl_siphash_t *h, const unsigned char *key, unsigned crounds, unsigned frounds, BOOL wide)
+{
+    uint64_t k0 = siphash_load(key), k1 = siphash_load(key + 8);
+    h->v0 = 0x736f6d6570736575ULL ^ k0;
+    h->v1 = 0x646f72616e646f6dULL ^ k1;
+    h->v2 = 0x6c7967656e657261ULL ^ k0;
+    h->v3 = 0x7465646279746573ULL ^ k1;
+    if (wide)
+        h->v1 ^= 0xee;
+    h->total = 0;
+    h->tail_len = 0;
+    h->crounds = crounds;
+    h->frounds = frounds;
+}
+
+static void siphash_update(srl_siphash_t *h, const unsigned char *data, size_t len)
+{
+    size_t i = 0;
+    h->total += len;
+    if (h->tail_len) {
+        while (i < len && h->tail_len < 8)
+            h->tail[h->tail_len++] = data[i++];
+        if (h->tail_len < 8)
+            return;
+        siphash_compress(h, siphash_load(h->tail));
+        h->tail_len = 0;
+    }
+    for (; len - i >= 8; i += 8)
+        siphash_compress(h, siphash_load(data + i));
+    while (i < len)
+        h->tail[h->tail_len++] = data[i++];
+}
+
+// writes the 8 or 16 byte little-endian tag
+static void siphash_final(srl_siphash_t *h, unsigned char *out, BOOL wide)
+{
+    uint64_t b = (h->total & 0xff) << 56;
+    for (unsigned i = 0; i < h->tail_len; i++)
+        b |= (uint64_t)h->tail[i] << (8 * i);
+    siphash_compress(h, b);
+    h->v2 ^= wide ? 0xee : 0xff;
+    for (int half = 0; half < (wide ? 2 : 1); half++) {
+        if (half)
+            h->v1 ^= 0xdd;
+        siphash_rounds(h, h->frounds);
+        uint64_t word = h->v0 ^ h->v1 ^ h->v2 ^ h->v3;
+        for (int i = 0; i < 8; i++)
+            out[8 * half + i] = (unsigned char)(word >> (8 * i));
+    }
+}
+
+// 0 for a checksum type this decoder can't verify
+static size_t checksum_tag_length(unsigned char type)
+{
+    return type == 0 ? 8 : (type == 1 || type == 2) ? 16 : 0;
+}
+
+static void siphash_init_type(srl_siphash_t *h, const unsigned char *key, unsigned char type)
+{
+    siphash_init(h, key, type == 2 ? 3 : 2, type == 2 ? 6 : 4, type != 0);
+}
+
+// checksum policies, as in Perl
+enum {
+    SRL_CHECKSUM_VERIFY_IF_AVAILABLE,
+    SRL_CHECKSUM_DIE,
+    SRL_CHECKSUM_IGNORE,
+    SRL_CHECKSUM_IGNORE_WARN,
+    SRL_CHECKSUM_REQUIRE,
+    SRL_CHECKSUM_REQUIRE_V2,
+    SRL_CHECKSUM_REQUIRE_V3,
+};
+
+static int checksum_required_mode(int policy)
+{
+    return policy == SRL_CHECKSUM_REQUIRE ? 1 : policy == SRL_CHECKSUM_REQUIRE_V2 ? 2
+         : policy == SRL_CHECKSUM_REQUIRE_V3 ? 3 : 0;
+}
+
+static BOOL checksum_policy_is_strict(int policy)
+{
+    return policy == SRL_CHECKSUM_DIE || checksum_required_mode(policy);
+}
+
+// hyphens and underscores are interchangeable in policy names
+static int parse_checksum_policy(NSString *name)
+{
+    if (!name)
+        return SRL_CHECKSUM_VERIFY_IF_AVAILABLE;
+    NSString *n = [name stringByReplacingOccurrencesOfString:@"-" withString:@"_"];
+    NSDictionary *policies = @{
+        @"verify_if_available": @(SRL_CHECKSUM_VERIFY_IF_AVAILABLE),
+        @"die": @(SRL_CHECKSUM_DIE),
+        @"allow_unsigned": @(SRL_CHECKSUM_DIE),
+        @"require_key": @(SRL_CHECKSUM_REQUIRE),
+        @"require": @(SRL_CHECKSUM_REQUIRE),
+        @"require_v1": @(SRL_CHECKSUM_REQUIRE),
+        @"require_v2": @(SRL_CHECKSUM_REQUIRE_V2),
+        @"require_v3": @(SRL_CHECKSUM_REQUIRE_V3),
+        @"ignore": @(SRL_CHECKSUM_IGNORE),
+        @"ignore_warn": @(SRL_CHECKSUM_IGNORE_WARN),
+    };
+    NSNumber *policy = [policies objectForKey:n];
+    if (!policy)
+        DOCUMENT_ERROR(@"Unknown checksumPolicy '%@'", name);
+    return [policy intValue];
+}
+
 @implementation SrlDecoder
 
 @synthesize error;
 @synthesize maxRecursionDepth;
 @synthesize maxUncompressedSize;
+@synthesize checksumKey;
+@synthesize checksumPolicy;
+@synthesize warningHandler;
+
++ (NSData *)prepareChecksumKey:(NSData *)key optionalKey:(NSData *)optionalKey
+{
+    unsigned char intermediate[16], out[16];
+    srl_siphash_t h;
+    siphash_init(&h, (const unsigned char *)"Call me Ishmael.", 2, 4, YES);
+    siphash_update(&h, (const unsigned char *)"Out damned spot!", 16);
+    siphash_update(&h, optionalKey.bytes, optionalKey.length);
+    siphash_final(&h, intermediate, YES);
+    siphash_init(&h, intermediate, 2, 4, YES);
+    siphash_update(&h, (const unsigned char *)"Luke, I am your father.", 23);
+    siphash_update(&h, key.bytes, key.length);
+    siphash_final(&h, out, YES);
+    return [NSData dataWithBytes:out length:sizeof out];
+}
+
+- (void)warn:(NSString *)message
+{
+    if (self.warningHandler)
+        self.warningHandler(message);
+    else
+        NSLog(@"SrlDecoder: %@", message);
+}
+
+// parses checksumPolicy and copies the key, padded or cut to 16 bytes, into key; the strict
+// policies take only an exact 16 byte key, and the require policies need one, as in Perl
+- (int)checksumSettings:(unsigned char *)key
+{
+    int policy = parse_checksum_policy(self.checksumPolicy);
+    NSData *k = self.checksumKey;
+    memset(key, 0, SRL_CHECKSUM_KEY_LENGTH);
+    if (!k) {
+        if (checksum_required_mode(policy))
+            DOCUMENT_ERROR(@"checksumPolicy '%@' requires a checksumKey", self.checksumPolicy);
+        return policy;
+    }
+    if (k.length != SRL_CHECKSUM_KEY_LENGTH) {
+        if (checksum_policy_is_strict(policy))
+            DOCUMENT_ERROR(@"checksumKey must be exactly %d bytes", SRL_CHECKSUM_KEY_LENGTH);
+        [self warn:[NSString stringWithFormat:@"checksumKey is %@ than 16 bytes; use prepareChecksumKey:optionalKey: to normalize it",
+                    k.length < SRL_CHECKSUM_KEY_LENGTH ? @"shorter" : @"longer"]];
+    }
+    memcpy(key, k.bytes, MIN(k.length, (NSUInteger)SRL_CHECKSUM_KEY_LENGTH));
+    return policy;
+}
+
+// verifies the checksum envelope before anything in the document is interpreted
+- (void)applyChecksumPolicy:(int)policy type:(unsigned char)type key:(const unsigned char *)key
+                      bytes:(const unsigned char *)bytes tag:(ssize_t)tag tagLength:(size_t)tagLength
+              payloadLength:(ssize_t)payloadLength payload:(ssize_t)payload end:(ssize_t)end
+{
+    BOOL strict = checksum_policy_is_strict(policy);
+    int minimum = checksum_required_mode(policy);
+    BOOL known = checksum_tag_length(type) != 0;
+    BOOL hasKey = known && self.checksumKey;
+    if (strict && !known)
+        DOCUMENT_ERROR(@"Unsupported Sereal checksum type %u", type);
+    if (minimum && type + 1 < minimum)
+        DOCUMENT_ERROR(@"checksumPolicy '%@' requires checksum mode v%d or higher", self.checksumPolicy, minimum);
+    if (strict && !hasKey)
+        DOCUMENT_ERROR(@"Checksummed Sereal document requires a checksumKey");
+    if (policy == SRL_CHECKSUM_IGNORE_WARN)
+        [self warn:@"Ignoring Sereal checksum authentication by request"];
+    else if (policy == SRL_CHECKSUM_VERIFY_IF_AVAILABLE && !hasKey)
+        [self warn:@"Decoding checksummed Sereal document without authentication: no matching checksum key is configured"];
+    if (!hasKey || !(policy == SRL_CHECKSUM_VERIFY_IF_AVAILABLE || strict))
+        return;
+
+    unsigned char actual[16];
+    unsigned char mismatch = 0;
+    srl_siphash_t h;
+    siphash_init_type(&h, key, type);
+    siphash_update(&h, bytes, tag);
+    siphash_update(&h, bytes + payloadLength, end - payloadLength);
+    siphash_final(&h, actual, type != 0);
+    for (size_t i = 0; i < tagLength; i++)
+        mismatch |= actual[i] ^ bytes[tag + i];
+    if (mismatch)
+        DOCUMENT_ERROR(@"Sereal packet checksum verification failed");
+}
 
 - (id)init
 {
@@ -806,6 +1041,8 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
     ssize_t total = someData.length;
     ssize_t index = 0;
     srl_decoder_t hdr = { .hdr = bytes, .len = total, .ofx = &index };
+    unsigned char key[SRL_CHECKSUM_KEY_LENGTH];
+    int policy = [self checksumSettings:key];
 
     if (total < SRL_MAGIC_STRLEN + 2)
         DOCUMENT_ERROR(@"Buffer too short");
@@ -826,25 +1063,22 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
     if ((version < 3) != (magic == SRL_MAGIC_STRING_UINT_LE))
         DOCUMENT_ERROR(@"Bad SRL Magic for protocol version %u", version);
 
-    switch (type) {
-        case SRL_PROTOCOL_ENCODING_RAW:
-        case SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL:
-            break;
-        case SRL_PROTOCOL_ENCODING_SNAPPY:
-            // its body runs to the end of the document, which only version 1 allowed
-            if (version == 1)
-                break;
-            DOCUMENT_ERROR(@"Non-incremental Snappy compression requires protocol version 1");
-        case SRL_PROTOCOL_ENCODING_ZLIB:
-            if (version >= 3)
-                break;
-        case SRL_PROTOCOL_ENCODING_ZSTD:
-            if (type == SRL_PROTOCOL_ENCODING_ZSTD && version >= 4)
-                break;
-        default:
-            DOCUMENT_ERROR(@"Sereal document type %u is not supported for protocol version %u",
-                           type >> SRL_PROTOCOL_VERSION_BITS, version);
-    }
+    // from version 6 the high bit of the type marks a keyed checksum envelope around the payload
+    BOOL protected = (type & SRL_PROTOCOL_ENCODING_CHECKSUM) != 0;
+    type &= ~SRL_PROTOCOL_ENCODING_CHECKSUM;
+    if (protected && version < 6)
+        DOCUMENT_ERROR(@"Checksummed Sereal documents require protocol version 6 or later");
+    if (!protected && checksum_required_mode(policy))
+        DOCUMENT_ERROR(@"checksumPolicy '%@' requires a checksummed document", self.checksumPolicy);
+
+    BOOL supported = type == SRL_PROTOCOL_ENCODING_RAW || type == SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL
+        // its body runs to the end of the document, or of the protected payload
+        || (type == SRL_PROTOCOL_ENCODING_SNAPPY && (version == 1 || protected))
+        || (type == SRL_PROTOCOL_ENCODING_ZLIB && version >= 3)
+        || (type == SRL_PROTOCOL_ENCODING_ZSTD && version >= 4);
+    if (!supported)
+        DOCUMENT_ERROR(@"Sereal document type %u is not supported for protocol version %u",
+                       vtype >> SRL_PROTOCOL_VERSION_BITS, version);
 
     // header suffix: opaque in version 1, an 8 bit field and optional user data after that
     ssize_t suffixSize = (ssize_t)read_varint(&hdr);
@@ -853,6 +1087,26 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
     index += suffixSize;
     // the protected payload, or the rest of the document
     ssize_t end = total;
+
+    if (protected) {
+        // <type> <tag length> <tag> <payload length> <payload>; the tag covers everything but itself
+        ADVANCE_OFFSET((&hdr), 1);
+        unsigned char ctype = (unsigned char)bytes[index];
+        unsigned long long tagLength = read_varint(&hdr);
+        size_t expected = checksum_tag_length(ctype);
+        CHECK_REMAINING((&hdr), (ssize_t)tagLength);
+        if (expected && tagLength != expected)
+            DOCUMENT_ERROR(@"Invalid checksum length %llu for checksum type %u", tagLength, ctype);
+        ssize_t tagStart = index + 1;
+        index += tagLength;
+        ssize_t payloadLengthStart = index + 1;
+        ssize_t payloadLength = (ssize_t)read_varint(&hdr);
+        CHECK_REMAINING((&hdr), payloadLength);
+        ssize_t payload = index + 1;
+        end = hdr.len = payload + payloadLength;
+        [self applyChecksumPolicy:policy type:ctype key:key bytes:(const unsigned char *)bytes tag:tagStart
+                     tagLength:(size_t)tagLength payloadLength:payloadLengthStart payload:payload end:end];
+    }
 
     if (header && version >= 2 && suffixSize > 0 && (bytes[suffixStart] & SRL_PROTOCOL_HDR_USER_DATA))
         *header = decode_value(&opt, bytes, suffixStart + 1, suffixStart + suffixSize, suffixStart, version, NO, NO);
@@ -921,7 +1175,10 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
 #endif
     }
 
-    return decode_value(&opt, body, bodyStart, bodyEnd, version >= 2 ? bodyStart - 1 : 0, version, YES, NO);
+    // a checksummed payload has to hold exactly the compression framing, or the body
+    if (protected && body != bytes && index != end - 1)
+        DOCUMENT_ERROR(@"Checksummed payload has %zd bytes after the compressed body", end - 1 - index);
+    return decode_value(&opt, body, bodyStart, bodyEnd, version >= 2 ? bodyStart - 1 : 0, version, YES, protected);
 }
 
 @end

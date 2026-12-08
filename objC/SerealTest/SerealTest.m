@@ -82,6 +82,7 @@ static char encoded_test[] = {
 {
     NSData *data = [NSData dataWithBytes:bytes length:length];
     SrlDecoder *decoder = [[SrlDecoder alloc] init];
+    decoder.warningHandler = ^(NSString *message) {};
     NSError *err = nil;
     id obj = nil;
     STAssertNoThrow(obj = [decoder decode:data error:&err], @"decoder threw on %@", what);
@@ -405,6 +406,133 @@ static NSData *declared(unsigned char format, const char *body, size_t length)
     ASSERT_REJECTS("=\xF3rl\x44\x00\x14\x28\xb5\x2f\xfd\x20\x01\x09\x00\x00\x01\x28\xb5\x2f\xfd\x20\x01\x09\x00\x00\x01",
                    @"two zstd frames");
 #endif
+}
+
+static NSData *checksum_key(void)
+{
+    return [NSData dataWithBytes:"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f" length:16];
+}
+
+static NSData *hex(const char *string)
+{
+    NSMutableData *data = [NSMutableData data];
+    for (; string[0] && string[1]; string += 2) {
+        unsigned int byte;
+        sscanf(string, "%2x", &byte);
+        unsigned char b = byte;
+        [data appendBytes:&b length:1];
+    }
+    return data;
+}
+
+- (SrlDecoder *)checksumDecoder:(NSString *)policy key:(NSData *)key warnings:(NSMutableArray *)warnings
+{
+    SrlDecoder *decoder = [[SrlDecoder alloc] init];
+    decoder.checksumPolicy = policy;
+    decoder.checksumKey = key;
+    decoder.warningHandler = ^(NSString *message) { [warnings addObject:message]; };
+    return decoder;
+}
+
+- (void)testPerlChecksumFixtures
+{
+    NSMutableArray *names = [NSMutableArray array];
+    for (int v = 6; v <= 7; v++) {
+        for (int mode = 1; mode <= 3; mode++)
+            [names addObject:[NSString stringWithFormat:@"checksum%d_v%d", mode, v]];
+        [names addObject:[NSString stringWithFormat:@"checksum_snappy_v%d", v]];
+        [names addObject:[NSString stringWithFormat:@"checksum_zlib_v%d", v]];
+#ifdef SRL_HAVE_ZSTD
+        [names addObject:[NSString stringWithFormat:@"checksum_zstd_v%d", v]];
+#endif
+        [names addObject:[NSString stringWithFormat:@"checksum_header_v%d", v]];
+    }
+    NSMutableArray *warnings = [NSMutableArray array];
+    for (NSString *name in names) {
+        int version = [[name substringFromIndex:name.length - 1] intValue];
+        // verified with the key under every policy that verifies
+        for (NSString *policy in @[@"verify-if-available", @"die", @"require_key"])
+            [self assertFixture:name version:version decoder:[self checksumDecoder:policy key:checksum_key() warnings:warnings]];
+        STAssertEqualObjects(warnings, @[], @"%@ warned with a key", name);
+        // without a key the default policy warns and decodes, as Perl does
+        [self assertFixture:name version:version decoder:[self checksumDecoder:nil key:nil warnings:warnings]];
+        STAssertTrue(warnings.count == 1, @"%@ should warn once without a key: %@", name, warnings);
+        [warnings removeAllObjects];
+    }
+}
+
+- (void)testChecksumPolicies
+{
+    NSMutableArray *warnings = [NSMutableArray array];
+    NSData *good = fixture(@"checksum3_v7");
+    // a flipped tag byte, and a flipped payload byte (part of the "abcd" string)
+    NSMutableData *badTag = [good mutableCopy];
+    ((unsigned char *)badTag.mutableBytes)[10] ^= 1;
+    NSMutableData *badPayload = [good mutableCopy];
+    ((unsigned char *)badPayload.mutableBytes)[good.length - 10] ^= 1;
+    NSData *wrongKey = [SrlDecoder prepareChecksumKey:[@"objc" dataUsingEncoding:NSUTF8StringEncoding] optionalKey:nil];
+    NSError *err = nil;
+
+    STAssertEqualObjects(wrongKey, hex("8adde0bb692995d1455f0bf95384af29"), @"prepareChecksumKey differs from Perl");
+    STAssertEqualObjects([SrlDecoder prepareChecksumKey:[@"objc" dataUsingEncoding:NSUTF8StringEncoding]
+                                            optionalKey:[@"salt" dataUsingEncoding:NSUTF8StringEncoding]],
+                         hex("2f6bba75e037dc3a383b14c3b1ac5c3f"), @"prepareChecksumKey with an optional key differs from Perl");
+
+    struct { NSString *policy; NSData *key; NSData *data; BOOL decodes; int warnings; } cases[] = {
+        // a mismatch is always an error when the tag is verified
+        { nil, checksum_key(), badTag, NO, 0 },
+        { nil, checksum_key(), badPayload, NO, 0 },
+        { nil, wrongKey, good, NO, 0 },
+        { @"die", wrongKey, good, NO, 0 },
+        // verify-if-available without a key cannot notice the damage
+        { nil, nil, badTag, YES, 1 },
+        { @"verify_if_available", nil, badTag, YES, 1 },
+        // die and allow_unsigned need a key for checksummed documents, but accept unprotected ones
+        { @"die", nil, good, NO, 0 },
+        { @"allow-unsigned", nil, fixture(@"raw_v7"), YES, 0 },
+        // the require policies need a key and reject unprotected documents and weaker modes
+        { @"require_key", nil, good, NO, 0 },
+        { @"require-key", checksum_key(), fixture(@"raw_v7"), NO, 0 },
+        { @"require_v1", checksum_key(), fixture(@"checksum1_v7"), YES, 0 },
+        { @"require_v2", checksum_key(), fixture(@"checksum1_v7"), NO, 0 },
+        { @"require_v2", checksum_key(), fixture(@"checksum2_v7"), YES, 0 },
+        { @"require_v3", checksum_key(), fixture(@"checksum2_v6"), NO, 0 },
+        { @"require_v3", checksum_key(), good, YES, 0 },
+        // ignore skips verification, even with a key
+        { @"ignore", checksum_key(), badTag, YES, 0 },
+        { @"ignore-warn", checksum_key(), badTag, YES, 1 },
+        { @"ignore_warn", checksum_key(), fixture(@"raw_v7"), YES, 0 },
+        // strict policies take only 16 byte keys; the others pad and warn
+        { @"die", [NSData dataWithBytes:"short" length:5], good, NO, 0 },
+        { nil, [NSData dataWithBytes:"short" length:5], good, NO, 1 },
+        { @"no-such-policy", checksum_key(), good, NO, 0 },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        [warnings removeAllObjects];
+        SrlDecoder *decoder = [self checksumDecoder:cases[i].policy key:cases[i].key warnings:warnings];
+        id obj = [decoder decode:cases[i].data error:&err];
+        if (cases[i].decodes)
+            STAssertNotNil(obj, @"case %zu (%@) should decode: %@", i, cases[i].policy, err);
+        else
+            STAssertNil(obj, @"case %zu (%@) should be rejected", i, cases[i].policy);
+        STAssertTrue((int)warnings.count == cases[i].warnings, @"case %zu (%@) warned %@", i, cases[i].policy, warnings);
+    }
+
+    // checksummed types before version 6, and the envelope's framing
+    ASSERT_REJECTS("=\xF3rl\x85\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x01\x01", @"a checksum in version 5");
+    ASSERT_REJECTS("=\xF3rl\x86\x00\x00\x07\x00\x00\x00\x00\x00\x00\x00\x01\x01", @"a checksum of the wrong length");
+    ASSERT_REJECTS("=\xF3rl\x86\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x05\x01", @"a payload length past the end");
+    ASSERT_REJECTS("=\xF3rl\x86\x00\x00\x30\x00\x00\x00", @"a checksum length past the end");
+    // the payload must end with the body; bytes after the payload are not part of the document
+    ASSERT_REJECTS("=\xF3rl\x86\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x02\x01\x01", @"a payload with trailing bytes");
+    NSMutableData *trailing = [good mutableCopy];
+    [trailing appendBytes:"\x01" length:1];
+    STAssertNotNil([[self checksumDecoder:nil key:checksum_key() warnings:warnings] decode:trailing error:&err],
+                   @"bytes after the payload should be ignored: %@", err);
+    // non-incremental Snappy is valid in a checksummed document, which bounds it
+    NSData *snappy = hex("3df3726c96000008000000000000000003010001");
+    STAssertEqualObjects([[self checksumDecoder:@"ignore" key:nil warnings:warnings] decode:snappy error:&err], @1,
+                         @"checksummed non-incremental Snappy: %@", err);
 }
 
 - (void)testUncompressedSizeLimit
