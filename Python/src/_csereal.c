@@ -451,32 +451,41 @@ decode_array(srl_dec *d, uint64_t ln, int tracked, uint64_t track_pos)
     if (ln > (uint64_t)REMAINING(d))
         return srl_error("bad array: count %llu exceeds remaining input",
                          (unsigned long long)ln);
+    if (tracked) {
+        /* Elements can refer back to a tracked list before it is full and
+         * callbacks may see it, so it grows one element at a time like the
+         * pure Python list does. */
+        a = PyList_New(0);
+        if (!a)
+            return NULL;
+        if (tt_set(&d->tracked, track_pos, a) < 0)
+            goto fail;
+        for (i = 0; i < ln; i++) {
+            PyObject *item = decode_bytes(d, 0, NULL, 0);
+            int rc;
+            if (!item)
+                goto fail;
+            rc = PyList_Append(a, item);
+            Py_DECREF(item);
+            if (rc < 0)
+                goto fail;
+        }
+        return a;
+    }
+    /* Nothing else refers to an untracked list until it is returned, and
+     * keeping it away from the garbage collector until then means not even
+     * gc.get_objects() in a callback can see its empty slots. */
     a = PyList_New((Py_ssize_t)ln);
     if (!a)
         return NULL;
-    if (tracked) {
-        /* Elements can refer back to this list before it is full, and
-         * callbacks may see it, so it must never hold NULL slots. */
-        for (i = 0; i < ln; i++) {
-            Py_INCREF(Py_None);
-            PyList_SET_ITEM(a, (Py_ssize_t)i, Py_None);
-        }
-        if (tt_set(&d->tracked, track_pos, a) < 0)
-            goto fail;
-    }
+    PyObject_GC_UnTrack(a);
     for (i = 0; i < ln; i++) {
         PyObject *item = decode_bytes(d, 0, NULL, 0);
         if (!item)
             goto fail;
-        if (tracked) {
-            PyObject *old = PyList_GET_ITEM(a, (Py_ssize_t)i);
-            PyList_SET_ITEM(a, (Py_ssize_t)i, item);
-            Py_DECREF(old);
-        }
-        else {
-            PyList_SET_ITEM(a, (Py_ssize_t)i, item);
-        }
+        PyList_SET_ITEM(a, (Py_ssize_t)i, item);
     }
+    PyObject_GC_Track(a);
     return a;
 fail:
     Py_DECREF(a);
