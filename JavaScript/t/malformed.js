@@ -3,10 +3,16 @@
 var fs = require("fs"), vm = require("vm"), path = require("path");
 
 var root = path.join(__dirname, "..");
-var ctx = { console: console };
-vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(path.join(root, "libs/zlib-0.2.0/zlib.min.js"), "utf8"), ctx);
-vm.runInContext("var Zlib = this.Zlib;" + fs.readFileSync(path.join(root, "build/sereal.js"), "utf8") + "\nthis.Sereal = Sereal;", ctx);
+// A context has only the ECMAScript globals; pass in TextDecoder as Node and
+// browsers provide it. Without it the decoder takes its fallback UTF-8 path.
+function loadSereal(globals) {
+    var ctx = Object.assign({ console: console }, globals);
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(root, "libs/zlib-0.2.0/zlib.min.js"), "utf8"), ctx);
+    vm.runInContext("var Zlib = this.Zlib;" + fs.readFileSync(path.join(root, "build/sereal.js"), "utf8") + "\nthis.Sereal = Sereal;", ctx);
+    return ctx;
+}
+var ctx = loadSereal({ TextDecoder: TextDecoder });
 var Sereal = ctx.Sereal;
 var CtxUint8Array = vm.runInContext("Uint8Array", ctx);
 
@@ -402,6 +408,125 @@ ok(new Sereal.Decoder({maxDepth: 1}).decodeDocument(v3doc(scalarRefs)).body !== 
     refs.push(7);
     rejectsWith(function () { new Sereal.Decoder().decodeDocument(v3doc(refs)); }, /nesting deeper than/,
         "a long REFN chain is still bounded");
+})();
+
+// STR_UTF8 accepts exactly the well-formed UTF-8 of RFC 3629 and keeps a
+// leading BOM, with and without TextDecoder.
+[["TextDecoder", ctx], ["fallback", loadSereal({})]].forEach(function (pair) {
+    var label = pair[0], S = pair[1].Sereal, U8 = vm.runInContext("Uint8Array", pair[1]);
+    function str(hex) {
+        var n = hex.length / 2, len = [];
+        do { len.push((n & 127) | (n >= 128 ? 128 : 0)); n >>>= 7; } while (n);
+        return "27" + Buffer.from(len).toString("hex") + hex;
+    }
+    function dec(body) { return new S.Decoder().decodeDocument(new U8(Buffer.from(HEADER + body, "hex"))).body; }
+    function accepts(hex, expected, name) {
+        var got;
+        try { got = dec(str(hex)); } catch (e) { got = e; }
+        ok(got === expected, label + " STR_UTF8 " + name, typeof got === "string" ? JSON.stringify(got) : String(got && got.msg));
+    }
+    function refuses(hex, name) {
+        try {
+            var got = dec(str(hex));
+            ok(false, label + " STR_UTF8 refuses " + name, "decoded " + JSON.stringify(got));
+        } catch (e) {
+            ok(e instanceof S.SerealException && e.msg === "URIError: URI malformed", label + " STR_UTF8 refuses " + name,
+                e && (e.msg || e.message));
+        }
+    }
+    var ascii40 = repeat("61", 40);
+    accepts("", "", "empty string");
+    accepts("616263", "abc", "short ASCII");
+    accepts(ascii40, repeat("a", 40), "long ASCII");
+    accepts("00", "\u0000", "NUL");
+    accepts("7f", "\u007f", "DEL");
+    accepts(repeat("61", 7) + "cebb", "aaaaaaaλ", "short ASCII then two-byte");
+    accepts(ascii40 + "cebb", repeat("a", 40) + "λ", "long ASCII then two-byte");
+    accepts("c280", "\u0080", "lowest two-byte");
+    accepts("dfbf", "߿", "highest two-byte");
+    accepts("e0a080", "ࠀ", "lowest three-byte");
+    accepts("ed9fbf", "퟿", "below the surrogates");
+    accepts("ee8080", "", "above the surrogates");
+    accepts("efbfbf", "￿", "U+FFFF");
+    accepts("efbbbf41", "﻿A", "leading BOM kept");
+    accepts("41efbbbf", "A﻿", "BOM inside kept");
+    accepts("f0908080", "𐀀", "lowest four-byte");
+    accepts("f09f9880", "😀", "emoji");
+    accepts("f48fbfbf", "􏿿", "U+10FFFF");
+    refuses("80", "lone continuation byte");
+    refuses("61bf", "continuation byte after ASCII");
+    refuses("c080", "overlong NUL");
+    refuses("c1bf", "overlong two-byte");
+    refuses("e08080", "overlong three-byte NUL");
+    refuses("e09fbf", "overlong three-byte");
+    refuses("f0808080", "overlong four-byte NUL");
+    refuses("f08fbfbf", "overlong four-byte");
+    refuses("eda080", "high surrogate");
+    refuses("edbfbf", "low surrogate");
+    refuses("eda0bdedb880", "CESU-8 surrogate pair");
+    refuses("f4908080", "code point above U+10FFFF");
+    refuses("f5808080", "lead byte F5");
+    refuses("f888808080", "five-byte form");
+    refuses("fe", "byte FE");
+    refuses("ff", "byte FF");
+    refuses("ce", "truncated two-byte");
+    refuses("e4b8", "truncated three-byte");
+    refuses("f09f98", "truncated four-byte");
+    refuses(ascii40 + "ce", "long string truncated at the end");
+    refuses("ce41", "two-byte with ASCII continuation");
+    refuses("e4b841", "three-byte with ASCII continuation");
+    refuses(repeat("61", 20) + "ff" + repeat("61", 20), "bad byte inside a long string");
+    try {
+        dec("51" + str("ff") + "01");
+        ok(false, label + " STR_UTF8 hash key refuses bad UTF-8");
+    } catch (e) {
+        ok(e instanceof S.SerealException && e.msg === "URIError: URI malformed", label + " STR_UTF8 hash key refuses bad UTF-8",
+            e && (e.msg || e.message));
+    }
+    var h = dec("52" + str("cebb") + "01" + str("616263") + "02");
+    ok(JSON.stringify(h) === '{"λ":1,"abc":2}', label + " STR_UTF8 hash keys", JSON.stringify(h));
+});
+
+// Hash keys become own enumerable, writable, configurable data properties,
+// even where Object.prototype has a property, a setter or is frozen.
+(function () {
+    function sb(text) { return (0x60 + text.length).toString(16) + Buffer.from(text).toString("hex"); }
+    function hashHex(pairs) {
+        return (0x50 + pairs.length).toString(16) + pairs.map(function (p) { return sb(p[0]) + "0" + p[1]; }).join("");
+    }
+    function check(S, U8, label, pairs, expected) {
+        var h = new S.Decoder().decodeDocument(new U8(Buffer.from(HEADER + hashHex(pairs), "hex"))).body;
+        var keys = Object.keys(expected);
+        var good = JSON.stringify(Object.getOwnPropertyNames(h)) === JSON.stringify(keys) && keys.every(function (k) {
+            var d = Object.getOwnPropertyDescriptor(h, k);
+            return d && d.value === expected[k] && d.enumerable && d.writable && d.configurable && !d.get && !d.set;
+        });
+        ok(good, label, JSON.stringify(Object.getOwnPropertyNames(h)));
+        return h;
+    }
+    var U8 = vm.runInContext("Uint8Array", ctx);
+    var h = check(Sereal, U8, "hash keys named after Object.prototype members are own properties",
+        [["toString", 1], ["constructor", 2], ["hasOwnProperty", 3], ["valueOf", 4], ["x", 5]],
+        { toString: 1, constructor: 2, hasOwnProperty: 3, valueOf: 4, x: 5 });
+    ok(Object.getPrototypeOf(h) === vm.runInContext("Object.prototype", ctx), "shadowing keys keep the prototype");
+    check(Sereal, U8, "integer-like hash keys come first, as for plain objects",
+        [["b", 1], ["1", 2], ["a", 3]], { "1": 2, b: 1, a: 3 });
+    check(Sereal, U8, "a repeated __proto__ key keeps the last value",
+        [["__proto__", 1], ["__proto__", 2]], { ["__proto__"]: 2 });
+    check(Sereal, U8, "a repeated inherited key keeps the last value",
+        [["toString", 1], ["toString", 2]], { toString: 2 });
+
+    var trapped = loadSereal({ TextDecoder: TextDecoder });
+    vm.runInContext("var setterCalls = 0; Object.defineProperty(Object.prototype, 'trap', " +
+        "{ set: function (v) { setterCalls++; }, get: function () { return 'inherited'; }, configurable: true });", trapped);
+    check(trapped.Sereal, vm.runInContext("Uint8Array", trapped), "a setter on Object.prototype is not called",
+        [["trap", 1], ["other", 2]], { trap: 1, other: 2 });
+    ok(vm.runInContext("setterCalls", trapped) === 0, "Object.prototype setter saw no hash key");
+
+    var frozen = loadSereal({ TextDecoder: TextDecoder });
+    vm.runInContext("Object.freeze(Object.prototype);", frozen);
+    check(frozen.Sereal, vm.runInContext("Uint8Array", frozen), "a frozen Object.prototype does not block shadowing keys",
+        [["toString", 1], ["__proto__", 2], ["y", 3]], { toString: 1, ["__proto__"]: 2, y: 3 });
 })();
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");
