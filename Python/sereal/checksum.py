@@ -3,6 +3,36 @@ import struct
 
 TAG_LENGTHS = (8, 16, 16)
 _WORD_MASK = (1 << 64) - 1
+_POLICIES = {
+    'verify_if_available': 'verify_if_available',
+    'die': 'die',
+    'allow_unsigned': 'die',
+    'require': 'require_v1',
+    'require_key': 'require_v1',
+    'require_v1': 'require_v1',
+    'require_v2': 'require_v2',
+    'require_v3': 'require_v3',
+    'ignore': 'ignore',
+    'ignore_warn': 'ignore_warn',
+}
+REQUIRED_MODE = {'require_v1': 1, 'require_v2': 2, 'require_v3': 3}
+
+
+def parse_policy(name, key, *, require_checksum=False):
+    policy = _POLICIES.get(name.replace('-', '_')) if isinstance(name, str) else None
+    if policy is None:
+        raise ValueError('unknown checksum_policy {!r}'.format(name))
+    check_key(key)
+    if require_checksum:
+        if policy in ('ignore', 'ignore_warn'):
+            raise ValueError('require_checksum conflicts with checksum_policy {!r}'.format(name))
+        if key is None:
+            raise ValueError('require_checksum needs a checksum_key')
+        if policy not in REQUIRED_MODE:
+            policy = 'require_v1'
+    if policy in REQUIRED_MODE and key is None:
+        raise ValueError('checksum_policy {!r} requires a checksum_key'.format(name))
+    return policy
 
 
 def check_key(key):

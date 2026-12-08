@@ -76,6 +76,93 @@ class TestProtocol(unittest.TestCase):
         with self.assertRaisesRegex(SrlError, 'keyed checksum is required'):
             SrlDecoder(checksum_key=key, require_checksum=True).decode(SrlEncoder().encode(1))
 
+    def test_require_checksum_policy_names_and_strength(self):
+        key = bytes(16)
+        unsigned = SrlEncoder().encode(1)
+        policies = (
+            (1, ('require', 'require_key', 'require-key', 'require_v1', 'require-v1')),
+            (2, ('require_v2', 'require-v2')),
+            (3, ('require_v3', 'require-v3')),
+        )
+        for minimum, names in policies:
+            for name in names:
+                with self.subTest(name=name):
+                    for constructor in (SrlEncoder, SrlDecoder):
+                        with self.assertRaisesRegex(ValueError, 'requires a checksum_key'):
+                            constructor(checksum_policy=name)
+                    options = dict(checksum_key=key, checksum_policy=name)
+                    decoder = SrlDecoder(**options)
+                    with self.assertRaisesRegex(SrlError, 'keyed checksum is required'):
+                        decoder.decode(unsigned)
+                    for mode in (1, 2, 3):
+                        if mode < minimum:
+                            with self.assertRaisesRegex(ValueError, 'requires checksum mode'):
+                                SrlEncoder(checksum_type=mode - 1, **options)
+                            wire = SrlEncoder(checksum_key=key, checksum_type=mode - 1).encode(1)
+                            with self.assertRaisesRegex(SrlError, 'requires checksum mode'):
+                                decoder.decode(wire)
+                        else:
+                            wire = SrlEncoder(checksum_type=mode - 1, **options).encode(1)
+                            self.assertEqual(decoder.decode(wire), 1)
+
+    def test_optional_checksum_policies(self):
+        key = bytes(16)
+        wrong_key = bytes(range(16))
+        unsigned = SrlEncoder().encode(7)
+        signed = SrlEncoder(checksum_key=key).encode(7)
+        unknown_type = signed[:6] + b'\x03' + signed[7:]
+        for name in ('die', 'allow_unsigned', 'allow-unsigned', 'verify-if-available',
+                     'verify_if_available', 'verify-if_available', 'verify_if-available'):
+            with self.subTest(name=name):
+                self.assertEqual(SrlEncoder(checksum_key=key, checksum_policy=name).encode(7), signed)
+                self.assertEqual(SrlDecoder(checksum_policy=name).decode(unsigned), 7)
+                decoder = SrlDecoder(checksum_key=key, checksum_policy=name)
+                self.assertEqual(decoder.decode(signed), 7)
+                with self.assertRaisesRegex(SrlError, 'checksum verification failed'):
+                    SrlDecoder(checksum_policy=name, checksum_key=wrong_key).decode(signed)
+                if name.startswith('verify'):
+                    with self.assertWarnsRegex(UserWarning, 'without authentication'):
+                        self.assertEqual(SrlDecoder(checksum_policy=name).decode(signed), 7)
+                    with self.assertWarnsRegex(UserWarning, 'unsupported checksum type'):
+                        self.assertEqual(decoder.decode(unknown_type), 7)
+                else:
+                    with self.assertRaisesRegex(SrlError, 'requires a checksum_key'):
+                        SrlDecoder(checksum_policy=name).decode(signed)
+                    with self.assertRaisesRegex(SrlError, 'unsupported checksum type'):
+                        decoder.decode(unknown_type)
+
+    def test_ignore_checksum_policies(self):
+        key = bytes(16)
+        for name in ('ignore', 'ignore-warn', 'ignore_warn'):
+            with self.subTest(name=name):
+                wire = SrlEncoder(checksum_key=key, checksum_policy=name).encode(7)
+                self.assertEqual(SrlDecoder(checksum_key=key, require_checksum=True).decode(wire), 7)
+                decoder = SrlDecoder(checksum_key=bytes(range(16)), checksum_policy=name)
+                if name == 'ignore':
+                    self.assertEqual(decoder.decode(wire), 7)
+                else:
+                    with self.assertWarnsRegex(UserWarning, 'ignoring checksum'):
+                        self.assertEqual(decoder.decode(wire), 7)
+                with self.assertRaisesRegex(SrlError, 'payload length mismatch'):
+                    decoder.decode(wire[:-1])
+
+    def test_require_checksum_with_policy(self):
+        key = bytes(16)
+        unsigned = SrlEncoder().encode(1)
+        for name in ('allow-unsigned', 'verify-if_available'):
+            decoder = SrlDecoder(checksum_key=key, require_checksum=True, checksum_policy=name)
+            with self.subTest(name=name), self.assertRaisesRegex(SrlError, 'keyed checksum is required'):
+                decoder.decode(unsigned)
+        decoder = SrlDecoder(checksum_key=key, require_checksum=True, checksum_policy='require-v3')
+        with self.assertRaisesRegex(SrlError, 'requires checksum mode v3'):
+            decoder.decode(SrlEncoder(checksum_key=key, checksum_type=1).encode(1))
+        for name in ('ignore', 'ignore-warn', 'ignore_warn'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'require_checksum conflicts'):
+                SrlDecoder(checksum_key=key, require_checksum=True, checksum_policy=name)
+        for constructor in (SrlDecoder, SrlEncoder):
+            with self.assertRaisesRegex(ValueError, 'unknown checksum_policy'):
+                constructor(checksum_policy='require--v2')
+
     def test_header_graph_is_independent_of_body(self):
         graph = ['abc' * 100]
         graph.append(graph)
