@@ -15,6 +15,7 @@
 #include <ctype.h>
 #include <float.h>
 #include <math.h>
+#include <zlib.h>
 
 typedef struct __srl_decoder_t {
     char    *hdr;
@@ -830,6 +831,10 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
             // its body runs to the end of the document, which only version 1 allowed
             if (version == 1)
                 break;
+            DOCUMENT_ERROR(@"Non-incremental Snappy compression requires protocol version 1");
+        case SRL_PROTOCOL_ENCODING_ZLIB:
+            if (version >= 3)
+                break;
         default:
             DOCUMENT_ERROR(@"Sereal document type %u is not supported for protocol version %u",
                            type >> SRL_PROTOCOL_VERSION_BITS, version);
@@ -872,6 +877,20 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
         if (ret != CSNAPPY_E_OK || olen != ulen)
             DOCUMENT_ERROR(@"csnappy_decompress returned %d after %u of %u bytes", ret, olen, ulen);
         index += blen - 1;
+        bodyEnd = headerLength + ulen;
+    } else if (type == SRL_PROTOCOL_ENCODING_ZLIB) {
+        unsigned long long ulen = read_varint(&hdr);
+        ssize_t clen = (ssize_t)read_varint(&hdr);
+        CHECK_REMAINING((&hdr), clen);
+        // a DEFLATE copy emits at most 258 bytes and costs at least two bits
+        if (!clen || ulen / 1032 >= (unsigned long long)clen || ulen != (uLongf)ulen || clen != (uLong)clen)
+            DOCUMENT_ERROR(@"Impossible zlib body lengths: %llu bytes from %zd", ulen, clen);
+        body = alloc_body(&opt, headerLength, ulen, "zlib", uncompressed);
+        uLongf dlen = (uLongf)ulen;
+        int ret = uncompress((Bytef *)body + headerLength, &dlen, (const Bytef *)bytes + index + 1, (uLong)clen);
+        if (ret != Z_OK || dlen != ulen)
+            DOCUMENT_ERROR(@"zlib decompression failed with error %d after %lu of %llu bytes", ret, (unsigned long)dlen, ulen);
+        index += clen;
         bodyEnd = headerLength + ulen;
     }
 

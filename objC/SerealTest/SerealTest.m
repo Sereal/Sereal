@@ -366,6 +366,22 @@ static NSData *declared(unsigned char format, const char *body, size_t length)
     ASSERT_REJECTS("=srl\x02\x00\x42\x28\x62" "ab" "\x2f\x02", @"a COPY of a reference");
 }
 
+- (void)testPerlZlibFixtures
+{
+    for (int v = 3; v <= 7; v++)
+        [self assertFixture:[NSString stringWithFormat:@"zlib_v%d", v] version:v];
+    // zlib arrived in protocol version 3
+    ASSERT_REJECTS("=srl\x32\x00\x01\x09\x78\x9c\x63\x04\x00\x00\x02\x00\x02", @"zlib in version 2");
+    // a 1GB body, over the default limit, and one that no 9 byte stream can produce
+    ASSERT_REJECTS("=\xF3rl\x33\x00\x80\x80\x80\x80\x04\x09\x78\x9c\x63\x04\x00\x00\x02\x00\x02", @"an oversized zlib body");
+    ASSERT_REJECTS("=\xF3rl\x33\x00\x80\x80\x01\x09\x78\x9c\x63\x04\x00\x00\x02\x00\x02", @"an impossible zlib body");
+    // the stream holds the one byte body \x01, but the header claims 2, or the stream is cut short
+    STAssertEqualObjects(DECODE("=\xF3rl\x33\x00\x01\x09\x78\x9c\x63\x04\x00\x00\x02\x00\x02"), @1, @"a minimal zlib body");
+    ASSERT_REJECTS("=\xF3rl\x33\x00\x02\x09\x78\x9c\x63\x04\x00\x00\x02\x00\x02", @"a zlib body shorter than declared");
+    ASSERT_REJECTS("=\xF3rl\x33\x00\x01\x05\x78\x9c\x63\x04\x00", @"a truncated zlib stream");
+    ASSERT_REJECTS("=\xF3rl\x33\x00\x01\x09\x78\x9c\x63\x04", @"a zlib length past the end");
+}
+
 - (void)testUncompressedSizeLimit
 {
     NSData *data = fixture(@"snappy_v7");

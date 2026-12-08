@@ -3,18 +3,18 @@
 # usage: build.sh OUTDIR
 # On macOS this needs only the Xcode command line tools. On Linux it needs a
 # clang-built GNUstep (libobjc2 + gnustep-base); set GNUSTEP_SH to its
-# GNUstep.sh if gnustep-config is not on PATH.
+# GNUstep.sh if gnustep-config is not on PATH. Both need zlib.
 set -e
 OUT=${1:?usage: build.sh OUTDIR}
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$HERE/..
 if [ "$(uname)" = Darwin ]; then
     FLAGS="-fobjc-arc -fblocks -Wall"
-    LIBS="-framework Foundation"
+    LIBS="-framework Foundation -lz"
 else
     if [ -n "$GNUSTEP_SH" ]; then . "$GNUSTEP_SH"; fi
     FLAGS="$(gnustep-config --objc-flags) -fobjc-arc -fblocks -Wall"
-    LIBS="$(gnustep-config --base-libs)"
+    LIBS="$(gnustep-config --base-libs) -lz"
 fi
 mkdir -p "$OUT"
 for f in SrlDecoder SrlEncoder SrlObject SrlAdditions Sereal; do
