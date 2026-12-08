@@ -1630,9 +1630,24 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                     }
 
                     case SRL_HDR_ALIAS:
-                        debug_print("ALIAS is handled like COPY, deferring to COPY, d->pos = %d\n", decoder->pos);
+                        /* ALIAS names a tracked value, like REFP. Erlang has
+                         * no aliases, so it yields the same term, shared from
+                         * the tracked-term map rather than decoded again. */
+                        debug_print("ALIAS, d->pos = %d\n", decoder->pos);
+                        status_stack_pop(decoder, ST_VALUE);
+                        decoder->pos++;
 
-                        // no break, we handle ALIAS like COPY
+                        READ_VARINT_OR_FAIL(int64_value);
+                        if (int64_value < decoder->value_start || int64_value > INT_MAX) {
+                            result = dec_error(decoder, "ALIAS offset out of range");
+                            goto done;
+                        }
+                        if (!enif_get_map_value(env, refs, enif_make_int(env, (int)int64_value), &val)) {
+                            result = dec_error(decoder, "ALIAS target is not a tracked value");
+                            goto done;
+                        }
+                        curr = enif_make_list_cell(env, val, curr);
+                        break;
 
                     case SRL_HDR_COPY: {
                         debug_print("COPY, d->pos = %d\n", decoder->pos);
@@ -1652,9 +1667,8 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         }
                         /* COPY may only repeat a string: a COPY of anything
                          * else was never legal, and repeating a container a
-                         * few bytes at a time multiplies the decoded data.
-                         * ALIAS shares this code and may name any value. */
-                        if ( (decoder->buffer[copy_tag_pos] & ~SRL_HDR_TRACK_FLAG) == SRL_HDR_COPY ) {
+                         * few bytes at a time multiplies the decoded data */
+                        {
                             unsigned char target = decoder->buffer[(int)int64_value + decoder->body_pos]
                                                  & ~SRL_HDR_TRACK_FLAG;
                             if (  target != SRL_HDR_BINARY && target != SRL_HDR_STR_UTF8

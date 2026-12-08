@@ -15,9 +15,18 @@ copy_test_() ->
      %% ["ab", COPY 2] is fine
      ?_assertEqual({ok, [[<<"ab">>, <<"ab">>]]},
                    sereal:decode(binary:decode_hex(<<"3df3726c0300426261622f02">>), [{arrayref_to_list}])),
-     %% ALIAS shares COPY's code, so the rule against nesting is still
-     %% checked: ["ab", [COPY 2], ALIAS 5] aliases the array holding a COPY
-     ?_assertEqual('COPY inside a COPY is not allowed', err(<<"3df3726c03004362616241" "2f022e05">>)),
+     %% ALIAS names a tracked value, as REFP does: ["ab", [COPY 2], ALIAS 5]
+     %% names an array that was never tracked
+     ?_assertEqual('ALIAS target is not a tracked value', err(<<"3df3726c03004362616241" "2f022e05">>)),
+     %% ["k", tracked [COPY 2], ALIAS 4]: the aliased array holds a COPY,
+     %% which used to count as a COPY inside a COPY
+     ?_assertEqual({ok, [[<<"k">>, [<<"k">>], [<<"k">>]]]},
+                   sereal:decode(binary:decode_hex(<<"3df3726c030043616bc12f022e04">>), [{arrayref_to_list}])),
+     %% [tracked 7, ALIAS 2]
+     ?_assertEqual({ok, [[7, 7]]},
+                   sereal:decode(binary:decode_hex(<<"3df3726c030042872e02">>), [{arrayref_to_list}])),
+     %% ALIAS forward, to the array that holds it
+     ?_assertEqual('ALIAS target is not a tracked value', err(<<"3df3726c0300c12e01">>)),
      %% COPY pointing at itself
      ?_assertEqual('COPY offset out of range', err(<<"3df3726c03002f01">>)),
      %% COPY offset 0 points into the header, before the first value
