@@ -41,7 +41,7 @@ class TestProtocol(unittest.TestCase):
         # A COPY is used only when it is shorter than the key itself: a
         # one-byte binary key costs two bytes, as its COPY would.
         packet = SrlEncoder().encode([{b'a': 1}, {b'a': 2}])
-        self.assertEqual(packet.count(b'a'), 2)
+        self.assertEqual(packet.count(b'\x61a'), 2)  # SHORT_BINARY_1 'a', twice
 
     def test_portable_v7_scalars(self):
         float128 = Float128(bytes(range(16)))
