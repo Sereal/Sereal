@@ -780,6 +780,11 @@ Perl v-strings as extended tags. See L</"Protocol Version 6">.
 =head3 Regular Expressions
 
 REGEXP is followed by a pattern string tag and a SHORT_BINARY modifier string.
+Perl's encoder wraps C<qr//> objects in C<OBJECT "Regexp" REFN REGEXP> (or
+a subclass name when re-blessed), whereas other implementations may emit a bare
+C<REGEXP> tag. Perl's decoder accepts bare C<REGEXP>, C<REFN REGEXP>, and
+C<OBJECT ... REFN REGEXP>.
+
 Modifiers describe the compiled pattern, not match or substitution operators.
 Perl matching modifiers are C<m>, C<s>, C<i>, C<x>, C<xx>, C<p>, C<n>, and
 one character set mode: C<d>, C<l>, C<u>, C<a>, or C<aa>. An omitted character
