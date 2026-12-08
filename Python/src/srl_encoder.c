@@ -256,6 +256,111 @@ rt_set(rt_table *t, PyObject *obj, size_t pos)
 }
 
 /* ------------------------------------------------------------------ */
+/* Key table: first body position of each exact str or exact bytes     */
+/* hash key, compared by value as encoder.py's dict compares them. It  */
+/* holds a strong reference to each key.                                */
+
+typedef struct {
+    PyObject *key;
+    Py_hash_t hash;
+    size_t pos;
+} kt_entry;
+
+typedef struct {
+    kt_entry *ents;
+    size_t mask;
+    size_t count;
+} kt_table;
+
+static void
+kt_clear(kt_table *t)
+{
+    size_t i;
+    if (!t->ents)
+        return;
+    for (i = 0; i <= t->mask; i++)
+        Py_XDECREF(t->ents[i].key);
+    PyMem_Free(t->ents);
+    t->ents = NULL;
+    t->mask = t->count = 0;
+}
+
+static int
+kt_grow(kt_table *t)
+{
+    size_t old_size = t->ents ? t->mask + 1 : 0;
+    size_t new_size = old_size ? old_size * 2 : 64;
+    kt_entry *old = t->ents, *ents;
+    size_t i;
+    if (new_size > (size_t)PY_SSIZE_T_MAX / sizeof(kt_entry)) {
+        PyErr_NoMemory();
+        return ERR;
+    }
+    ents = PyMem_Calloc(new_size, sizeof(kt_entry));
+    if (!ents) {
+        PyErr_NoMemory();
+        return ERR;
+    }
+    t->ents = ents;
+    t->mask = new_size - 1;
+    for (i = 0; i < old_size; i++) {
+        if (old[i].key) {
+            size_t j = (size_t)old[i].hash & t->mask;
+            while (ents[j].key)
+                j = (j + 1) & t->mask;
+            ents[j] = old[i];
+        }
+    }
+    PyMem_Free(old);
+    return OK;
+}
+
+/* a and b are both exact str or both exact bytes */
+static inline int
+kt_equal(PyObject *a, PyObject *b)
+{
+    if (a == b)
+        return 1;
+    if (PyUnicode_CheckExact(a)) {
+        Py_ssize_t n = PyUnicode_GET_LENGTH(a);
+        int kind = PyUnicode_KIND(a);
+        return n == PyUnicode_GET_LENGTH(b) && kind == PyUnicode_KIND(b)
+            && memcmp(PyUnicode_DATA(a), PyUnicode_DATA(b), (size_t)n * (size_t)kind) == 0;
+    }
+    return PyBytes_GET_SIZE(a) == PyBytes_GET_SIZE(b)
+        && memcmp(PyBytes_AS_STRING(a), PyBytes_AS_STRING(b), (size_t)PyBytes_GET_SIZE(a)) == 0;
+}
+
+/* Finds key; when absent, inserts it at pos. Returns 1 and sets *found
+ * when the key was there, 0 when it was inserted, ERR on failure. */
+static int
+kt_lookup_or_insert(kt_table *t, PyObject *key, size_t pos, size_t *found)
+{
+    Py_hash_t hash = PyObject_Hash(key);
+    size_t j;
+    if (hash == -1)
+        return ERR;
+    if (!t->ents || (t->count + 1) * 2 > t->mask + 1) {
+        if (kt_grow(t) < 0)
+            return ERR;
+    }
+    j = (size_t)hash & t->mask;
+    while (t->ents[j].key) {
+        if (t->ents[j].hash == hash && kt_equal(t->ents[j].key, key)) {
+            *found = t->ents[j].pos;
+            return 1;
+        }
+        j = (j + 1) & t->mask;
+    }
+    Py_INCREF(key);
+    t->ents[j].key = key;
+    t->ents[j].hash = hash;
+    t->ents[j].pos = pos;
+    t->count++;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
 /* Encoder state: one per document part, like _BodyEncoder.            */
 
 typedef struct {
@@ -264,10 +369,10 @@ typedef struct {
     uint64_t first_offset;
     rt_table refs;
     /* First positions of hash keys, keyed like encoder.py's
-     * (type(key), key): exact str and exact bytes keys have a dict each,
-     * keyed by the key itself; subclass keys use the tuple. */
-    PyObject *keys_str;
-    PyObject *keys_bytes;
+     * (type(key), key): exact str and exact bytes keys have a table each;
+     * subclass keys go in a dict keyed by the tuple. */
+    kt_table keys_str;
+    kt_table keys_bytes;
     PyObject *keys_other;
 } srl_enc;
 
@@ -278,8 +383,8 @@ enc_free(srl_enc *e)
     e->buf.data = NULL;
     e->buf.len = e->buf.cap = 0;
     rt_clear(&e->refs);
-    Py_CLEAR(e->keys_str);
-    Py_CLEAR(e->keys_bytes);
+    kt_clear(&e->keys_str);
+    kt_clear(&e->keys_bytes);
     Py_CLEAR(e->keys_other);
 }
 
@@ -531,35 +636,47 @@ write_checked_string(srl_enc *e, PyObject *v)
 static int
 write_key(srl_enc *e, PyObject *key)
 {
-    PyObject **table, *lookup, *found, *tmp = NULL;
+    PyObject *tmp = NULL;
     int is_str = PyUnicode_Check(key), rc;
     const char *p = NULL;
     Py_ssize_t length;
+    size_t first = 0;
 
-    if (PyUnicode_CheckExact(key)) {
-        table = &e->keys_str;
-        lookup = key;
-        Py_INCREF(lookup);
-    }
-    else if (PyBytes_CheckExact(key)) {
-        table = &e->keys_bytes;
-        lookup = key;
-        Py_INCREF(lookup);
-    }
-    else {
-        table = &e->keys_other;
-        lookup = PyTuple_Pack(2, (PyObject *)Py_TYPE(key), key);
-        if (!lookup)
+    if (PyUnicode_CheckExact(key) || PyBytes_CheckExact(key)) {
+        rc = kt_lookup_or_insert(is_str ? &e->keys_str : &e->keys_bytes, key, e->buf.len, &first);
+        if (rc < 0)
             return ERR;
     }
-    if (!*table && !(*table = PyDict_New())) {
+    else {
+        PyObject *lookup = PyTuple_Pack(2, (PyObject *)Py_TYPE(key), key), *found;
+        if (!lookup)
+            return ERR;
+        if (!e->keys_other && !(e->keys_other = PyDict_New())) {
+            Py_DECREF(lookup);
+            return ERR;
+        }
+        found = PyDict_GetItemWithError(e->keys_other, lookup);
+        if (found) {
+            first = PyLong_AsSize_t(found);
+            rc = 1;
+        }
+        else if (PyErr_Occurred()) {
+            rc = ERR;
+        }
+        else {
+            PyObject *pos = PyLong_FromSize_t(e->buf.len);
+            rc = pos ? PyDict_SetItem(e->keys_other, lookup, pos) : ERR;
+            Py_XDECREF(pos);
+        }
         Py_DECREF(lookup);
-        return ERR;
+        if (rc < 0)
+            return ERR;
     }
-    found = PyDict_GetItemWithError(*table, lookup);
-    if (found) {
-        uint64_t offset = e->first_offset + PyLong_AsSize_t(found);
-        Py_DECREF(lookup);
+    if (!rc)
+        return write_string(e, key);
+
+    {
+        uint64_t offset = e->first_offset + first;
         if (is_str) {
             rc = str_utf8(key, &p, &length, &tmp);
             if (rc != OK)
@@ -584,23 +701,6 @@ write_key(srl_enc *e, PyObject *key)
         }
         return write_binary(e, key, length);
     }
-    if (PyErr_Occurred()) {
-        Py_DECREF(lookup);
-        return ERR;
-    }
-    {
-        PyObject *pos = PyLong_FromSize_t(e->buf.len);
-        if (!pos) {
-            Py_DECREF(lookup);
-            return ERR;
-        }
-        rc = PyDict_SetItem(*table, lookup, pos);
-        Py_DECREF(pos);
-        Py_DECREF(lookup);
-        if (rc < 0)
-            return ERR;
-    }
-    return write_string(e, key);
 }
 
 /* Appends the bytes a helper returned. */
@@ -659,7 +759,10 @@ write_regexp(srl_enc *e, PyObject *v)
 /* ------------------------------------------------------------------ */
 /* References and containers                                           */
 
-static int write_value(srl_enc *e, PyObject *v, int depth);
+/* track is 0 when the caller knows v has no other reference: a container
+ * whose only reference is its parent's cannot be reached twice, so it
+ * needs no entry in the reference table. */
+static int write_value(srl_enc *e, PyObject *v, int depth, int track);
 
 /* _BodyEncoder.write_backreference: 1 when a REFP was written. */
 static int
@@ -679,7 +782,7 @@ write_backreference(srl_enc *e, PyObject *v)
 }
 
 static int
-write_pair(srl_enc *e, PyObject *key, PyObject *item, int depth)
+write_pair(srl_enc *e, PyObject *key, PyObject *item, int depth, int track)
 {
     int kind, rc;
     if (PyUnicode_CheckExact(key) || PyBytes_CheckExact(key)) {
@@ -695,7 +798,7 @@ write_pair(srl_enc *e, PyObject *key, PyObject *item, int depth)
     rc = write_key(e, key);
     if (rc != OK)
         return rc;
-    return write_value(e, item, depth + 1);
+    return write_value(e, item, depth + 1, track);
 }
 
 static int
@@ -706,9 +809,10 @@ write_dict_items(srl_enc *e, PyObject *v, int depth)
         Py_ssize_t pos = 0, size = PyDict_GET_SIZE(v);
         PyObject *key, *item;
         while (PyDict_Next(v, &pos, &key, &item)) {
+            int track = Py_REFCNT(item) > 1;
             Py_INCREF(key);
             Py_INCREF(item);
-            rc = write_pair(e, key, item, depth);
+            rc = write_pair(e, key, item, depth, track);
             Py_DECREF(key);
             Py_DECREF(item);
             if (rc != OK)
@@ -732,7 +836,7 @@ write_dict_items(srl_enc *e, PyObject *v, int depth)
             if (!PyTuple_CheckExact(pair) || PyTuple_GET_SIZE(pair) != 2)
                 rc = BAIL;
             else
-                rc = write_pair(e, PyTuple_GET_ITEM(pair, 0), PyTuple_GET_ITEM(pair, 1), depth);
+                rc = write_pair(e, PyTuple_GET_ITEM(pair, 0), PyTuple_GET_ITEM(pair, 1), depth, 1);
             Py_DECREF(pair);
             if (rc != OK)
                 break;
@@ -753,8 +857,9 @@ write_sequence_items(srl_enc *e, PyObject *v, int depth)
         /* The size is read on every step, as a list iterator does. */
         for (i = 0; i < PyList_GET_SIZE(v); i++) {
             PyObject *item = PyList_GET_ITEM(v, i);
+            int track = Py_REFCNT(item) > 1;
             Py_INCREF(item);
-            rc = write_value(e, item, depth + 1);
+            rc = write_value(e, item, depth + 1, track);
             Py_DECREF(item);
             if (rc != OK)
                 return rc;
@@ -764,7 +869,8 @@ write_sequence_items(srl_enc *e, PyObject *v, int depth)
     if (PyTuple_CheckExact(v)) {
         Py_ssize_t i;
         for (i = 0; i < PyTuple_GET_SIZE(v); i++) {
-            rc = write_value(e, PyTuple_GET_ITEM(v, i), depth + 1);
+            PyObject *item = PyTuple_GET_ITEM(v, i);
+            rc = write_value(e, item, depth + 1, Py_REFCNT(item) > 1);
             if (rc != OK)
                 return rc;
         }
@@ -775,7 +881,7 @@ write_sequence_items(srl_enc *e, PyObject *v, int depth)
         if (!it)
             return ERR;
         while ((item = PyIter_Next(it))) {
-            rc = write_value(e, item, depth + 1);
+            rc = write_value(e, item, depth + 1, 1);
             Py_DECREF(item);
             if (rc != OK)
                 break;
@@ -789,17 +895,19 @@ write_sequence_items(srl_enc *e, PyObject *v, int depth)
 
 /* _BodyEncoder.write_aggregate: v is a list, tuple or dict. */
 static int
-write_aggregate(srl_enc *e, PyObject *v, int is_dict, int depth)
+write_aggregate(srl_enc *e, PyObject *v, int is_dict, int depth, int track)
 {
     srl_buf *b = &e->buf;
     Py_ssize_t n;
-    int rc = write_backreference(e, v);
-    if (rc)
-        return rc < 0 ? rc : OK;
+    if (track) {
+        int rc = write_backreference(e, v);
+        if (rc)
+            return rc < 0 ? rc : OK;
+    }
     if (RESERVE(b, 12) < 0)
         return ERR;
     put_u8(b, SRL_TYPE_REFN);
-    if (rt_set(&e->refs, v, b->len) < 0)
+    if (track && rt_set(&e->refs, v, b->len) < 0)
         return ERR;
     put_u8(b, is_dict ? SRL_TYPE_HASH : SRL_TYPE_ARRAY);
     if (PyList_CheckExact(v))
@@ -829,7 +937,7 @@ write_reference(srl_enc *e, PyObject *v, int depth)
     value = PyObject_GetAttr(v, s_value);
     if (!value)
         return ERR;
-    rc = write_value(e, value, depth + 1);
+    rc = write_value(e, value, depth + 1, 1);
     Py_DECREF(value);
     return rc;
 }
@@ -898,7 +1006,7 @@ write_object(srl_enc *e, PyObject *obj, int depth)
         rt_entry *ent = rt_find(&e->refs, data);
         if (rt_set(&e->refs, obj, ent ? ent->pos : e->buf.len + 1) < 0)
             goto done;
-        rc = write_aggregate(e, data, kind == K_DICT, depth);
+        rc = write_aggregate(e, data, kind == K_DICT, depth, 1);
     }
     else {
         if (RESERVE(&e->buf, 1) < 0)
@@ -911,7 +1019,7 @@ write_object(srl_enc *e, PyObject *obj, int depth)
         else if (kind == K_REGEXP)
             rc = write_regexp(e, data);
         else
-            rc = write_value(e, data, depth + 1);
+            rc = write_value(e, data, depth + 1, 1);
     }
 done:
     Py_XDECREF(classname);
@@ -921,7 +1029,7 @@ done:
 
 /* _BodyEncoder.write */
 static int
-write_value(srl_enc *e, PyObject *v, int depth)
+write_value(srl_enc *e, PyObject *v, int depth, int track)
 {
     srl_buf *b = &e->buf;
     int kind;
@@ -935,9 +1043,9 @@ write_value(srl_enc *e, PyObject *v, int depth)
     case K_INT:
         return write_integer(e, v);
     case K_DICT:
-        return write_aggregate(e, v, 1, depth);
+        return write_aggregate(e, v, 1, depth, track);
     case K_LIST:
-        return write_aggregate(e, v, 0, depth);
+        return write_aggregate(e, v, 0, depth, track);
     case K_NONE:
         if (RESERVE(b, 1) < 0)
             return ERR;
@@ -1158,7 +1266,7 @@ encode_document(const srl_options *o, PyObject *value, PyObject *header_data, Py
         memset(&meta, 0, sizeof meta);
         meta.version = o->version;
         meta.first_offset = 1;
-        rc = write_value(&meta, header_data, 0);
+        rc = write_value(&meta, header_data, 0, 1);
         if (rc == OK) {
             rc = RESERVE(&header, 11 + meta.buf.len);
             if (rc == OK) {
@@ -1178,13 +1286,13 @@ encode_document(const srl_options *o, PyObject *value, PyObject *header_data, Py
      * count from one before the body. */
     body.version = o->version;
     body.first_offset = o->version == 1 ? header.len : 1;
-    if ((rc = write_value(&body, value, 0)) != OK)
+    if ((rc = write_value(&body, value, 0, 1)) != OK)
         goto done;
     rc = ERR;
     /* Drop the tables before compressing: they can be large. */
     rt_clear(&body.refs);
-    Py_CLEAR(body.keys_str);
-    Py_CLEAR(body.keys_bytes);
+    kt_clear(&body.keys_str);
+    kt_clear(&body.keys_bytes);
     Py_CLEAR(body.keys_other);
 
     final = &body.buf;
