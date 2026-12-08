@@ -121,9 +121,9 @@ static void encode_dictionary(srl_encoder_t *enc, NSDictionary *obj)
     }
 }
 
-static void encode_array(srl_encoder_t *enc, NSArray *obj)
+static void encode_array(srl_encoder_t *enc, NSArray *obj, BOOL useCompactTag)
 {
-    if ([obj count] < 16) {
+    if (useCompactTag && [obj count] < 16) {
         EXPAND_BUFFER(enc, 1);
         enc->hdr[(*enc->ofx)++] = SRL_HDR_ARRAYREF_LOW | [obj count];
     } else {
@@ -274,7 +274,7 @@ static void encode_object(srl_encoder_t *enc, id obj)
 {
     NSMutableDictionary *encodedStrings = (__bridge NSMutableDictionary *)(enc->es);
 
-    NSData *data = nil;
+    id data = nil;
     NSString *className = nil;
     
     BOOL frozen = NO;
@@ -303,7 +303,10 @@ static void encode_object(srl_encoder_t *enc, id obj)
         enc->hdr[(*enc->ofx)++] = frozen ? SRL_HDR_OBJECT_FREEZE : SRL_HDR_OBJECT;
         srl_encode(enc, [obj className]);
     }
-    if ([data isKindOfClass:[NSData class]]) {
+    if (frozen && [data isKindOfClass:[NSArray class]]) {
+        // Use the same argument-list framing as Perl's FREEZE writer.
+        encode_array(enc, data, NO);
+    } else if ([data isKindOfClass:[NSData class]]) {
         EXPAND_BUFFER(enc, 1);
         enc->hdr[(*enc->ofx)++] = SRL_HDR_REFN;
         EXPAND_BUFFER(enc, 1);
@@ -337,7 +340,7 @@ static void srl_encode(srl_encoder_t *enc, id obj)
     } else if ([obj isKindOfClass:[NSDictionary class]]) {
         encode_dictionary(enc, obj);
     } else if ([obj isKindOfClass:[NSArray class]]) {
-        encode_array(enc, obj);
+        encode_array(enc, obj, YES);
     } else if ([obj isKindOfClass:[NSNumber class]]) {
         encode_number(enc, obj);
     } else if (!enc->bs && [obj isKindOfClass:[NSString class]]) {

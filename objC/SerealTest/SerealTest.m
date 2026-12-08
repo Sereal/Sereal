@@ -571,7 +571,11 @@ static NSData *hex(const char *string)
     // written back as frozen objects, so the writer's THAW can rebuild them
     SrlEncoder *encoder = [[SrlEncoder alloc] init];
     encoder.binaryStrings = YES;
-    NSArray *again = [decoder decode:[encoder encode:objs] error:&err];
+    NSData *encoded = [encoder encode:objs];
+    NSData *args = hex("282b0205");
+    STAssertTrue([encoded rangeOfData:args options:0 range:NSMakeRange(0, encoded.length)].location != NSNotFound,
+                 @"FREEZE arguments should use REFN followed by ARRAY: %@", encoded);
+    NSArray *again = [decoder decode:encoded error:&err];
     STAssertNil(err, @"re-encoded frozen objects refused: %@", err);
     STAssertTrue([[again objectAtIndex:1] isKindOfClass:[SrlObject class]] && ((SrlObject *)[again objectAtIndex:1]).frozen,
                  @"frozen flag lost in a round trip: %@", again);
