@@ -23,7 +23,18 @@
 
 key() -> binary:decode_hex(?KEY_HEX).
 doc(Hex) -> binary:decode_hex(Hex).
-dec(Bin, Opts) -> catch sereal:decode(Bin, [{arrayref_to_list} | Opts]).
+-define(NO_KEY, "Decoding checksummed Sereal document without authentication: "
+                "no checksum_key is configured").
+-define(IGNORING, "Ignoring Sereal checksum authentication by request").
+
+%% dec/2 fails on any logged warning; tests that expect one use dec_warn/2,
+%% which returns the result together with the warnings
+dec(Bin, Opts) ->
+    {Result, []} = dec_warn(Bin, Opts),
+    Result.
+
+dec_warn(Bin, Opts) ->
+    log_capture:run(fun() -> catch sereal:decode(Bin, [{arrayref_to_list} | Opts]) end).
 
 prepare_key_matches_perl_test() ->
     ?assertEqual(key(), sereal:prepare_checksum_key(<<"secret">>)).
@@ -53,14 +64,17 @@ policy_test_() ->
     {_, Raw} = hd(?DOCS),
     Plain = sereal:encode([1]),
     [%% default policy: decode without a key, with a logged warning
-     ?_assertEqual({ok, ?VALUE}, dec(doc(Raw), [])),
+     ?_assertEqual({{ok, ?VALUE}, [?NO_KEY]}, dec_warn(doc(Raw), [])),
      ?_assertMatch({error, {_, 'Checksummed Sereal document requires a checksum_key'}},
                    dec(doc(Raw), [{checksum_policy, die}])),
      ?_assertEqual({ok, ?VALUE}, dec(doc(Raw), [{checksum_policy, ignore}])),
      ?_assertMatch({error, {_, 'checksum_policy requires a protected document'}},
                    dec(Plain, [{checksum_key, key()}, {checksum_policy, require_key}])),
      ?_assertEqual({ok, [[1]]}, dec(Plain, [{checksum_key, key()}, {checksum_policy, die}])),
-     ?_assertEqual(error, element(1, dec(doc(Raw), [{checksum_key, <<"short">>}])))].
+     ?_assertEqual(error, element(1, dec(doc(Raw), [{checksum_key, <<"short">>}]))),
+     %% a malformed envelope errors without first warning that it is unverified
+     ?_assertMatch({{error, {_, 'Sereal checksum length exceeds the available input'}}, []},
+                   dec_warn(binary:decode_hex(<<"3df3726c870001">>), []))].
 
 doc_named(Name) ->
     {_, Hex} = lists:keyfind(Name, 1, ?DOCS),
@@ -93,9 +107,11 @@ policy_alias_test_() ->
      [?_assertMatch({error, _}, dec(Plain, [{checksum_policy, P}]))
       || P <- [require, require_v1, require_v2, require_v3]],
      %% Perl's hyphenated spellings
-     ?_assertEqual({ok, ?VALUE}, dec(doc_named("v1-raw"), [{checksum_policy, 'verify-if-available'}])),
-     ?_assertEqual({ok, ?VALUE}, dec(doc_named("v1-raw"), [{checksum_key, sereal:prepare_checksum_key(<<"x">>)},
-                                                          {checksum_policy, 'ignore-warn'}])),
+     ?_assertEqual({{ok, ?VALUE}, [?NO_KEY]},
+                   dec_warn(doc_named("v1-raw"), [{checksum_policy, 'verify-if-available'}])),
+     ?_assertEqual({{ok, ?VALUE}, [?IGNORING]},
+                   dec_warn(doc_named("v1-raw"), [{checksum_key, sereal:prepare_checksum_key(<<"x">>)},
+                                                  {checksum_policy, 'ignore-warn'}])),
      %% hyphens and underscores are interchangeable in every name
      ?_assertEqual({ok, ?VALUE}, dec(doc_named("v3-raw"), [{checksum_key, K}, {checksum_policy, 'require-v3'}])),
      ?_assertEqual({ok, [[1]]}, dec(Plain, [{checksum_policy, 'allow-unsigned'}])),

@@ -25,11 +25,18 @@ priv_dir() ->
     end.
 
 deserealize(Data, Opts) when is_binary(Data), is_list(Opts) ->
-    warn_unauthenticated(Data, Opts),
     case nif_decoder_init(Data, Opts) of
         {error, _} = Error ->
             throw(Error);
-        
+        Init ->
+            %% Warn only once the header and any checksum envelope have
+            %% parsed, as Perl does, so a malformed document only errors.
+            warn_unauthenticated(Data, Opts),
+            decode_start(Data, Init)
+    end.
+
+decode_start(Data, Init) ->
+    case Init of
         {partial, Decoder, Objs, Curr} ->
             decode_loop(Data, Decoder, Objs, Curr);
 
