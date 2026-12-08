@@ -29,8 +29,8 @@ type Encoder struct {
 	// only with protocol version 6 or later. Use PrepareChecksumKey to derive
 	// a key from arbitrary bytes.
 	ChecksumV0Key, ChecksumV1Key, ChecksumV2Key *[16]byte
-	// ChecksumPolicy ChecksumRequireKey makes encoding fail unless a checksum
-	// key is set; the other policies only affect decoding.
+	// ChecksumRequireKey, ChecksumRequireV2 and ChecksumRequireV3 require a
+	// signing key of the corresponding type or stronger.
 	ChecksumPolicy ChecksumPolicy
 
 	version int // default version to encode
@@ -269,13 +269,16 @@ func (e *Encoder) checksumKey() (key *[16]byte, typ byte, err error) {
 		}
 	}
 
+	minimumType := e.ChecksumPolicy.minimumType()
 	switch {
 	case keys > 1:
 		return nil, 0, ErrChecksumMultipleKeys
 	case keys == 1 && e.version < 6:
 		return nil, 0, ErrChecksumKeyVersion
-	case keys == 0 && e.ChecksumPolicy == ChecksumRequireKey:
+	case keys == 0 && minimumType >= 0:
 		return nil, 0, ErrChecksumKeyRequired
+	case int(typ) < minimumType:
+		return nil, 0, ErrChecksumTypeTooWeak
 	}
 
 	return key, typ, nil

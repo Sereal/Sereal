@@ -237,3 +237,77 @@ func TestCompressedPayloadLength(t *testing.T) {
 		}
 	}
 }
+
+func TestParseChecksumPolicy(t *testing.T) {
+	tests := map[ChecksumPolicy][]string{
+		ChecksumVerifyIfAvailable: {"verify-if-available", "verify_if_available", "verify_if-available", "verify-if_available"},
+		ChecksumDie:               {"die", "allow_unsigned", "allow-unsigned"},
+		ChecksumRequireKey:        {"require", "require_key", "require-key", "require_v1", "require-v1"},
+		ChecksumRequireV2:         {"require_v2", "require-v2"},
+		ChecksumRequireV3:         {"require_v3", "require-v3"},
+		ChecksumIgnore:            {"ignore"},
+		ChecksumIgnoreWarn:        {"ignore_warn", "ignore-warn"},
+	}
+	for want, names := range tests {
+		for _, name := range names {
+			if got, err := ParseChecksumPolicy(name); err != nil || got != want {
+				t.Errorf("ParseChecksumPolicy(%q) = %v, %v, want %v", name, got, err, want)
+			}
+		}
+	}
+	for _, name := range []string{"", "Require_v1", "require--v2", " require-v3", "verifyifavailable", "ignore\x00"} {
+		if _, err := ParseChecksumPolicy(name); err == nil {
+			t.Errorf("ParseChecksumPolicy(%q) accepted invalid policy", name)
+		}
+	}
+}
+
+func TestChecksumMinimumType(t *testing.T) {
+	key := vecKey(t)
+	tests := []struct {
+		policy  ChecksumPolicy
+		minimum int
+	}{
+		{ChecksumRequireV2, 1},
+		{ChecksumRequireV3, 2},
+	}
+	for _, tt := range tests {
+		d := keyedDecoder(key, tt.policy, &warnCollector{})
+		var unsigned interface{}
+		if err := d.Unmarshal(mustHex(t, vecPlainV6), &unsigned); err != ErrChecksumRequired {
+			t.Errorf("policy %v, unsigned: got %v, want ErrChecksumRequired", tt.policy, err)
+		}
+		wrongKey := keyedDecoder(&[16]byte{}, tt.policy, &warnCollector{})
+		var signed interface{}
+		if err := wrongKey.Unmarshal(mustHex(t, vecRawV2Key7), &signed); err != ErrChecksumMismatch {
+			t.Errorf("policy %v, wrong key: got %v, want ErrChecksumMismatch", tt.policy, err)
+		}
+		e := NewEncoderV6()
+		e.ChecksumPolicy = tt.policy
+		if _, err := e.Marshal(7); err != ErrChecksumKeyRequired {
+			t.Errorf("policy %v, missing signing key: got %v, want ErrChecksumKeyRequired", tt.policy, err)
+		}
+		cases := []struct {
+			encoder *Encoder
+			packet  string
+		}{
+			{&Encoder{version: 6, ChecksumV0Key: key}, vecRawV0Key},
+			{&Encoder{version: 6, ChecksumV1Key: key}, vecRawV1Key},
+			{&Encoder{version: 6, ChecksumV2Key: key}, vecRawV2Key},
+		}
+		for typ, c := range cases {
+			var want error
+			if typ < tt.minimum {
+				want = ErrChecksumTypeTooWeak
+			}
+			var got interface{}
+			if err := d.Unmarshal(mustHex(t, c.packet), &got); err != want {
+				t.Errorf("decode policy %v, type %d: error %v, want %v", tt.policy, typ, err, want)
+			}
+			c.encoder.ChecksumPolicy = tt.policy
+			if _, err := c.encoder.Marshal(7); err != want {
+				t.Errorf("encode policy %v, type %d: error %v, want %v", tt.policy, typ, err, want)
+			}
+		}
+	}
+}

@@ -258,7 +258,7 @@ func (d *Decoder) UnmarshalHeaderBody(b []byte, vheader interface{}, vbody inter
 	// a panic skips the depth decrements, so start afresh
 	d.depth, d.maxDepth = 0, d.maxRecursionDepth()
 
-	if d.ChecksumPolicy == ChecksumRequireKey {
+	if d.ChecksumPolicy.minimumType() >= 0 {
 		if d.ChecksumV0Key == nil && d.ChecksumV1Key == nil && d.ChecksumV2Key == nil {
 			return ErrChecksumKeyRequired
 		}
@@ -431,17 +431,22 @@ func (d *Decoder) applyChecksumPolicy(b []byte, env checksumEnvelope) error {
 	policy := d.ChecksumPolicy
 
 	switch policy {
-	case ChecksumVerifyIfAvailable, ChecksumDie, ChecksumRequireKey, ChecksumIgnore, ChecksumIgnoreWarn:
+	case ChecksumVerifyIfAvailable, ChecksumDie, ChecksumRequireKey, ChecksumRequireV2, ChecksumRequireV3, ChecksumIgnore, ChecksumIgnoreWarn:
 	default:
 		return fmt.Errorf("sereal: unknown checksum policy %d", policy)
 	}
 
-	strict := policy == ChecksumDie || policy == ChecksumRequireKey
+	minimumType := policy.minimumType()
+	strict := policy == ChecksumDie || minimumType >= 0
 	key := d.checksumKey(env.typ)
 	hasKey := env.known && key != nil
 
 	if strict && !env.known {
 		return ErrChecksumUnknownType
+	}
+
+	if int(env.typ) < minimumType {
+		return ErrChecksumTypeTooWeak
 	}
 
 	if strict && !hasKey {

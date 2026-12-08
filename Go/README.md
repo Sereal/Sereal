@@ -92,15 +92,23 @@ dec.ChecksumPolicy = sereal.ChecksumDie
 err = dec.Unmarshal(packet, &decoded)
 ```
 
-The decoder's `ChecksumPolicy` mirrors perl's `checksum_policy`:
+Use `sereal.ParseChecksumPolicy(name)` to read a policy from configuration.
+Names are case-sensitive. You can use a hyphen or an underscore at each
+separator, so `verify_if-available` and `verify-if-available` select the
+same policy. `allow_unsigned` is an alias for `die`, and `require` and
+`require_v1` are aliases for `require_key`.
 
-| policy | unsigned document | signed, key for its type | signed, no key or unknown type |
-|---|---|---|---|
-| `ChecksumVerifyIfAvailable` (default) | accepted | verified | warning, decoded unauthenticated |
-| `ChecksumDie` | accepted | verified | error |
-| `ChecksumRequireKey` | error | verified | error |
-| `ChecksumIgnore` | accepted | not verified | not verified |
-| `ChecksumIgnoreWarn` | accepted | warning, not verified | warning, not verified |
+| name | policy | unsigned document | signed, key for its type | signed, no key or unknown type |
+|---|---|---|---|---|
+| `verify-if-available` | `ChecksumVerifyIfAvailable` (default) | accepted | verified | warning, decoded unauthenticated |
+| `die` | `ChecksumDie` | accepted | verified | error |
+| `require_key` | `ChecksumRequireKey` | error | verified | error |
+| `require_v2` | `ChecksumRequireV2` | error | verified for wire type 1 or higher, otherwise error | error |
+| `require_v3` | `ChecksumRequireV3` | error | verified for wire type 2 or higher, otherwise error | error |
+| `ignore` | `ChecksumIgnore` | accepted | not verified | not verified |
+| `ignore-warn` | `ChecksumIgnoreWarn` | accepted | warning, not verified | warning, not verified |
+
+The encoder enforces the same minimum wire type when signing.
 
 Malformed envelope framing is an error under every policy, and a signed
 payload that is not consumed exactly is `ErrChecksumPayloadLength`. The
