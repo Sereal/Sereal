@@ -9,6 +9,8 @@ cpanm Test::Differences
 cpanm Test::Exception
 cpanm Test::LongString
 cpanm Test::Warn
+# The Encoder and Decoder tests use Test2-Suite, core only from Perl 5.40.
+cpanm Test2::Tools::Warnings Test2::Compare
 # Exclude Test::MemoryGrowth on Perl 5.30, including dependency self-tests.
 if [[ "${SEREAL_CI_SKIP_MEMORY_GROWTH:-0}" != 1 ]] &&
     perl -e 'exit($] >= 5.030 && $] < 5.031 ? 1 : 0)'; then
