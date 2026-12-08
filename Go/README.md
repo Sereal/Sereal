@@ -137,7 +137,8 @@ Differences from the perl implementation:
   `ErrChecksummedDocument`.
 - `require` is not accepted as an alias of `require_key`; use
   `ChecksumRequireKey`.
-- the encoder never writes the v5 `YES`/`NO` tags or legacy snappy at
-  version 6; the decoder reads them.
+- Go booleans use `TRUE` and `FALSE`. The encoder writes `PerlYes` and
+  `PerlNo` as `YES` and `NO` from v5 onward and as `TRUE` and `FALSE` in
+  earlier versions. Encoding a `Float128` requires v5 or later.
 - v-strings decode to `*sereal.PerlVString`, which keeps the original
   spelling; perl reconstructs the string value from it.

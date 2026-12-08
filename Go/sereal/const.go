@@ -97,3 +97,21 @@ const (
 	checksumSipHash24_128 = 1 // SipHash-2-4-128, 128-bit tag
 	checksumSipHash36_128 = 2 // SipHash-3-6-128, 128-bit tag
 )
+
+func tagForVersion(tag byte, version int) byte {
+	switch tag {
+	case typeCANONICAL_UNDEF:
+		if version < 3 {
+			return typeUNDEF
+		}
+	case typeNO:
+		if version < 5 {
+			return typeFALSE
+		}
+	case typeYES:
+		if version < 5 {
+			return typeTRUE
+		}
+	}
+	return tag
+}

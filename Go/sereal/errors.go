@@ -39,6 +39,8 @@ var (
 	ErrChecksumMultipleKeys  = errors.New("sereal: specify only one checksum key on the encoder")
 	ErrChecksumKeyVersion    = errors.New("sereal: checksum keys require protocol version 6 or later")
 
+	ErrFloat128Version = errors.New("sereal: FLOAT_128 requires protocol version 5 or later")
+
 	// protocol version 6 body tags
 	ErrVStringVersion        = errors.New("sereal: v-strings require protocol version 6 or later")
 	ErrBadVString            = errors.New("sereal: invalid v-string spelling")

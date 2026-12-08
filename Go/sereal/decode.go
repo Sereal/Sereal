@@ -567,14 +567,14 @@ func (d *Decoder) decodeValue(by []byte, idx int, ptr *interface{}) (int, error)
 	case tag == typeFALSE:
 		*ptr = false
 
-	case tag == typeYES:
+	case tag == typeYES && d.docVersion >= 5:
 		if d.PerlCompat {
 			*ptr = &PerlYes{}
 		} else {
 			*ptr = true
 		}
 
-	case tag == typeNO:
+	case tag == typeNO && d.docVersion >= 5:
 		if d.PerlCompat {
 			*ptr = &PerlNo{}
 		} else {
@@ -643,7 +643,7 @@ func (d *Decoder) decodeValue(by []byte, idx int, ptr *interface{}) (int, error)
 			return 0, err
 		}
 
-	case tag == typeUNDEF, tag == typeCANONICAL_UNDEF:
+	case tag == typeUNDEF, tag == typeCANONICAL_UNDEF && d.docVersion >= 3:
 		if d.PerlCompat && tag == typeCANONICAL_UNDEF {
 			*ptr = perlCanonicalUndef
 		} else if d.PerlCompat {
@@ -893,6 +893,9 @@ func (d *Decoder) decodeFloat(by []byte, idx int) (float32, int, error) {
 }
 
 func (d *Decoder) decodeFloat128(by []byte, idx int) (*Float128, int, error) {
+	if d.docVersion < 5 {
+		return nil, 0, ErrFloat128Version
+	}
 	if idx+15 >= len(by) {
 		return nil, 0, ErrTruncated
 	}
@@ -1204,7 +1207,7 @@ func (d *Decoder) decodeValueViaReflection(by []byte, idx int, ptr reflect.Value
 	case tag == typeTRUE, tag == typeFALSE:
 		ptr.SetBool(tag == typeTRUE)
 
-	case tag == typeNO, tag == typeYES:
+	case (tag == typeNO || tag == typeYES) && d.docVersion >= 5:
 		if d.PerlCompat {
 			if tag == typeYES {
 				ptr.Set(reflect.ValueOf(&PerlYes{}))
@@ -1268,7 +1271,7 @@ func (d *Decoder) decodeValueViaReflection(by []byte, idx int, ptr reflect.Value
 	case tag >= typeARRAYREF_0 && tag < typeARRAYREF_0+16:
 		idx, err = d.decodeArrayViaReflection(by, idx, int(tag&0x0f), ptr)
 
-	case tag == typeUNDEF, tag == typeCANONICAL_UNDEF:
+	case tag == typeUNDEF, tag == typeCANONICAL_UNDEF && d.docVersion >= 3:
 		d.setUndef(ptr, tag == typeCANONICAL_UNDEF)
 
 	case tag == typeCOPY:

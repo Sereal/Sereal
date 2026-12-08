@@ -355,18 +355,21 @@ func (e *Encoder) encode(b []byte, v interface{}, isKeyOrClass bool, isRefNext b
 
 	case PerlUndef:
 		if value.canonical {
-			b = append(b, typeCANONICAL_UNDEF)
+			b = append(b, tagForVersion(typeCANONICAL_UNDEF, e.version))
 		} else {
 			b = append(b, typeUNDEF)
 		}
 
 	case PerlNo:
-		b = append(b, typeNO)
+		b = append(b, tagForVersion(typeNO, e.version))
 
 	case PerlYes:
-		b = append(b, typeYES)
+		b = append(b, tagForVersion(typeYES, e.version))
 
 	case Float128:
+		if e.version < 5 {
+			return nil, ErrFloat128Version
+		}
 		b = append(b, typeFLOAT128)
 		b = append(b, value.Bytes[:]...)
 

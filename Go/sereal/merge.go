@@ -355,12 +355,12 @@ func (m *Merger) buildTrackTable(doc *mergerDoc) error {
 		switch {
 		case tag < typeVARINT,
 			tag == typePAD, tag == typeREFN, tag == typeWEAKEN,
-			tag == typeUNDEF, tag == typeCANONICAL_UNDEF,
+			tag == typeUNDEF, tag == typeCANONICAL_UNDEF && doc.version >= 3,
 			tag == typeTRUE, tag == typeFALSE,
 			tag == typeREGEXP, tag == typeOBJECT, tag == typeOBJECT_FREEZE:
 			idx++
 
-		case (tag == typeNO || tag == typeYES) && m.version >= 7 && doc.version >= 5:
+		case (tag == typeNO || tag == typeYES) && doc.version >= 5:
 			idx++
 
 		case tag == typeEXTEND:
@@ -392,7 +392,10 @@ func (m *Merger) buildTrackTable(doc *mergerDoc) error {
 		case tag == typeDOUBLE:
 			idx += 9 // 8 bytes + tag
 
-		case tag == typeFLOAT128 && m.version >= 7 && doc.version >= 5:
+		case tag == typeFLOAT128 && doc.version >= 5:
+			if m.version < 5 {
+				return ErrFloat128Version
+			}
 			idx += 17
 
 		case tag == typeLONG_DOUBLE:
@@ -524,12 +527,12 @@ LOOP:
 		//fmt.Println("------")
 
 		switch {
-		case tag < typeVARINT, tag == typeUNDEF, tag == typeCANONICAL_UNDEF, tag == typeTRUE, tag == typeFALSE, tag == typeSHORT_BINARY_0:
+		case tag < typeVARINT, tag == typeUNDEF, tag == typeTRUE, tag == typeFALSE, tag == typeSHORT_BINARY_0:
 			mbuf = append(mbuf, dbuf[didx])
 			didx++
 
-		case tag == typeNO, tag == typeYES:
-			mbuf = append(mbuf, dbuf[didx])
+		case tag == typeNO, tag == typeYES, tag == typeCANONICAL_UNDEF:
+			mbuf = append(mbuf, tagForVersion(tag, m.version)|(dbuf[didx]&trackFlag))
 			didx++
 
 		case tag == typePAD, tag == typeREFN, tag == typeWEAKEN:
