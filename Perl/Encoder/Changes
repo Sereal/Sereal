@@ -11,6 +11,8 @@ Revision history for Perl extension Sereal-Encoder
 ****************************************************************
 
 7.011
+    * Copyright notices name Yves Orton alongside Steffen Mueller, with the
+      years each has worked on Sereal.
     * Fix Snappy compression in MSVC builds. The bundled Snappy took its
       big-endian path on little-endian Windows, so long repeated strings
       were written corrupted and decoded to the wrong bytes.

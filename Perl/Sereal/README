@@ -49,11 +49,15 @@ DESCRIPTION
 AUTHOR
     Steffen Mueller <cpan@steffen-mueller.net>
 
+    Yves Orton <demerphq@gmail.com>
+
 ACKNOWLEDGMENT
     This module was originally developed for Booking.com. With approval from
     Booking.com, this module was generalized and published on CPAN, for
     which the authors would like to express their gratitude.
 
 COPYRIGHT AND LICENSE
-    Copyright (C) 2012, 2013 by Steffen Mueller
+    Copyright (C) 2012-2016, 2026 by Steffen Mueller
+
+    Copyright (C) 2012-2020, 2022-2026 by Yves Orton
 

@@ -11,6 +11,8 @@ Revision history for Perl extension Sereal-Decoder
 ****************************************************************
 
 7.011
+    * Copyright notices name Yves Orton alongside Steffen Mueller, with the
+      years each has worked on Sereal.
     * Reject a Snappy body that ends inside the offset of a copy. Bundled
       csnappy read the missing offset bytes from a scratch buffer, so a
       truncated body could decode to bytes it does not hold instead of
