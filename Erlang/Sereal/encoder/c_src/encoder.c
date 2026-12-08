@@ -523,6 +523,10 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                     return PARSE_ERROR( "Ill-formed map: failed to get iterator" );
                 }
 
+                /* converted keys seen so far: two keys of a valid map, say
+                 * 1 and <<"1">>, can become the same string, and a reader
+                 * would silently keep only one of the values */
+                ERL_NIF_TERM seen = enif_make_new_map(env);
                 ERL_NIF_TERM key, value;
                 if ( map_size > 0 ) do {
                     if ( !enif_map_iterator_get_pair(env, &iterator, &key, &value) ) {
@@ -534,7 +538,19 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                     if ( !map_key_to_binary(env, key, &key_bin) ) {
                         enif_map_iterator_destroy(env, &iterator);
                         return parse_error( sereal_constants, env,
-                                            "Map key must be a binary, atom or integer", key );
+                                            "Map key must be a binary, a Latin-1 atom or a 64-bit integer", key );
+                    }
+                    /* binary keys of one map are distinct; a converted key
+                     * may clash with one of them or with another converted key */
+                    if ( !enif_is_binary(env, key) ) {
+                        ERL_NIF_TERM ignored;
+                        if (  enif_get_map_value(env, term, key_bin, &ignored)
+                           || enif_get_map_value(env, seen, key_bin, &ignored)
+                           || !enif_make_map_put(env, seen, key_bin, key, &seen) ) {
+                            enif_map_iterator_destroy(env, &iterator);
+                            return parse_error( sereal_constants, env,
+                                                "Map keys clash once written as strings", key );
+                        }
                     }
 
                     /* add `value`, then `key` to the input stack */
@@ -576,6 +592,10 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
                 ERL_NIF_TERM head;
                 ERL_NIF_TERM tail = pair_list;
+                /* a pair list can repeat a key outright, or two keys can
+                 * become the same string; either way a reader would keep
+                 * only one of the values */
+                ERL_NIF_TERM seen = enif_make_new_map(env);
 
                 while ( uintValue-- ) {
 
@@ -597,7 +617,15 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                     ERL_NIF_TERM key_bin;
                     if ( !map_key_to_binary(env, key_value[0], &key_bin) ) {
                         return parse_error( sereal_constants, env,
-                                            "Map key must be a binary, atom or integer", key_value[0] );
+                                            "Map key must be a binary, a Latin-1 atom or a 64-bit integer", key_value[0] );
+                    }
+                    {
+                        ERL_NIF_TERM ignored;
+                        if (  enif_get_map_value(env, seen, key_bin, &ignored)
+                           || !enif_make_map_put(env, seen, key_bin, key_value[0], &seen) ) {
+                            return parse_error( sereal_constants, env,
+                                                "Map keys clash once written as strings", key_value[0] );
+                        }
                     }
 
                     /* add `value`, then `key` to the input stack */
