@@ -299,6 +299,7 @@ declare module Sereal {
         requireChecksum?: boolean;
         maxUncompressedSize?: number;
         binaryAsUint8Array?: boolean;
+        maxDepth?: number;
     }
     class Decoder {
         private perlStyleObjects;
@@ -313,6 +314,8 @@ declare module Sereal {
         private debug;
         private maxDepth;
         private depth;
+        private maxFrames;
+        private frames;
         private version;
         private offsetBase;
         private valueStart;

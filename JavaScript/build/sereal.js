@@ -707,8 +707,13 @@ var Sereal;
             this.perlRefs = false;
             this.preservePadding = false;
             this.debug = false;
-            this.maxDepth = 1000; // stays well below the stack depth of common engines
+            // Nesting of arrays and hashes, the containers Perl counts. Each
+            // level may also hold a REFN and a WEAKEN, which recurse here too,
+            // so maxFrames bounds the recursion itself.
+            this.maxDepth = 1000;
             this.depth = 0;
+            this.maxFrames = 3 * 1000 + 16;
+            this.frames = 0;
             this.version = 3;
             this.offsetBase = 0;
             this.valueStart = 0;
@@ -717,6 +722,13 @@ var Sereal;
             this.binaryAsUint8Array = false;
             this.tagReaders = new Array(128);
             this.binaryAsUint8Array = !!options.binaryAsUint8Array;
+            if (options.maxDepth != null) {
+                var depth = options.maxDepth;
+                if (Math.floor(depth) !== depth || depth < 1 || depth > 100000)
+                    throw new Sereal.SerealException("maxDepth must be an integer from 1 to 100000");
+                this.maxDepth = depth;
+                this.maxFrames = 3 * depth + 16;
+            }
             if (options.maxUncompressedSize != null) {
                 var limit = options.maxUncompressedSize;
                 if (Math.floor(limit) !== limit || limit < 0 || limit > Sereal.Consts.MAX_SAFE_INTEGER)
@@ -742,6 +754,7 @@ var Sereal;
             this.tracked = {};
             // A previous document may have failed partway through decoding.
             this.depth = 0;
+            this.frames = 0;
             this.version = 3;
             this.offsetBase = 0;
             this.valueStart = 0;
@@ -879,6 +892,8 @@ var Sereal;
             dec.init(body);
             dec.version = this.version;
             dec.binaryAsUint8Array = this.binaryAsUint8Array;
+            dec.maxDepth = this.maxDepth;
+            dec.maxFrames = this.maxFrames;
             dec.offsetBase = offsetBase;
             if (isBody && dec.version === 7)
                 dec.readDeclaration();
@@ -911,6 +926,12 @@ var Sereal;
         };
         Decoder.prototype.read = function () {
             var byte = this.reader.readByte();
+            // PAD only precedes a value: skip a run of them without recursing
+            var pads = 0;
+            while (byte === Sereal.Tags.PAD) {
+                pads++;
+                byte = this.reader.readByte();
+            }
             var tag = byte;
             var trackPos = null;
             if ((byte & Sereal.Consts.TRACK_FLAG) != 0) {
@@ -922,14 +943,24 @@ var Sereal;
             var func = this.tagReaders[tag];
             if (func == null)
                 throw new Sereal.SerealException("Tag not supported: " + tag);
-            if (++this.depth > this.maxDepth)
+            var container = tag === Sereal.Tags.ARRAY || tag === Sereal.Tags.HASH
+                || (tag >= Sereal.Tags.ARRAYREF_0 && tag <= Sereal.Tags.ARRAYREF_15)
+                || (tag >= Sereal.Tags.HASHREF_0 && tag <= Sereal.Tags.HASHREF_15);
+            if (container && ++this.depth > this.maxDepth)
+                throw new Sereal.SerealException("nesting deeper than " + this.maxDepth);
+            if (++this.frames > this.maxFrames)
                 throw new Sereal.SerealException("nesting deeper than " + this.maxDepth);
             var out = func.call(this, tag, trackPos);
-            this.depth--;
+            this.frames--;
+            if (container)
+                this.depth--;
             if (trackPos != null)
                 this.track(trackPos, out);
             if (this.debug)
                 this.log.debug("read", { tag: Sereal.Tags[tag], value: out, pos: this.reader.pos, trackPos: trackPos, });
+            if (this.preservePadding)
+                while (pads-- > 0)
+                    out = new Sereal.Padded(out);
             return out;
         };
         Decoder.prototype.deflate = function () {

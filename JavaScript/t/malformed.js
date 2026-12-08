@@ -342,5 +342,36 @@ if (hasZstd) {
     rejectsIn(native, function () { new native.Decoder().decodeDocument(sizelessDoc); },
         /frame content size/, "Zstd requires a frame content size");
 }
+
+// Nesting: only arrays and hashes count against maxDepth, so Perl's long
+// form REFN ARRAY costs one level, and PAD runs do not recurse at all.
+function v3doc(body) { return new Uint8Array([61, 243, 114, 108, 3, 0].concat(body)); }
+function nestedLong(n) {     // n arrays, each REFN ARRAY 1, around a 1
+    var b = [];
+    for (var i = 0; i < n; i++) b.push(0x28, 0x2b, 1);
+    b.push(1);
+    return v3doc(b);
+}
+function depthOf(v) { var d = 0; while (Array.isArray(v)) { v = v[0]; d++; } return d; }
+ok(depthOf(new Sereal.Decoder().decodeDocument(nestedLong(1000)).body) === 1000,
+    "1000 long-form arrays decode within the default depth");
+rejectsWith(function () { new Sereal.Decoder().decodeDocument(nestedLong(1001)); }, /nesting deeper than 1000/,
+    "1001 arrays exceed the default depth");
+ok(depthOf(new Sereal.Decoder({maxDepth: 1200}).decodeDocument(nestedLong(1200)).body) === 1200,
+    "maxDepth raises the limit");
+rejectsWith(function () { new Sereal.Decoder({maxDepth: 10}).decodeDocument(nestedLong(11)); }, /nesting deeper than 10/,
+    "maxDepth lowers the limit");
+rejectsWith(function () { new Sereal.Decoder({maxDepth: 0}); }, /maxDepth/, "maxDepth must be positive");
+(function () {
+    var b = [];
+    for (var i = 0; i < 100000; i++) b.push(0x3f);
+    b.push(7);
+    ok(new Sereal.Decoder().decodeDocument(v3doc(b)).body === 7, "a long PAD run does not recurse");
+    var refs = [];
+    for (var i = 0; i < 5000; i++) refs.push(0x28);
+    refs.push(7);
+    rejectsWith(function () { new Sereal.Decoder().decodeDocument(v3doc(refs)); }, /nesting deeper than/,
+        "a long REFN chain is still bounded");
+})();
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");
