@@ -83,3 +83,23 @@ failed_encode_leak_test_() ->
         Grown = erlang:memory(binary) - Before,
         ?assert(Grown < 8 * 1024 * 1024)
     end}.
+
+%% With utf8_binaries a valid UTF-8 key is written as text and any other as
+%% Latin-1 bytes, so keys clash when Perl would see the same characters
+utf8_key_test_() ->
+    U = [{utf8_binaries}],
+    AtomCA9 = list_to_atom([195, 169]),     % two characters, 'Ã©'
+    AtomE9 = list_to_atom([233]),           % one character, 'é'
+    H = fun(V, O) -> binary:encode_hex(sereal:encode(V, O)) end,
+    [?_assertThrow({error, 'Map keys clash once written as strings', _},
+                   sereal:encode(#{<<233>> => 1, <<195, 169>> => 2}, U)),
+     ?_assertThrow({error, 'Map keys clash once written as strings', _},
+                   sereal:encode(#{AtomE9 => 1, <<195, 169>> => 2}, U)),
+     ?_assertThrow({error, 'Map keys clash once written as strings', _},
+                   sereal:encode({[{<<233>>, 1}, {<<195, 169>>, 2}]}, U)),
+     %% without the option both are bytes, and different keys
+     ?_assertMatch(<<_/binary>>, sereal:encode(#{<<233>> => 1, <<195, 169>> => 2})),
+     %% an atom key keeps its characters: 'Ã©' is written as two characters
+     ?_assertEqual(<<"3DF3726C0300512704C383C2A901">>, H(#{AtomCA9 => 1}, U)),
+     ?_assertEqual(<<"3DF3726C0300512702C3A901">>, H(#{AtomE9 => 1}, U)),
+     ?_assertEqual(<<"3DF3726C03005162C3A901">>, H(#{AtomCA9 => 1}, []))].

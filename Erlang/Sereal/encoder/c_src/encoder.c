@@ -69,7 +69,8 @@ ERL_NIF_TERM srl_encoder_setup(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arguments[]);
 
 static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData *encoder_data);
-static int map_key_to_binary(ErlNifEnv *env, ERL_NIF_TERM key, ERL_NIF_TERM *out);
+static int map_key_to_binary(ErlNifEnv *env, ERL_NIF_TERM key, int utf8, ERL_NIF_TERM *out);
+static int map_key_canonical(ErlNifEnv *env, ERL_NIF_TERM key_bin, int utf8, ERL_NIF_TERM *out);
 
 static void encoder_destroy(ErlNifEnv* env, void* obj);
 
@@ -534,19 +535,22 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                         return PARSE_ERROR( "Ill-formed map: failed to get pair" );
                     }
 
-                    ERL_NIF_TERM key_bin;
-                    if ( !map_key_to_binary(env, key, &key_bin) ) {
+                    ERL_NIF_TERM key_bin, canon;
+                    if ( !map_key_to_binary(env, key, encoder_data->utf8_binaries, &key_bin) ) {
                         enif_map_iterator_destroy(env, &iterator);
                         return parse_error( sereal_constants, env,
                                             "Map key must be a binary, a Latin-1 atom or a 64-bit integer", key );
                     }
-                    /* binary keys of one map are distinct; a converted key
-                     * may clash with one of them or with another converted key */
-                    if ( !enif_is_binary(env, key) ) {
+                    /* Binary keys of one map are distinct bytes, so without
+                     * utf8_binaries only a converted key can clash, with one
+                     * of them or with another converted key. With it, two
+                     * binary keys can also be the same characters. */
+                    if ( encoder_data->utf8_binaries || !enif_is_binary(env, key) ) {
                         ERL_NIF_TERM ignored;
-                        if (  enif_get_map_value(env, term, key_bin, &ignored)
-                           || enif_get_map_value(env, seen, key_bin, &ignored)
-                           || !enif_make_map_put(env, seen, key_bin, key, &seen) ) {
+                        if (  !map_key_canonical(env, key_bin, encoder_data->utf8_binaries, &canon)
+                           || (!encoder_data->utf8_binaries && enif_get_map_value(env, term, canon, &ignored))
+                           || enif_get_map_value(env, seen, canon, &ignored)
+                           || !enif_make_map_put(env, seen, canon, key, &seen) ) {
                             enif_map_iterator_destroy(env, &iterator);
                             return parse_error( sereal_constants, env,
                                                 "Map keys clash once written as strings", key );
@@ -614,15 +618,16 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                                             head );
                     }
 
-                    ERL_NIF_TERM key_bin;
-                    if ( !map_key_to_binary(env, key_value[0], &key_bin) ) {
+                    ERL_NIF_TERM key_bin, canon;
+                    if ( !map_key_to_binary(env, key_value[0], encoder_data->utf8_binaries, &key_bin) ) {
                         return parse_error( sereal_constants, env,
                                             "Map key must be a binary, a Latin-1 atom or a 64-bit integer", key_value[0] );
                     }
                     {
                         ERL_NIF_TERM ignored;
-                        if (  enif_get_map_value(env, seen, key_bin, &ignored)
-                           || !enif_make_map_put(env, seen, key_bin, key_value[0], &seen) ) {
+                        if (  !map_key_canonical(env, key_bin, encoder_data->utf8_binaries, &canon)
+                           || enif_get_map_value(env, seen, canon, &ignored)
+                           || !enif_make_map_put(env, seen, canon, key_value[0], &seen) ) {
                             return parse_error( sereal_constants, env,
                                                 "Map keys clash once written as strings", key_value[0] );
                         }
@@ -644,11 +649,38 @@ done:
     return encoder_finalize(sereal_constants, env, encoder_data);
 }
 
+/* Copy n Latin-1 bytes into a new binary as UTF-8. */
+static int latin1_to_utf8(ErlNifEnv *env, const unsigned char *p, size_t n, ERL_NIF_TERM *out) {
+    size_t i, len = n;
+    unsigned char *o;
+
+    for (i = 0; i < n; i++)
+        if (p[i] >= 0x80)
+            len++;
+    o = enif_make_new_binary(env, len, out);
+    if (o == NULL)
+        return 0;
+    for (i = 0; i < n; i++) {
+        if (p[i] < 0x80) {
+            *o++ = p[i];
+        } else {
+            *o++ = 0xC0 | (p[i] >> 6);
+            *o++ = 0x80 | (p[i] & 0x3F);
+        }
+    }
+    return 1;
+}
+
 /* Hash keys must be strings: Perl rejects anything else. Turn an Erlang
  * map key into a binary as Perl would stringify it: binaries stay as they
  * are, atoms (true, false and undefined included) become their names and
- * integers their decimal text. Anything else cannot be a key. */
-static int map_key_to_binary(ErlNifEnv *env, ERL_NIF_TERM key, ERL_NIF_TERM *out) {
+ * integers their decimal text. Anything else cannot be a key.
+ *
+ * With utf8 set, the writer guesses that a binary holding valid UTF-8 is
+ * text. An atom name is Latin-1 text, so it is converted to UTF-8 first;
+ * its raw bytes could otherwise read as different characters, the
+ * two-character 'Ã©' as the one-character key "é". */
+static int map_key_to_binary(ErlNifEnv *env, ERL_NIF_TERM key, int utf8, ERL_NIF_TERM *out) {
     char text[256];
     unsigned len;
     ErlNifSInt64 i64;
@@ -665,6 +697,8 @@ static int map_key_to_binary(ErlNifEnv *env, ERL_NIF_TERM key, ERL_NIF_TERM *out
            || len >= sizeof(text)
            || !enif_get_atom(env, key, text, sizeof(text), ERL_NIF_LATIN1) )
             return 0;
+        if (utf8)
+            return latin1_to_utf8(env, (const unsigned char *)text, len, out);
         n = (int)len;
     } else if (enif_get_int64(env, key, &i64)) {
         n = snprintf(text, sizeof(text), "%lld", (long long)i64);
@@ -678,6 +712,27 @@ static int map_key_to_binary(ErlNifEnv *env, ERL_NIF_TERM key, ERL_NIF_TERM *out
         return 0;
     memcpy(bytes, text, (size_t)n);
     return 1;
+}
+
+/* The key as the characters Perl will see, for spotting keys that clash.
+ * Without utf8 every key is written as bytes, so the bytes are the key.
+ * With it, a key that is valid UTF-8 is written as UTF-8 text and any other
+ * as Latin-1 bytes, so <<233>> and <<"é"/utf8>> are the same key to Perl:
+ * compare both in UTF-8. */
+static int map_key_canonical(ErlNifEnv *env, ERL_NIF_TERM key_bin, int utf8, ERL_NIF_TERM *out) {
+    ErlNifBinary bin;
+
+    if (!utf8) {
+        *out = key_bin;
+        return 1;
+    }
+    if (!enif_inspect_binary(env, key_bin, &bin))
+        return 0;
+    if (is_utf8_text(bin.data, bin.size)) {
+        *out = key_bin;
+        return 1;
+    }
+    return latin1_to_utf8(env, bin.data, bin.size, out);
 }
 
 static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData *encoder_data) {
