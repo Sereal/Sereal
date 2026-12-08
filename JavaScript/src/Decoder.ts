@@ -1,6 +1,6 @@
 "use strict";
 
-module Sereal {
+namespace Sereal {
 
     export interface DecoderOptions {
         checksumKey?: Uint8Array;

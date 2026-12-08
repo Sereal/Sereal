@@ -1,6 +1,6 @@
 "use strict";
 
-module Sereal.Checksum {
+namespace Sereal.Checksum {
     export enum Policy {
         Die, VerifyIfAvailable, Ignore, IgnoreWarn, RequireV1, RequireV2, RequireV3
     }
@@ -48,7 +48,7 @@ module Sereal.Checksum {
         return hash.finish();
     }
 
-    export function prepareKey(secret = new Uint8Array(0), salt = new Uint8Array(0)): Uint8Array {
+    export function prepareKey(secret: Uint8Array = new Uint8Array(0), salt: Uint8Array = new Uint8Array(0)): Uint8Array {
         var key = digest(Utils.stringToBytes("Call me Ishmael."), 1,
                          Utils.stringToBytes("Out damned spot!"), salt);
         return digest(key, 1, Utils.stringToBytes("Luke, I am your father."), secret);

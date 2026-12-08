@@ -1,6 +1,6 @@
 "use strict";
 
-module Sereal {
+namespace Sereal {
     declare var module: any;
 
     export class Compression {

@@ -1,8 +1,6 @@
 "use strict";
 
-declare var WeakMap: any;
-
-module Sereal {
+namespace Sereal {
     export interface EncoderOptions {
         checksumKey?: Uint8Array;
         checksumPolicy?: string;
@@ -56,7 +54,7 @@ module Sereal {
             var headerLength = packet.length;
             var body = new BodyWriter(this.protocolVersion, this.protocolVersion === 1 ? headerLength : 1);
             body.write(value, 0);
-            var bytes = new Uint8Array(body.data);
+            var bytes: Uint8Array = new Uint8Array(body.data);
             if (type === 3) {
                 var inflatedLength = bytes.length;
                 bytes = Compression.deflate(bytes);
