@@ -366,6 +366,8 @@ declare namespace Sereal {
         private readBinaryBytes;
         private readText;
         read_UTF8(): string;
+        private static utf8Decoder;
+        private static decodeUTF8;
         read_zigzag(): any;
         read_neg_varint(): any;
         read_extend(): any;

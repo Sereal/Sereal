@@ -1051,9 +1051,33 @@ var Sereal;
         }
         read_UTF8() {
             var length = this.read_varint();
-            var bytes = this.reader.readBytes(length);
+            return Decoder.decodeUTF8(this.reader.readBytes(length));
+        }
+        static decodeUTF8(bytes) {
+            var length = bytes.length;
+            // TextDecoder costs more per call than building a short ASCII
+            // string a character at a time.
+            if (length < 12) {
+                var s = "";
+                for (var i = 0; i < length; i++) {
+                    var c = bytes[i];
+                    if (c > 127)
+                        break;
+                    s += String.fromCharCode(c);
+                }
+                if (i === length)
+                    return s;
+            }
+            if (Decoder.utf8Decoder != null) {
+                try {
+                    return Decoder.utf8Decoder.decode(bytes);
+                }
+                catch (e) {
+                    // fall through so malformed input fails as it always has
+                }
+            }
             var escaped = [];
-            for (var i = 0; i < bytes.length; i++)
+            for (var i = 0; i < length; i++)
                 escaped.push("%" + (bytes[i] + 256).toString(16).slice(1));
             return decodeURIComponent(escaped.join(""));
         }
@@ -1373,6 +1397,16 @@ var Sereal;
             this.tagReaders[Sereal.Tags.SHORT_BINARY_31] = this.read_short_binary;
         }
     }
+    // Fatal TextDecoder accepts exactly the UTF-8 that decodeURIComponent
+    // does; ignoreBOM keeps a leading U+FEFF in the string.
+    Decoder.utf8Decoder = (function () {
+        try {
+            return typeof TextDecoder === "function" ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }) : null;
+        }
+        catch (e) {
+            return null;
+        }
+    })();
     Sereal.Decoder = Decoder;
 })(Sereal || (Sereal = {}));
 var Sereal;
