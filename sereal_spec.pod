@@ -241,28 +241,37 @@ may provide a policy that instead rejects such packets, or explicitly ignores
 checksum authentication. Supplying a key does not require packets to be
 protected; unprotected packet types remain valid.
 
-The Perl, Go, Java and Erlang decoders offer the following policy choices.
-The labels below are Perl option values. Go and Java use named constants,
-and Erlang uses atoms such as C<verify_if_available> and C<ignore_warn>.
+Checksum policies are local decoder settings. In every policy name, a
+hyphen and an underscore are interchangeable at each separator. For
+example, C<verify-if-available>, C<verify_if_available> and
+C<verify-if_available> select the same policy. Erlang uses atoms. Go and
+Java can parse names to their typed policy values.
 
 =over 4
 
 =item verify-if-available
 
-The default. Verify when a key for the packet's checksum type is configured;
+Verify when a key for the packet's checksum type is configured;
 otherwise warn and decode without authentication. Unprotected packets are
 accepted.
 
-=item die
+=item die, allow_unsigned
 
 Verify, and reject a protected packet whose checksum type is unsupported,
 whose key is not configured, or whose tag does not match. Unprotected packets
 are accepted.
 
-=item require_key
+=item require_key, require, require_v1
 
 As C<die>, and additionally reject unprotected packets. This policy
 requires a key.
+
+=item require_v2, require_v3
+
+As C<require_key>, with a minimum checksum mode of v2 or v3 respectively.
+Perl modes v1, v2 and v3 correspond to wire checksum types 0, 1 and 2.
+When an encoder accepts a C<require> policy, it requires a key and a
+checksum mode that meets the same minimum.
 
 =item ignore, ignore-warn
 
