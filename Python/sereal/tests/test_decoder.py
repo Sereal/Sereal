@@ -286,6 +286,15 @@ class TestDecoderCompatibility(unittest.TestCase):
         self.assertEqual(xx.pattern, '[a b]')
         self.assertTrue(xx.flags & re.VERBOSE)
 
+    def test_perl_regexp_n_preserves_group_conditions(self):
+        # qr/^(?P<x>a)?(?(1)b|c)$/n from Perl.
+        packet = bytes.fromhex(
+            '3df3726c07002c665265676578702831745e283f503c783e61293f283f283129627c632924616e')
+        n = SrlDecoder().decode(packet)
+        self.assertTrue(n.fullmatch('ab'))
+        self.assertTrue(n.fullmatch('c'))
+        self.assertIsNone(n.fullmatch('ac'))
+
     def test_regexp_perl_preserve_flag(self):
         # REGEXP pattern "abc", flags "ip"
         body = bytes.fromhex('3163616263626970')

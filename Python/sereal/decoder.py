@@ -48,8 +48,8 @@ class PerlReference:
 def _perl_no_capture(pattern):
     """Rewrite the unnamed capturing groups of pattern as (?:...), as Perl's
     /n modifier treats them. Escapes, bracket classes (POSIX classes
-    included) and groups that already start with ? or * are left alone, so
-    named groups still capture. pattern may be str or bytes."""
+    included), conditional openers and groups that already start with ?
+    or * are left alone. pattern may be str or bytes."""
     text = isinstance(pattern, str)
     chars = pattern if text else pattern.decode('latin-1')
     out = []
@@ -75,6 +75,10 @@ def _perl_no_capture(pattern):
                     j += 1
             out.append(chars[i:j + 1])
             i = j + 1
+            continue
+        if chars.startswith('(?(', i):
+            out.append('(?(')
+            i += 3
             continue
         out.append(c)
         if c == '(' and (i + 1 >= n or chars[i + 1] not in '?*'):
