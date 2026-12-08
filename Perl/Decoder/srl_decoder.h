@@ -46,6 +46,8 @@ struct srl_decoder {
     UV max_string_length;               /* Configured maximum length of the string */
     UV max_uncompressed_size;           /* Configured maximum size for uncompressed data */
     ptable_ptr ref_seenhash;            /* ptr table for avoiding circular refs */
+    ptable_ptr copy_strings;            /* COPY target position -> string whose buffer later COPYs share */
+    AV *copy_strings_av;                /* owns the SVs in copy_strings */
 #ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
     struct srl_partial_index *partial_index; /* borrowed from the immutable Iterator document */
 #endif
