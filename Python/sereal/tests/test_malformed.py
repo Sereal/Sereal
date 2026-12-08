@@ -3,6 +3,7 @@ import unittest
 
 from sereal.decoder import SrlDecoder
 from sereal.exception import SrlError
+from sereal.tests._impl import both_implementations
 
 # every packet starts with the v3 header: magic, version/type byte 0x03
 # (protocol 3, raw body) and an empty header suffix (varint 0)
@@ -13,6 +14,7 @@ def decode(hex_body, header=HEADER, **settings):
     return SrlDecoder(**settings).decode(bytes.fromhex(header + hex_body))
 
 
+@both_implementations
 class TestMalformed(unittest.TestCase):
     def assertRejected(self, hex_body, message, header=HEADER):
         with self.assertRaises(SrlError) as cm:
