@@ -19,7 +19,7 @@ typedef struct __srl_decoder_t {
     ssize_t  bdy;
     BOOL     cpy;
     BOOL     b2s;
-    CFTypeRef td;
+    void *td; // tracking dictionary, owned through ARC bridging
     NSUInteger depth;
     NSUInteger maxdepth;
 } srl_decoder_t;
@@ -88,7 +88,7 @@ static id srl_decode(srl_decoder_t *dec)
     // NOTE: the tracking flag will be ignored if we are decoding a copy command
     BOOL track = (dec->hdr[*dec->ofx] & SRL_HDR_TRACK_FLAG && !dec->cpy);
     ssize_t ofx = *dec->ofx;
-    char hdr = dec->hdr[*dec->ofx] & ~SRL_HDR_TRACK_FLAG;
+    unsigned char hdr = dec->hdr[*dec->ofx] & ~SRL_HDR_TRACK_FLAG;
     srl_decoder decoder = decoders[hdr];
     if (decoder) {
         obj = decoder(dec);
@@ -388,7 +388,7 @@ static void create_decoders_lookup()
     decoders[SRL_HDR_RESERVED_6] = decoders[SRL_HDR_PAD];
     
     // make the reserved headers behave like padding (they are not used yet ... so we just skip over)
-    for (char i = SRL_HDR_RESERVED_LOW; i <= SRL_HDR_RESERVED_HIGH; i++) {
+    for (unsigned char i = SRL_HDR_RESERVED_LOW; i <= SRL_HDR_RESERVED_HIGH; i++) {
         decoders[i] = decoders[SRL_HDR_PAD];
     }
     
@@ -476,7 +476,8 @@ static NSError *decode_error(NSString *errorMessage)
         error = decode_error(@"Buffer too short");
         return nil;
     }
-    uint32 magic = *((uint32 *)bytes);
+    uint32_t magic;
+    memcpy(&magic, bytes, sizeof magic); /* bytes need not be aligned */
     if (magic != SRL_MAGIC_STRING_UINT_LE) {
         NSLog(@"Bad SRL Magic, skipping packet");
         error = decode_error(@"Bad SRL Magic");
@@ -503,7 +504,7 @@ static NSError *decode_error(NSString *errorMessage)
         .cpy = NO,
         .b2s = self.binaryStrings,
         .maxdepth = self.maxRecursionDepth,
-        .td  = CFBridgingRetain([[NSMutableDictionary alloc] init])
+        .td  = (__bridge_retained void *)[[NSMutableDictionary alloc] init]
     };
     
     id object = nil;
@@ -556,7 +557,7 @@ static NSError *decode_error(NSString *errorMessage)
         error = decode_error([NSString stringWithFormat:@"Can't decode: %@", exception]);
     }
     @finally {
-        CFBridgingRelease(dec.td);
+        (void)(__bridge_transfer id)dec.td;
         free(uncompressed);
     }
     return object;

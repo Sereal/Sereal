@@ -19,9 +19,9 @@ typedef struct __srl_encoder_t {
     ssize_t   *ofx; // offset
     BOOL       shk; // strict hash keys
     BOOL        bs; // binary strings
-    CFTypeRef   es; // encoded strings
-    CFTypeRef   eb; // encoded binary data
-    CFTypeRef   ei; // encoded instances
+    void       *es; // encoded strings
+    void       *eb; // encoded binary data
+    void       *ei; // encoded instances
 } srl_encoder_t;
 
 static void srl_encode(srl_encoder_t *enc, id obj);
@@ -63,7 +63,8 @@ static void append_varint(srl_encoder_t *enc, unsigned long long value)
 static BOOL reuse_object(srl_encoder_t *enc, id obj)
 {
     NSMutableDictionary *encodedInstances = (__bridge NSMutableDictionary *)(enc->ei);
-    NSNumber *encodedKey = [NSNumber numberWithInt:(int)obj];
+    /* the whole address: an int would truncate it on 64-bit hosts */
+    NSNumber *encodedKey = [NSNumber numberWithUnsignedLongLong:(uintptr_t)(__bridge void *)obj];
     NSNumber *encodedOffset = [encodedInstances objectForKey:encodedKey];
     if (encodedOffset) {
         ssize_t prevOffset = [encodedOffset longLongValue] - 1;
@@ -366,9 +367,9 @@ static void srl_encode(srl_encoder_t *enc, id obj)
         .ofx = &encoder_offset,
         .shk = self.strictHashKeys,
         .bs  = self.binaryStrings,
-        .es = CFBridgingRetain([[NSMutableDictionary alloc] init]),
-        .ei = CFBridgingRetain([[NSMutableDictionary alloc] init]),
-        .eb = CFBridgingRetain([[NSMutableDictionary alloc] init]),
+        .es = (__bridge_retained void *)[[NSMutableDictionary alloc] init],
+        .ei = (__bridge_retained void *)[[NSMutableDictionary alloc] init],
+        .eb = (__bridge_retained void *)[[NSMutableDictionary alloc] init],
     };
     
     @try {
@@ -426,9 +427,9 @@ static void srl_encode(srl_encoder_t *enc, id obj)
                                 userInfo:[NSDictionary dictionaryWithObject:errorMessage
                                                                      forKey:NSLocalizedDescriptionKey]];
     }
-    CFBridgingRelease(enc.ei);
-    CFBridgingRelease(enc.es);
-    CFBridgingRelease(enc.eb);
+    (void)(__bridge_transfer id)enc.ei;
+    (void)(__bridge_transfer id)enc.es;
+    (void)(__bridge_transfer id)enc.eb;
     free(enc.hdr);
     return data;
 }
