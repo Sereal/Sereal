@@ -38,6 +38,14 @@ by default. Use `new Sereal.Decoder({maxUncompressedSize: bytes})` to
 choose a limit in bytes. Zero rejects all nonempty compressed bodies.
 Raw documents and header metadata are outside this limit.
 
+The decoder also refuses arrays and hashes nested more than 1000 deep.
+Only arrays and hashes count: a reference to an array is one level, and
+padding and weak references add none. Use
+`new Sereal.Decoder({maxDepth: n})` to change the limit. The JavaScript
+stack bounds how deep a decoder can go in practice; Node reaches about
+1400 levels of references to arrays, and a document that overflows the
+stack fails with a SerealException.
+
 ## JavaScript and Perl values
 
 The encoder accepts strings, `Uint8Array` (including Node buffers),
