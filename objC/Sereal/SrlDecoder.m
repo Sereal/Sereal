@@ -12,6 +12,9 @@
 #include "srl_protocol.h"
 #include "csnappy.h"
 
+#include <ctype.h>
+#include <math.h>
+
 typedef struct __srl_decoder_t {
     char    *hdr;
     ssize_t  len;
@@ -132,6 +135,111 @@ static ssize_t read_backref_offset(srl_decoder_t *dec, ssize_t tag)
     .depth = __src->depth,\
     .maxdepth = __src->maxdepth\
 }\
+
+#define REQUIRE_VERSION(__dec, __version, __tag) {\
+    if ((__dec)->ver < (__version))\
+        @throw [NSException exceptionWithName:@"DecodeError"\
+                                       reason:[NSString stringWithFormat:@"%s requires protocol version %d", __tag, __version]\
+                                     userInfo:nil];\
+}
+
+// copies an n byte floating point payload to dst in host byte order: protocol version 7 fixes
+// the wire order to little endian, older versions carry the producer's native order
+static void read_float_payload(srl_decoder_t *dec, void *dst, size_t n)
+{
+    CHECK_REMAINING(dec, (ssize_t)n);
+    memcpy(dst, dec->hdr + *dec->ofx + 1, n);
+    *dec->ofx += n;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    if (dec->ver >= 7) {
+        unsigned char *b = dst;
+        for (size_t i = 0; i < n / 2; i++) {
+            unsigned char t = b[i];
+            b[i] = b[n - 1 - i];
+            b[n - 1 - i] = t;
+        }
+    }
+#endif
+}
+
+// rounds an IEEE binary128 value, in host byte order, to the nearest double
+static double binary128_to_double(const unsigned char *b)
+{
+    uint64_t lo, hi;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    memcpy(&hi, b, 8);
+    memcpy(&lo, b + 8, 8);
+#else
+    memcpy(&lo, b, 8);
+    memcpy(&hi, b + 8, 8);
+#endif
+    int exponent = (int)((hi >> 48) & 0x7fff);
+    uint64_t fraction = hi & 0xffffffffffffULL;
+    double value;
+    if (exponent == 0x7fff) {
+        value = (fraction | lo) ? NAN : INFINITY;
+    } else {
+        // keep the top 53 of the 113 significand bits, rounding to nearest even
+        uint64_t significand = ((exponent ? 1ULL << 48 : 0) | fraction) << 4 | lo >> 60;
+        uint64_t rest = lo & ((1ULL << 60) - 1);
+        if (rest > 1ULL << 59 || (rest == 1ULL << 59 && (significand & 1)))
+            significand++;
+        value = ldexp((double)significand, (exponent ? exponent : 1) - 16383 - 112 + 60);
+    }
+    return (hi >> 63) ? -value : value;
+}
+
+// a v-string: the spelling v?[0-9_]*(\.[0-9][0-9_]*)* decodes to one character per component,
+// whose code point is the component's digits; UTF-8 marks spellings with a component above 127
+static id decode_vstring(srl_decoder_t *dec, BOOL utf8)
+{
+    long long length = read_varint(dec);
+    CHECK_REMAINING(dec, length);
+    const unsigned char *spelling = (const unsigned char *)dec->hdr + *dec->ofx + 1;
+    *dec->ofx += length;
+
+    NSMutableData *bytes = [NSMutableData data];
+    NSMutableString *string = [NSMutableString string];
+    BOOL wide = NO, valid = length > 0;
+    long long i = (length && spelling[0] == 'v') ? 1 : 0;
+    while (valid) {
+        uint64_t value = 0;
+        for (; i < length && (isdigit(spelling[i]) || spelling[i] == '_'); i++) {
+            if (spelling[i] != '_')
+                value = value * 10 + (spelling[i] - '0'); // wraps like Perl's
+        }
+        if (value > 0x10ffff) {
+            valid = NO;
+            break;
+        }
+        if (value > 127)
+            wide = YES;
+        unsigned char byte = (unsigned char)value;
+        [bytes appendBytes:&byte length:1];
+        if (value > 0xffff) {
+            unichar pair[2] = { 0xd800 + ((value - 0x10000) >> 10), 0xdc00 + ((value - 0x10000) & 0x3ff) };
+            [string appendString:[NSString stringWithCharacters:pair length:2]];
+        } else {
+            unichar c = (unichar)value;
+            [string appendString:[NSString stringWithCharacters:&c length:1]];
+        }
+        if (i == length)
+            break;
+        // every later component follows a dot and starts with a digit
+        if (spelling[i] != '.' || i + 1 == length || !isdigit(spelling[i + 1]))
+            valid = NO;
+        i++;
+    }
+    if (!valid || wide != utf8)
+        @throw [NSException exceptionWithName:@"DecodeError"
+                                       reason:[NSString stringWithFormat:@"Invalid v-string %@",
+                                               [[NSString alloc] initWithBytes:spelling length:length encoding:NSISOLatin1StringEncoding]]
+                                     userInfo:nil];
+    // the same value as a string written before protocol version 6
+    if (utf8 || dec->b2s)
+        return string;
+    return bytes;
+}
 
 static inline void fill_array(NSMutableArray *array, int items, srl_decoder_t *dec)
 {
@@ -389,13 +497,58 @@ static void create_decoders_lookup()
     decoders[SRL_HDR_PAD] = ^id (srl_decoder_t *dec) {
         return srl_decode(dec);
     };
-    
-    decoders[SRL_HDR_RESERVED_6] = decoders[SRL_HDR_PAD];
-    
-    // make the reserved headers behave like padding (they are not used yet ... so we just skip over)
-    for (unsigned char i = SRL_HDR_RESERVED_LOW; i <= SRL_HDR_RESERVED_HIGH; i++) {
-        decoders[i] = decoders[SRL_HDR_PAD];
-    }
+
+    decoders[SRL_HDR_CANONICAL_UNDEF] = ^id (srl_decoder_t *dec) {
+        REQUIRE_VERSION(dec, 3, "CANONICAL_UNDEF");
+        return [NSNull null];
+    };
+
+    decoders[SRL_HDR_NO] = ^id (srl_decoder_t *dec) {
+        REQUIRE_VERSION(dec, 5, "NO");
+        return [NSNumber numberWithBool:NO];
+    };
+
+    decoders[SRL_HDR_YES] = ^id (srl_decoder_t *dec) {
+        REQUIRE_VERSION(dec, 5, "YES");
+        return [NSNumber numberWithBool:YES];
+    };
+
+    decoders[SRL_HDR_FLOAT_128] = ^id (srl_decoder_t *dec) {
+        REQUIRE_VERSION(dec, 5, "FLOAT_128");
+        unsigned char bytes[16];
+        read_float_payload(dec, bytes, sizeof bytes);
+        return [NSNumber numberWithDouble:binary128_to_double(bytes)];
+    };
+
+    decoders[SRL_HDR_NEG_VARINT] = ^id (srl_decoder_t *dec) {
+        REQUIRE_VERSION(dec, 6, "NEG_VARINT");
+        unsigned long long magnitude = read_varint(dec);
+        if (magnitude == 0 || magnitude > 1ULL << 63)
+            @throw [NSException exceptionWithName:@"DecodeError"
+                                           reason:[NSString stringWithFormat:@"Invalid NEG_VARINT magnitude %llu", magnitude]
+                                         userInfo:nil];
+        return [NSNumber numberWithLongLong:magnitude == 1ULL << 63 ? LLONG_MIN : -(long long)magnitude];
+    };
+
+    decoders[SRL_HDR_EXTEND] = ^id (srl_decoder_t *dec) {
+        REQUIRE_VERSION(dec, 6, "EXTEND");
+        ADVANCE_OFFSET(dec, 1);
+        unsigned char ext = dec->hdr[*dec->ofx];
+        switch (ext) {
+            case SRL_EXT_UNDEF_DEADLY:
+                return [NSNull null];
+            case SRL_EXT_VSTRING_BINARY:
+            case SRL_EXT_VSTRING_UTF8:
+                return decode_vstring(dec, ext == SRL_EXT_VSTRING_UTF8);
+            case SRL_EXT_DECLARE:
+                REQUIRE_VERSION(dec, 7, "DECLARE");
+                @throw [NSException exceptionWithName:@"DecodeError" reason:@"Declaration outside document prefix" userInfo:nil];
+            default:
+                @throw [NSException exceptionWithName:@"DecodeError"
+                                               reason:[NSString stringWithFormat:@"Unknown extended tag ID %u", ext]
+                                             userInfo:nil];
+        }
+    };
     
     for (int i = SRL_HDR_ARRAYREF; i <= SRL_HDR_ARRAYREF+SRL_MASK_ARRAYREF_COUNT; i++) {
         decoders[i] = ^id (srl_decoder_t *dec) {

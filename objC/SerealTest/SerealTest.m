@@ -202,16 +202,16 @@ static char encoded_test[] = {
 
 - (void)testPerlRawFixtures
 {
-    for (int v = 1; v <= 4; v++)
+    for (int v = 1; v <= 6; v++)
         [self assertFixture:[NSString stringWithFormat:@"raw_v%d", v] version:v];
-    for (int v = 2; v <= 4; v++)
+    for (int v = 2; v <= 6; v++)
         [self assertFixture:[NSString stringWithFormat:@"header_v%d", v] version:v];
 }
 
 - (void)testPerlSnappyFixtures
 {
     [self assertFixture:@"snappy_incr_v1" version:1];
-    for (int v = 2; v <= 4; v++)
+    for (int v = 2; v <= 6; v++)
         [self assertFixture:[NSString stringWithFormat:@"snappy_v%d", v] version:v];
 }
 
@@ -239,6 +239,54 @@ static char encoded_test[] = {
     NSData *v1 = [NSData dataWithBytes:"=srl\x01\x02\x01\x07\x05" length:9];
     STAssertEqualObjects([decoder decode:v1 header:&header error:&err], @5, @"no version 1 body: %@", err);
     STAssertNil(header, @"version 1 header suffix is opaque");
+}
+
+- (id)decodeBytes:(const char *)bytes length:(size_t)length
+{
+    SrlDecoder *decoder = [[SrlDecoder alloc] init];
+    NSError *err = nil;
+    id obj = [decoder decode:[NSData dataWithBytes:bytes length:length] error:&err];
+    STAssertNil(err, @"%@", err);
+    return obj;
+}
+
+#define DECODE(__packet) [self decodeBytes:(__packet) length:sizeof(__packet) - 1]
+
+- (void)testNewTags
+{
+    STAssertEqualObjects(DECODE("=\xF3rl\x03\x00\x39"), [NSNull null], @"CANONICAL_UNDEF");
+    STAssertEqualObjects(DECODE("=\xF3rl\x05\x00\x35"), @YES, @"YES");
+    STAssertEqualObjects(DECODE("=\xF3rl\x05\x00\x34"), @NO, @"NO");
+    STAssertEqualObjects(DECODE("=\xF3rl\x05\x00\x38\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\xff\xbf"),
+                         @-1.5, @"FLOAT_128");
+    STAssertEqualObjects(DECODE("=\xF3rl\x06\x00\x3c\xf0\xa2\x04"), @-70000, @"NEG_VARINT");
+    STAssertEqualObjects(DECODE("=\xF3rl\x06\x00\x3c\x80\x80\x80\x80\x80\x80\x80\x80\x80\x01"),
+                         [NSNumber numberWithLongLong:LLONG_MIN], @"the smallest NEG_VARINT");
+    STAssertEqualObjects(DECODE("=\xF3rl\x06\x00\x3e\xff"), [NSNull null], @"UNDEF_DEADLY");
+    NSString *wide = [NSString stringWithFormat:@"%C%C", (unichar)0x263a, (unichar)5];
+    STAssertEqualObjects(DECODE("=\xF3rl\x06\x00\x3e\x27\x08" "9_786.05"), wide, @"a UTF-8 v-string");
+    STAssertEqualObjects(DECODE("=\xF3rl\x06\x00\x3e\x26\x04" "v1.2"),
+                         [NSData dataWithBytes:"\x01\x02" length:2], @"a binary v-string");
+
+    // tags newer than the document's protocol version
+    ASSERT_REJECTS("=srl\x02\x00\x39", @"CANONICAL_UNDEF in version 2");
+    ASSERT_REJECTS("=\xF3rl\x04\x00\x35", @"YES in version 4");
+    ASSERT_REJECTS("=\xF3rl\x04\x00\x38\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\xff\xbf",
+                   @"FLOAT_128 in version 4");
+    ASSERT_REJECTS("=\xF3rl\x05\x00\x3c\x05", @"NEG_VARINT in version 5");
+    ASSERT_REJECTS("=\xF3rl\x05\x00\x3e\xff", @"EXTEND in version 5");
+    // malformed new tags
+    ASSERT_REJECTS("=\xF3rl\x06\x00\x36", @"RESERVED_0");
+    ASSERT_REJECTS("=\xF3rl\x06\x00\x37", @"RESERVED_1");
+    ASSERT_REJECTS("=\xF3rl\x06\x00\x3c\x00", @"a zero NEG_VARINT");
+    ASSERT_REJECTS("=\xF3rl\x06\x00\x3c\x81\x80\x80\x80\x80\x80\x80\x80\x80\x01", @"a NEG_VARINT past 2**63");
+    ASSERT_REJECTS("=\xF3rl\x06\x00\x3e\x02", @"an unknown extended tag");
+    ASSERT_REJECTS("=\xF3rl\x06\x00\x3e\x01\x03\x01\x02\x08", @"DECLARE in version 6");
+    ASSERT_REJECTS("=\xF3rl\x06\x00\x3e\x26\x00", @"an empty v-string");
+    ASSERT_REJECTS("=\xF3rl\x06\x00\x3e\x26\x03" "1.a", @"a v-string with a letter");
+    ASSERT_REJECTS("=\xF3rl\x06\x00\x3e\x26\x03" "1._", @"a v-string component starting with _");
+    ASSERT_REJECTS("=\xF3rl\x06\x00\x3e\x26\x03" "300", @"a binary v-string above 127");
+    ASSERT_REJECTS("=\xF3rl\x06\x00\x3e\x27\x03" "1.2", @"a UTF-8 v-string below 128");
 }
 
 - (void)setUp
