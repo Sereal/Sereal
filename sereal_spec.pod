@@ -1231,13 +1231,60 @@ This protocol was originally developed for Booking.com. With approval
 from Booking.com, this document was generalized and published on github
 and CPAN, for which the authors would like to express their gratitude.
 
+=head1 PERMISSION TO IMPLEMENT THE FORMAT
+
+Permission is granted, without fee or royalty, to implement, use, and
+distribute independent implementations of the Sereal data format for any
+purpose, including commercial use, under a license of your choice, subject
+to the format-identity conditions in the specification license below.
+
+The animating principle of these terms is purely clarity and
+interoperability: anyone should be able to implement and explain Sereal,
+while readers can distinguish the authoritative specification from
+independent descriptions and incompatible formats.
+
+An independent implementation does not have to use or redistribute a
+Sereal reference implementation, and does not have to use the license of
+this specification or of any existing Sereal implementation. This
+permission places no license conditions on data stored or exchanged in
+the Sereal format.
+
+Copying or modifying the text of this specification is governed by the
+document license below. Copying implementation source code is governed
+by the license of that implementation. The permission to implement the
+format does not relicense existing implementation code.
+
 =head1 COPYRIGHT AND LICENSE
 
-Copyright (C) 2012, 2013, 2014 by Steffen Mueller
+Copyright (C) 2012-2016, 2026 by Steffen Mueller
 
-Copyright (C) 2012, 2013, 2014, 2026 by Yves Orton
+Copyright (C) 2012-2020, 2022-2026 by Yves Orton
 
-This library is free software; you can redistribute it and/or modify
-it under the same terms as Perl itself.
+This specification document is distributed under the Sereal
+Specification and Format License, Version 1.0, reproduced in
+L<LICENSE.specification|https://github.com/Sereal/Sereal/blob/main/LICENSE.specification>.
+This is a project-specific license, not the Apache License, Version 2.0.
+The full license defines its permissions, conditions, limited patent
+grant, and warranty and liability provisions.
+
+Implementation code and bundled dependencies retain their own licenses.
+Permissions previously granted for earlier published specification
+revisions under their existing licenses are not withdrawn.
+
+=head2 Independent documentation and interoperability
+
+Independent descriptions, translations, and modified versions of the
+specification are welcome without prior approval. The license requires
+prominent identification of modified or unofficial documents, a reference
+to the authoritative specification and the revision described, and a clear
+distinction between proposed departures and adopted Sereal requirements.
+Such documents must not claim project maintenance, approval, or
+endorsement that they have not received.
+
+An incompatible format must use a distinct format name and a different
+magic string. Supporting a documented subset of defined protocol versions
+or features does not by itself create an incompatible format. Conforming
+independent implementations may identify their supported format as Sereal
+and use the corresponding magic strings.
 
 =cut
