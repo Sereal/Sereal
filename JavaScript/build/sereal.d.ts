@@ -267,9 +267,13 @@ declare namespace Sereal {
      */
     class DataReader {
         constructor(data: any);
-        view: DataView;
-        bytes: Uint8Array;
+        private static emptyBytes;
+        private dataView;
+        private byteView;
         pos: number;
+        get view(): DataView;
+        set view(view: DataView);
+        get bytes(): Uint8Array;
         readString(length: number): string;
         readFloat(): number;
         readDouble(): number;

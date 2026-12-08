@@ -544,15 +544,24 @@ var Sereal;
     class DataReader {
         constructor(data) {
             this.view = DataReader.toDataView(data);
-            var view = this.view;
-            this.bytes = view == null ? new Uint8Array(0) : new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
             this.pos = 0;
         }
+        get view() { return this.dataView; }
+        set view(view) {
+            this.dataView = view;
+            var buffer = view == null ? null : view.buffer;
+            // A length-tracking DataView can change size while a cached byte view stays fixed.
+            this.byteView = buffer == null || buffer.byteLength === 0 || buffer.resizable || buffer.growable
+                ? DataReader.emptyBytes
+                : new Uint8Array(buffer, view.byteOffset, view.byteLength);
+        }
+        get bytes() { return this.byteView; }
         readString(length) {
             // Short strings are built in place rather than from a new view.
-            var pos = this.pos;
-            if (length < 12 && length >= 0 && length <= this.remaining()) {
-                var bytes = this.bytes, s = "";
+            var pos = this.pos, bytes = this.byteView;
+            if (length < 12 && length >= 0 && Number.isInteger(length)
+                && pos >= 0 && Number.isInteger(pos) && pos + length <= bytes.length) {
+                var s = "";
                 for (var i = 0; i < length; i++)
                     s += String.fromCharCode(bytes[pos + i]);
                 this.pos = pos + length;
@@ -594,7 +603,8 @@ var Sereal;
         }
         readByte() {
             var pos = this.pos;
-            var value = pos < this.bytes.length ? this.bytes[pos] : this.view.getUint8(pos);
+            var byte = this.byteView[pos];
+            var value = byte === undefined ? this.view.getUint8(pos) : byte;
             this.pos = pos + 1;
             return value;
         }
@@ -606,9 +616,10 @@ var Sereal;
         }
         readInteger() {
             var pos = this.pos;
-            if (pos < this.bytes.length && this.bytes[pos] < 128) {
+            var byte = this.byteView[pos];
+            if (byte < 128) {
                 this.pos = pos + 1;
-                return this.bytes[pos];
+                return byte;
             }
             return this.readLongInteger();
         }
@@ -669,6 +680,7 @@ var Sereal;
             return null;
         }
     }
+    DataReader.emptyBytes = new Uint8Array(0);
     Sereal.DataReader = DataReader;
 })(Sereal || (Sereal = {}));
 var Sereal;
@@ -1353,7 +1365,8 @@ var Sereal;
                 throw new Sereal.SerealException("COPY target " + (copyPos + this.offsetBase + 1) + " is not a string");
             // A COPY reads only the earlier string, leaving tracking to the COPY tag itself.
             // When the string ends before the COPY tag, read it in place.
-            if (Decoder.copyFits(original.bytes, copyPos + 1, tag, tagPos)) {
+            var bytes = original.bytes;
+            if (tagPos < bytes.length && Decoder.copyFits(bytes, copyPos + 1, tag, tagPos)) {
                 var resume = original.pos;
                 original.pos = copyPos + 1;
                 try {

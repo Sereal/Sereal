@@ -610,5 +610,28 @@ rejects("42642702ce412f03", /^URIError: URI malformed$/, "COPY of malformed STR_
     rejects(refsToHash(3015, sb("k")), /^nesting deeper than 1000$/, "key past the frame limit before a missing value");
     rejects(refsToHash(3015, "2f01"), /^nesting deeper than 1000$/, "COPY key past the frame limit");
 })();
+
+(function () {
+    var View = vm.runInContext("DataView", ctx);
+    var reader = new Sereal.DataReader(CtxUint8Array.of(17, 18, 19, 20));
+    var replacement = CtxUint8Array.of(0, 23, 24, 65, 66);
+    reader.view = new View(replacement.buffer, 1, 4);
+    ok(reader.readByte() === 23 && reader.readInteger() === 24 && reader.readString(2) === "AB",
+        "DataReader uses the replacement view for all byte reads");
+
+    var BufferClass = vm.runInContext("ArrayBuffer", ctx);
+    var buffer = new BufferClass(1, { maxByteLength: 4 });
+    if (typeof buffer.resize === "function") {
+        reader = new Sereal.DataReader(new View(buffer));
+        buffer.resize(3);
+        new CtxUint8Array(buffer).set([65, 66, 67]);
+        ok(reader.readString(2) === "AB" && reader.readInteger() === 67,
+            "DataReader follows a length-tracking view after the buffer grows");
+        buffer.resize(1);
+        reader.pos = 0;
+        ok(reader.readByte() === 65 && reader.remaining() === 0,
+            "DataReader follows a length-tracking view after the buffer shrinks");
+    }
+})();
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");

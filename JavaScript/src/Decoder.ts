@@ -754,7 +754,8 @@ namespace Sereal {
 
             // A COPY reads only the earlier string, leaving tracking to the COPY tag itself.
             // When the string ends before the COPY tag, read it in place.
-            if (Decoder.copyFits(original.bytes, copyPos + 1, tag, tagPos)) {
+            var bytes = original.bytes;
+            if (tagPos < bytes.length && Decoder.copyFits(bytes, copyPos + 1, tag, tagPos)) {
                 var resume = original.pos;
                 original.pos = copyPos + 1;
                 try {
