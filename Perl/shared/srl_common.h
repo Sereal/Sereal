@@ -213,6 +213,12 @@ srl_handle_unknown_option_keys(pTHX_ AV *keys, SV *policy_value,
 #   define SRL_STACK_RESERVE (128 * 1024)
 #endif
 #define SRL_STACK_MIN_DEPTH 64
+/* Measured on Windows Server 2022 with a 256 KB thread stack: about 13 KB
+ * at the end is unusable, and a croak at the deepest level needs about
+ * 4 KB more. 32 KB leaves room over both. */
+#ifndef SRL_STACK_END_MARGIN
+#   define SRL_STACK_END_MARGIN (32 * 1024)
+#endif
 
 #if defined(_WIN32) && !defined(__CYGWIN__)
 /* perl.h has included <windows.h> through win32.h */
@@ -255,11 +261,19 @@ srl_refresh_stack_limit(UV default_depth, void **stack, UV *limit)
     fits = room > SRL_STACK_RESERVE
          ? (room - SRL_STACK_RESERVE) / SRL_STACK_BYTES_PER_LEVEL
          : 0;
-    /* The floor may use the reserve, but never more stack than is left. */
+    /* The floor may use the reserve, but not its last SRL_STACK_END_MARGIN
+     * bytes: the guard page and stack guarantee at the end of a Windows
+     * stack are not usable, and a croak at the deepest level needs a few
+     * KB more to unwind. The result is never below 1, because the encoder
+     * reads a limit of 0 as no limit at all. */
     if (fits < SRL_STACK_MIN_DEPTH) {
-        fits = room / SRL_STACK_BYTES_PER_LEVEL;
+        fits = room > SRL_STACK_END_MARGIN
+             ? (room - SRL_STACK_END_MARGIN) / SRL_STACK_BYTES_PER_LEVEL
+             : 0;
         if (fits > SRL_STACK_MIN_DEPTH)
             fits = SRL_STACK_MIN_DEPTH;
+        if (fits < 1)
+            fits = 1;
     }
     if (fits < default_depth)
         *limit = fits;
