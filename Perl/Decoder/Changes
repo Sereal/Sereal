@@ -38,6 +38,7 @@ Revision history for Perl extension Sereal-Decoder
     * Build the bundled Zstd with nmake and Microsoft's C compiler.
     * Fix a false binary128 underflow test failure with MSVC, whose
       maths library rounds 2**-1075 away from zero.
+    * Skip the build tools test when no C compiler is on PATH.
 
 7.009
     * Make the Zstd re-entrancy test independent of hash order and
