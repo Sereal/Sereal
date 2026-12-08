@@ -1,4 +1,15 @@
 declare module Sereal.Checksum {
+    enum Policy {
+        Die = 0,
+        VerifyIfAvailable = 1,
+        Ignore = 2,
+        IgnoreWarn = 3,
+        RequireV1 = 4,
+        RequireV2 = 5,
+        RequireV3 = 6,
+    }
+    function parsePolicy(name: string): Policy;
+    function requiredMode(policy: Policy): number;
     function tagLength(type: number): number;
     function checkKey(key: Uint8Array): void;
     function digest(key: Uint8Array, type: number, ...parts: Uint8Array[]): Uint8Array;
@@ -284,6 +295,7 @@ declare module Sereal {
 declare module Sereal {
     interface DecoderOptions {
         checksumKey?: Uint8Array;
+        checksumPolicy?: string;
         requireChecksum?: boolean;
         maxUncompressedSize?: number;
         binaryAsUint8Array?: boolean;
@@ -309,13 +321,14 @@ declare module Sereal {
         private maxUncompressedSize;
         private binaryAsUint8Array;
         private checksumKey;
-        private requireChecksum;
+        private checksumPolicy;
+        private minChecksumMode;
         private tagReaders;
         constructor(options?: DecoderOptions);
         init(data: any): void;
         decodeDocument(data?: any): SerealDocument;
         private _decodeDocument(data?);
-        private verifyChecksum(start);
+        private readChecksum(start);
         private checkPayloadEnd(reader);
         decodeDocumentBody(data?: Uint8Array, headerLength?: number): any;
         private decodePayload(body, isBody, offsetBase);
@@ -383,6 +396,7 @@ declare var WeakMap: any;
 declare module Sereal {
     interface EncoderOptions {
         checksumKey?: Uint8Array;
+        checksumPolicy?: string;
         checksumType?: number;
     }
     class Encoder {

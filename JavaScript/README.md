@@ -75,9 +75,23 @@ const value = decoder.decodeDocument(encoder.encode("hello")).body;
 ```
 
 The encoder defaults to wire checksum type 2. Set `checksumType` to
-select type 0 or 1. The decoder checks protected documents before
-decompressing or interpreting their contents. Set `requireChecksum` to
-require verification for every document.
+select type 0 or 1. The decoder defaults to `checksumPolicy: "die"` and
+verifies protected documents before decompressing or interpreting their
+contents. Pass `checksumPolicy` to the encoder or decoder. Hyphens and
+underscores are interchangeable in policy names.
+
+| Policy | Decoder behavior |
+| --- | --- |
+| `verify-if-available` | Verify if a matching key is available. Warn otherwise. |
+| `die`, `allow_unsigned` | Verify protected packets and accept unsigned packets. |
+| `require`, `require_key`, `require_v1` | Require a verified checksum of any supported type. |
+| `require_v2`, `require_v3` | Require a verified checksum of Perl mode v2 or v3 respectively, or stronger. |
+| `ignore`, `ignore-warn` | Skip verification. `ignore-warn` warns for each protected packet. |
+
+A `require` policy makes the encoder require a key and a `checksumType`
+that meets the minimum mode. Perl modes v1, v2 and v3 correspond to wire
+types 0, 1 and 2. `requireChecksum: true` requires at least mode v1 and
+conflicts with `ignore` and `ignore-warn`.
 
 ## Development
 

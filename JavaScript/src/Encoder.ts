@@ -5,6 +5,7 @@ declare var WeakMap: any;
 module Sereal {
     export interface EncoderOptions {
         checksumKey?: Uint8Array;
+        checksumPolicy?: string;
         checksumType?: number;
     }
 
@@ -27,6 +28,11 @@ module Sereal {
                 Checksum.checkKey(options.checksumKey);
                 this.checksumKey = new Uint8Array(options.checksumKey);
             }
+            var minChecksumMode = Checksum.requiredMode(Checksum.parsePolicy(options.checksumPolicy));
+            if (minChecksumMode && this.checksumKey == null)
+                throw new SerealException("checksumPolicy requires a checksumKey");
+            if (this.checksumType + 1 < minChecksumMode)
+                throw new SerealException("checksumPolicy requires checksum mode v" + minChecksumMode + " or higher");
         }
 
         encode(value: any, metadata?: any): Uint8Array {

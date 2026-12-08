@@ -1,6 +1,34 @@
 "use strict";
 
 module Sereal.Checksum {
+    export enum Policy {
+        Die, VerifyIfAvailable, Ignore, IgnoreWarn, RequireV1, RequireV2, RequireV3
+    }
+
+    export function parsePolicy(name: string): Policy {
+        if (name == null)
+            return Policy.Die;
+        if (typeof name === "string") {
+            switch (name.replace(/-/g, "_")) {
+                case "die":
+                case "allow_unsigned": return Policy.Die;
+                case "verify_if_available": return Policy.VerifyIfAvailable;
+                case "ignore": return Policy.Ignore;
+                case "ignore_warn": return Policy.IgnoreWarn;
+                case "require":
+                case "require_key":
+                case "require_v1": return Policy.RequireV1;
+                case "require_v2": return Policy.RequireV2;
+                case "require_v3": return Policy.RequireV3;
+            }
+        }
+        throw new SerealException("invalid checksumPolicy");
+    }
+
+    export function requiredMode(policy: Policy): number {
+        return policy >= Policy.RequireV1 ? policy - Policy.RequireV1 + 1 : 0;
+    }
+
     export function tagLength(type: number): number {
         return type === 0 ? 8 : type === 1 || type === 2 ? 16 : 0;
     }

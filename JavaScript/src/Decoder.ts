@@ -4,6 +4,7 @@ module Sereal {
 
     export interface DecoderOptions {
         checksumKey?: Uint8Array;
+        checksumPolicy?: string;
         requireChecksum?: boolean;
         maxUncompressedSize?: number;
         binaryAsUint8Array?: boolean;
@@ -31,7 +32,8 @@ module Sereal {
         private maxUncompressedSize = Compression.DEFAULT_MAX_SIZE;
         private binaryAsUint8Array = false;
         private checksumKey: Uint8Array;
-        private requireChecksum = false;
+        private checksumPolicy: Checksum.Policy;
+        private minChecksumMode: number;
         private tagReaders: Array<(tag?: number, trackPos?: number) => any> = new Array(128);
 
         constructor(options: DecoderOptions = {}) {
@@ -46,9 +48,15 @@ module Sereal {
                 Checksum.checkKey(options.checksumKey);
                 this.checksumKey = new Uint8Array(options.checksumKey);
             }
-            this.requireChecksum = !!options.requireChecksum;
-            if (this.requireChecksum && this.checksumKey == null)
+            this.checksumPolicy = Checksum.parsePolicy(options.checksumPolicy);
+            if (options.requireChecksum && (this.checksumPolicy === Checksum.Policy.Ignore ||
+                                            this.checksumPolicy === Checksum.Policy.IgnoreWarn))
+                throw new SerealException("requireChecksum conflicts with checksumPolicy ignore or ignore-warn");
+            this.minChecksumMode = Math.max(Checksum.requiredMode(this.checksumPolicy), options.requireChecksum ? 1 : 0);
+            if (options.requireChecksum && this.checksumKey == null)
                 throw new SerealException("requireChecksum needs a checksumKey");
+            if (this.minChecksumMode && this.checksumKey == null)
+                throw new SerealException("checksumPolicy requires a checksumKey");
             this.mapTagReaders();
         }
 
@@ -104,7 +112,7 @@ module Sereal {
             if (doc.header.magic !== (this.version < 3 ? Consts.MAGIC_OLD : Consts.MAGIC))
                 throw new SerealException("bad magic for protocol version " + this.version);
             this.protectedPayload = this.version >= 6 && doc.header.type >= 8 && doc.header.type <= 12;
-            if (this.requireChecksum && !this.protectedPayload)
+            if (this.minChecksumMode && !this.protectedPayload)
                 throw new SerealException("a keyed checksum is required");
             var type = this.protectedPayload ? doc.header.type - 8 : doc.header.type;
 
@@ -116,7 +124,7 @@ module Sereal {
                 suffix = this.reader.readBytes(doc.header.header_suffix_size);
             }
             if (this.protectedPayload)
-                doc.header.checksum_type = this.verifyChecksum(start);
+                doc.header.checksum_type = this.readChecksum(start);
             if (suffix != null && this.version >= 2) {
                 doc.header.eight_bit_field = { value: suffix[0] };
                 doc.header.eight_bit_field.has_user_metadata = (doc.header.eight_bit_field.value & 1) !== 0;
@@ -154,20 +162,34 @@ module Sereal {
             return doc;
         }
 
-        private verifyChecksum(start: number): number {
-            if (this.checksumKey == null)
+        private readChecksum(start: number): number {
+            if (this.checksumPolicy === Checksum.Policy.Die && this.checksumKey == null)
                 throw new SerealException("keyed checksum envelope requires a checksumKey");
             var type = this.reader.readByte();
             var length = this.reader.readVarInt();
-            if (!Checksum.tagLength(type))
-                throw new SerealException("unsupported checksum type " + type);
-            if (length !== Checksum.tagLength(type))
+            var expectedLength = Checksum.tagLength(type);
+            if (expectedLength && length !== expectedLength)
                 throw new SerealException("invalid checksum length");
             var tagStart = this.reader.pos;
             var tag = this.reader.readBytes(length);
             var tagEnd = this.reader.pos;
             if (this.reader.readVarInt() !== this.reader.remaining())
                 throw new SerealException("checksummed payload length mismatch");
+
+            if (this.checksumPolicy === Checksum.Policy.IgnoreWarn)
+                this.log.warn("Ignoring Sereal checksum authentication by request");
+            if (this.checksumPolicy === Checksum.Policy.Ignore || this.checksumPolicy === Checksum.Policy.IgnoreWarn)
+                return type;
+            if (!expectedLength || this.checksumKey == null) {
+                if (!this.minChecksumMode && this.checksumPolicy === Checksum.Policy.VerifyIfAvailable) {
+                    this.log.warn("Decoding checksummed Sereal document without authentication: no matching checksum key is configured");
+                    return type;
+                }
+                throw new SerealException("unsupported checksum type " + type);
+            }
+            if (type + 1 < this.minChecksumMode)
+                throw new SerealException("checksumPolicy requires checksum mode v" + this.minChecksumMode + " or higher");
+
             var bytes = this.reader.asUint8Array();
             var actual = Checksum.digest(this.checksumKey, type, bytes.subarray(start, tagStart), bytes.subarray(tagEnd));
             var difference = 0;

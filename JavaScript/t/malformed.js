@@ -182,6 +182,62 @@ for (var checksumType = 0; checksumType <= 2; checksumType++) {
             "rejects a changed " + codec + " payload for checksum type " + checksumType);
     });
 }
+(function () {
+    var plain = new Sereal.Encoder().encode(7);
+    var signed = [0, 1, 2].map(function (type) {
+        return new Sereal.Encoder(7, "raw", {checksumKey: key, checksumType: type}).encode(7);
+    });
+    var wrongKey = new CtxUint8Array(16);
+    var words = {
+        "die": 0, "allow_unsigned": 0, "allow-unsigned": 0,
+        "require": 1, "require-key": 1, "require_key": 1, "require-v1": 1, "require_v1": 1,
+        "require-v2": 2, "require_v2": 2, "require-v3": 3, "require_v3": 3
+    };
+    Object.keys(words).forEach(function (name) {
+        var min = words[name];
+        var decoder = new Sereal.Decoder({checksumKey: key, checksumPolicy: name});
+        ok(decoder.decodeDocument(signed[2]).body === 7, name + " verifies mode v3");
+        if (min) {
+            rejectsWith(function () { decoder.decodeDocument(plain); }, /required/, name + " requires a signed packet");
+            rejectsWith(function () { new Sereal.Encoder(7, "raw", {checksumPolicy: name}); }, /requires a checksumKey/,
+                name + " requires a writer key");
+        } else {
+            ok(decoder.decodeDocument(plain).body === 7, name + " accepts unsigned packets");
+        }
+        if (min >= 2) {
+            rejectsWith(function () { decoder.decodeDocument(signed[min - 2]); }, /requires checksum mode/,
+                name + " rejects weaker checksums");
+            rejectsWith(function () {
+                new Sereal.Encoder(7, "raw", {checksumKey: key, checksumType: min - 2, checksumPolicy: name});
+            }, /requires checksum mode/, name + " rejects weaker writer configuration");
+        }
+    });
+
+    var warnings = [];
+    ctx.console = { warn: function (message) { warnings.push(message); } };
+    try {
+        ["verify-if-available", "verify_if_available", "verify-if_available", "verify_if-available"].forEach(function (name) {
+            var decoder = new Sereal.Decoder({checksumPolicy: name});
+            var start = warnings.length;
+            ok(decoder.decodeDocument(signed[1]).body === 7 && warnings.length === start + 1,
+                name + " warns if the key is unavailable");
+            rejectsWith(function () {
+                new Sereal.Decoder({checksumKey: wrongKey, checksumPolicy: name}).decodeDocument(signed[1]);
+            }, /verification failed/, name + " verifies when a key is available");
+        });
+        ["ignore", "ignore-warn", "ignore_warn"].forEach(function (name) {
+            var decoder = new Sereal.Decoder({checksumKey: wrongKey, checksumPolicy: name});
+            var start = warnings.length;
+            ok(decoder.decodeDocument(signed[1]).body === 7 && warnings.length === start + (name === "ignore" ? 0 : 1),
+                name + " skips authentication with the specified warning behavior");
+            rejectsWith(function () {
+                new Sereal.Decoder({checksumKey: key, checksumPolicy: name, requireChecksum: true});
+            }, /conflicts/, name + " cannot override requireChecksum");
+        });
+    } finally {
+        ctx.console = console;
+    }
+})();
 rejects("3e0103017f1001", /LONG_DOUBLE/, "opaque LONG_DOUBLE declaration rejected", V7);
 rejects("39", /CANONICAL_UNDEF requires protocol version 3/, "CANONICAL_UNDEF requires v3", "3d73726c0200");
 decodes("423925", [undefined, null], "CANONICAL_UNDEF in v3", "3df3726c0300");
