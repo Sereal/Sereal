@@ -85,7 +85,6 @@ type Decoder struct {
 	tracked   map[int]reflect.Value
 	umcache   map[string]reflect.Type
 	tcache    tagsCache
-	copyDepth int
 	minOffset int // offsets below this point before the body (or header) being decoded
 	depth     int // nesting of the value being decoded
 	maxDepth  int // effective MaxRecursionDepth
@@ -654,23 +653,12 @@ func (d *Decoder) decodeValue(by []byte, idx int, ptr *interface{}) (int, error)
 		}
 
 	case tag == typeCOPY:
-		if d.copyDepth > 0 {
-			return 0, ErrCorrupt{errNestedCOPY}
-		}
-
-		var offs, sz int
-		offs, sz, err = varintdecode(by[idx:])
+		var offs int
+		offs, idx, err = d.copyTarget(by, idx)
 		if err != nil {
 			return 0, err
 		}
-		if d.badOffset(offs, idx-1) {
-			return 0, ErrCorrupt{errBadOffset}
-		}
-		idx += sz
-
-		d.copyDepth++
 		_, err = d.decode(by, offs, ptr)
-		d.copyDepth--
 
 	case tag == typeREFN:
 		if d.PerlCompat {
@@ -737,6 +725,20 @@ func (d *Decoder) badOffset(offs, tagIdx int) bool {
 	return offs < d.minOffset || offs >= tagIdx
 }
 
+func (d *Decoder) copyTarget(by []byte, idx int) (int, int, error) {
+	offs, sz, err := varintdecode(by[idx:])
+	if err != nil {
+		return 0, 0, err
+	}
+	if d.badOffset(offs, idx-1) {
+		return 0, 0, ErrCorrupt{errBadOffset}
+	}
+	if !isShallowStringish(by[offs] &^ trackFlag) {
+		return 0, 0, ErrCorrupt{errCopyTarget}
+	}
+	return offs, idx + sz, nil
+}
+
 func (d *Decoder) decodeInt(tag byte) int {
 	if (tag & 0x10) == 0x10 {
 		return int(tag) - 32 // negative number
@@ -751,7 +753,8 @@ func (d *Decoder) decodeVarint(by []byte, idx int) (int, int, error) {
 
 func (d *Decoder) decodeZigzag(by []byte, idx int) (int, int, error) {
 	i, sz, err := varintdecode(by[idx:])
-	return int(-(1 + (uint64(i) >> 1))), idx + sz, err
+	value := int(uint(i)>>1) ^ -(i & 1)
+	return value, idx + sz, err
 }
 
 // decodeNegVarint decodes the magnitude following a NEG_VARINT tag
@@ -1048,22 +1051,13 @@ func (d *Decoder) decodeStringish(by []byte, idx int) ([]byte, int, error) {
 		idx += ln
 
 	case tag == typeCOPY:
-		if d.copyDepth > 0 {
-			return nil, 0, ErrCorrupt{errNestedCOPY}
-		}
-
-		offs, sz, err := varintdecode(by[idx:])
+		var offs int
+		var err error
+		offs, idx, err = d.copyTarget(by, idx)
 		if err != nil {
 			return nil, 0, err
 		}
-		if d.badOffset(offs, idx-1) {
-			return nil, 0, ErrCorrupt{errBadOffset}
-		}
-		idx += sz
-
-		d.copyDepth++
 		res, _, err = d.decodeStringish(by, offs)
-		d.copyDepth--
 		if err != nil {
 			return nil, 0, err
 		}
@@ -1278,23 +1272,12 @@ func (d *Decoder) decodeValueViaReflection(by []byte, idx int, ptr reflect.Value
 		d.setUndef(ptr, tag == typeCANONICAL_UNDEF)
 
 	case tag == typeCOPY:
-		if d.copyDepth > 0 {
-			return 0, ErrCorrupt{errNestedCOPY}
-		}
-
-		var offs, sz int
-		offs, sz, err = varintdecode(by[idx:])
+		var offs int
+		offs, idx, err = d.copyTarget(by, idx)
 		if err != nil {
 			return 0, err
 		}
-		if d.badOffset(offs, idx-1) {
-			return 0, ErrCorrupt{errBadOffset}
-		}
-		idx += sz
-
-		d.copyDepth++
 		_, err = d.decodeViaReflection(by, offs, ptr)
-		d.copyDepth--
 
 	case tag == typeREFN:
 		idx, err = d.decodeViaReflection(by, idx, ptr)

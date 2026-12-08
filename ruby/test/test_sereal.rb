@@ -101,6 +101,47 @@ class TestSereal < Test::Unit::TestCase
     assert Sereal.encode(a,Sereal::COPY|Sereal::REF).length < Sereal.encode(a,Sereal::REF).length
   end
 
+  def test_copy_only_deduplicates_strings
+    [2, 7].each do |version|
+      values = [[1], [1], { 'key' => 1 }, { 'key' => 1 }]
+      packet = Sereal.encode(values, Sereal::COPY, protocol: version)
+      assert_equal(values, Sereal.decode(packet, paranoid: true))
+
+      ['short'.b, 'long'.b * 10, 'λ'].each do |item|
+        values = [item, item.dup, item]
+        packet = Sereal.encode(values, Sereal::COPY | Sereal::REF, protocol: version)
+        assert_operator(packet.bytesize, :<, Sereal.encode(values, Sereal::REF, protocol: version).bytesize)
+        a, b, c = Sereal.decode(packet, paranoid: true)
+        assert_equal(item, b)
+        assert_equal(a.encoding, b.encoding)
+        assert_not_same(a, b)
+        assert_same(a, c)
+      end
+    end
+  end
+
+  def test_legacy_container_copy
+    # Older Ruby writers used compact tags for small containers and bare
+    # ARRAY or HASH for larger ones.
+    keys = ('a'..'o').to_a
+    [[], {}, keys, Hash[keys.zip(keys)]].each do |value|
+      first = Sereal.encode(value).byteslice(6..-1)
+      packet = "=srl\x02\x00\x42".b + first + [0x2f, 2].pack('C*')
+      a, b = Sereal.decode(packet)
+      assert_equal(value, b)
+      assert_not_same(a, b)
+      assert_equal([a, b], Sereal.decode(packet, paranoid: false))
+      assert_raise_message(/invalid COPY target/) { Sereal.decode(packet, paranoid: true) }
+    end
+  end
+
+  def test_copy_of_integer
+    packet = "=srl\x02\x00".b + [0x42, 1, 0x2f, 2].pack('C*')
+    assert_raise_message(/invalid COPY target/) { Sereal.decode(packet) }
+    assert_raise_message(/invalid COPY target/) { Sereal.decode(packet, paranoid: true) }
+    assert_raise_message(/paranoid must be true or false/) { Sereal.decode(packet, paranoid: 1) }
+  end
+
   def test_nested_class_thaw
     original = ZXCFREEZE::InnerClass.new("hello")
     recoded = Sereal.decode(Sereal.encode(original,Sereal::THAW),Sereal::THAW)

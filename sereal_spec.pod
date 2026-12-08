@@ -448,7 +448,7 @@ header.
     OBJECT            | ","  |  44 | 0x2c | 0b00101100 | <STR-TAG> <ITEM-TAG> - class, object-item
     OBJECTV           | "-"  |  45 | 0x2d | 0b00101101 | <OFFSET-VARINT> <ITEM-TAG> - offset of previously used classname tag - object-item
     ALIAS             | "."  |  46 | 0x2e | 0b00101110 | <OFFSET-VARINT> - alias to item defined at offset
-    COPY              | "/"  |  47 | 0x2f | 0b00101111 | <OFFSET-VARINT> - copy of item defined at offset
+    COPY              | "/"  |  47 | 0x2f | 0b00101111 | <OFFSET-VARINT> - copy of string defined at offset
     WEAKEN            | "0"  |  48 | 0x30 | 0b00110000 | <REF-TAG> - Weaken the following reference
     REGEXP            | "1"  |  49 | 0x31 | 0b00110001 | <PATTERN-STR-TAG> <MODIFIERS-STR-TAG>
     OBJECT_FREEZE     | "2"  |  50 | 0x32 | 0b00110010 | <STR-TAG> <ITEM-TAG> - class, object-item. Need to call "THAW" method on class after decoding
@@ -714,12 +714,11 @@ will reuse it as needed.
 
 =head3 The COPY Tag
 
-Sometimes it is convenient to be able to reuse a previously emitted
-sequence in the packet to reduce duplication. For instance a data
-structure with many hashes with the same keys. The COPY tag is used for
-this. Its argument is a varint which is the offset of a previously
-emitted tag, and decoders are to behave as though the tag it references
-was inserted into the packet stream as a replacement for the COPY tag.
+COPY reuses an earlier string definition, such as a hash key that appears
+in several hashes. In every protocol version its offset MUST point directly
+to a previous SHORT_BINARY, BINARY or STR_UTF8 tag. Decoders MUST reject any
+other target tag, including COPY, ALIAS, REFP and aggregate tags. Decoding
+the COPY produces the same string as decoding the target tag in place.
 
 COPY does not require the referenced item to have its track flag set: the
 decoder can reread the tag from its location alone. The COPY tag itself may
@@ -732,11 +731,6 @@ ALIAS replaces a value slot in an array or hash. It cannot be used as the
 immediate referent of REFN. To create a new scalar referent with the contents
 of an earlier string, an encoder can use REFN followed by COPY; REFP instead
 creates a reference to an existing tracked value.
-
-COPY tags are forbidden from referring to another COPY tag, and are also
-forbidden from referring to anything containing a COPY tag, with the
-exception that a COPY tag used as a value may refer to an tag that uses
-a COPY tag for a classname or hash key.
 
 =head3 String Types
 
@@ -1136,6 +1130,10 @@ explicitly. Reads raw and Snappy documents, plus zlib and zstd when built
 with the corresponding libraries. Reads all three keyed checksum types in
 v6 and v7 and writes them in v7. The reader rounds FLOAT_128 to a Ruby Float
 and rejects v7 native LONG_DOUBLE values.
+
+For compatibility with older Ruby writers, the reader also accepts legacy
+container COPY targets by default. Pass C<paranoid: true> to enforce the
+string-only rule. The writer emits COPY only for strings in every version.
 
 =item Erlang (C<Erlang/Sereal/>)
 

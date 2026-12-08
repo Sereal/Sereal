@@ -57,7 +57,7 @@ var (
 	errUntrackedOffsetREFP  = "untracked offset for REFP"
 	errBadHashSize          = "bad size for hash"
 	errUntrackedOffsetAlias = "untracked offset for alias"
-	errNestedCOPY           = "bad nested copy tag"
+	errCopyTarget           = "COPY target must be a string tag"
 	errBadVarint            = "bad varint"
 	errBadUncompressedSize  = "bad uncompressed size"
 	errFreezeNotRefnArray   = "OBJECT_FREEZE value not REFN+ARRAY"

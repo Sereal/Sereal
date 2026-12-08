@@ -424,6 +424,10 @@ func (m *Merger) buildTrackTable(doc *mergerDoc) error {
 				return fmt.Errorf("tag %d refers to invalid offset: %d", tag, offset)
 			}
 
+			if tag == typeCOPY && !isShallowStringish(buf[offset+doc.bodyOffset]&^trackFlag) {
+				return ErrCorrupt{errCopyTarget}
+			}
+
 			doc.trackTable[offset] = -1
 			idx += sz + 1
 
