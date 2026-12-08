@@ -1650,6 +1650,19 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                             result = dec_error(decoder, "COPY offset out of range");
                             goto done;
                         }
+                        /* COPY may only repeat a string: a COPY of anything
+                         * else was never legal, and repeating a container a
+                         * few bytes at a time multiplies the decoded data.
+                         * ALIAS shares this code and may name any value. */
+                        if ( (decoder->buffer[copy_tag_pos] & ~SRL_HDR_TRACK_FLAG) == SRL_HDR_COPY ) {
+                            unsigned char target = decoder->buffer[(int)int64_value + decoder->body_pos]
+                                                 & ~SRL_HDR_TRACK_FLAG;
+                            if (  target != SRL_HDR_BINARY && target != SRL_HDR_STR_UTF8
+                               && (target < SRL_HDR_SHORT_BINARY_LOW || target > SRL_HDR_SHORT_BINARY_HIGH) ) {
+                                result = dec_error(decoder, "COPY target is not a string");
+                                goto done;
+                            }
+                        }
                         if (decoder->jump_depth > 0) {
                             result = dec_error(decoder, "COPY inside a COPY is not allowed");
                             goto done;
