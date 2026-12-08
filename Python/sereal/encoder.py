@@ -1,3 +1,4 @@
+import os
 import re
 import struct
 import zlib
@@ -8,13 +9,26 @@ from sereal.decoder import (Float128, PerlObject, PerlReference, PerlRegexp, VSt
                             _validate_modifiers, _vstring_components, _zstandard)
 from sereal.exception import SrlError
 
+# The native encoder is optional, like the native decoder: SrlEncoder uses
+# it when the extension is importable, unless SEREAL_PURE_PYTHON is set to
+# a non-empty value other than 0 or an encoder is constructed with
+# pure_python=True.
+if os.environ.get('SEREAL_PURE_PYTHON', '') not in ('', '0'):
+    _native = None
+else:
+    try:
+        from sereal import _native
+    except ImportError:
+        _native = None
+    if _native is not None and not hasattr(_native, 'setup_encoder'):
+        _native = None  # an extension built before the encoder existed
 
 _ENCODINGS = {'raw': 0, 'snappy': 2, 'zlib': 3, 'zstd': 4}
 
 
 class SrlEncoder(object):
     def __init__(self, protocol_version=7, compression='raw', *, checksum_key=None, checksum_type=2,
-                 checksum_policy='die'):
+                 checksum_policy='die', pure_python=False):
         if type(protocol_version) is not int or not 1 <= protocol_version <= 7:
             raise ValueError('protocol_version must be an integer from 1 to 7')
         if compression not in _ENCODINGS:
@@ -33,8 +47,19 @@ class SrlEncoder(object):
         self.compression = compression
         self.checksum_key = checksum_key
         self.checksum_type = checksum_type
+        self._native = None if pure_python or _native is None else _native.encode
+
+    @property
+    def uses_native(self):
+        """True when this encoder uses the C extension."""
+        return self._native is not None
 
     def encode(self, value, header_data=None):
+        if self._native is not None:
+            return self._native(self, value, header_data)
+        return self._encode(value, header_data)
+
+    def _encode(self, value, header_data=None):
         magic = b'=srl' if self.protocol_version < 3 else b'=\xf3rl'
         version_and_type = (_ENCODINGS[self.compression] << 4) | self.protocol_version
         if self.checksum_key is not None:
@@ -70,20 +95,75 @@ class SrlEncoder(object):
             return data
         prefix = bytearray()
         if self.compression == 'zlib':
-            compressed = zlib.compress(data)
+            compressed = _zlib_compress(data)
             _write_varint(prefix, len(data))
         elif self.compression == 'snappy':
             if _snappy is None:
                 raise SrlError('snappy library not installed')
             compressed = _snappy.compress(data)
-        elif _stdlib_zstd is not None:
-            compressed = _stdlib_zstd.compress(data)
-        elif _zstandard is not None:
-            compressed = _zstandard.ZstdCompressor(write_content_size=True).compress(data)
         else:
-            raise SrlError('zstd library not installed')
+            compressed = _zstd_compress(data)
         _write_varint(prefix, len(compressed))
         return bytes(prefix) + compressed
+
+
+# The helpers below hold the rules for codecs and rare values. The C
+# encoder calls them too, so both encoders write the same bytes.
+
+def _zlib_compress(data):
+    return zlib.compress(data)
+
+
+def _zstd_compress(data):
+    if _stdlib_zstd is not None:
+        return _stdlib_zstd.compress(data)
+    if _zstandard is not None:
+        return _zstandard.ZstdCompressor(write_content_size=True).compress(data)
+    raise SrlError('zstd library not installed')
+
+
+def _float128_bytes(value, version):
+    """The FLOAT_128 tag and its wire bytes."""
+    if version < 5 or not isinstance(value.wire_bytes, bytes) or len(value.wire_bytes) != 16:
+        raise SrlError('FLOAT_128 requires 16 bytes and protocol version 5 or later')
+    return bytes([const.SRL_TYPE_FLOAT_128]) + value.wire_bytes
+
+
+def _vstring_bytes(value, version):
+    """The EXTEND tag, v-string subtype and spelling of a VString."""
+    if version < 6:
+        raise SrlError('v-strings require protocol version 6 or later')
+    components = _vstring_components(value.spelling)
+    if not isinstance(value.value, str) or list(map(ord, value.value)) != components:
+        raise SrlError('v-string value does not match the spelling')
+    spelling = value.spelling.encode('ascii')
+    data = bytearray([const.SRL_TYPE_EXTEND,
+                      const.SRL_EXT_VSTRING_UTF8 if any(x > 127 for x in components) else const.SRL_EXT_VSTRING_BINARY])
+    _write_varint(data, len(spelling))
+    data.extend(spelling)
+    return bytes(data)
+
+
+def _regexp_parts(value):
+    """The pattern and Perl modifiers to write for a regexp."""
+    if isinstance(value, PerlRegexp):
+        pattern, modifiers = value
+    else:
+        flags = value.flags
+        modifiers = bytearray()
+        for flag, letters in ((re.I, b'i'), (re.M, b'm'), (re.S, b's'), (re.X, b'x'),
+                              (re.A, b'aa'), (re.U, b'u'), (re.L, b'l')):
+            if flags & flag:
+                flags &= ~int(flag)
+                modifiers.extend(letters)
+        if flags:
+            raise SrlError('unsupported Python regexp flags')
+        pattern = value.pattern
+        modifiers = bytes(modifiers)
+    if not isinstance(pattern, (str, bytes)):
+        raise SrlError('regexp pattern must be text or bytes')
+    _validate_modifiers(modifiers)
+    return pattern, modifiers
 
 
 def _varint_size(value):
@@ -121,12 +201,9 @@ class _BodyEncoder(object):
             self.data.append(const.SRL_TYPE_DOUBLE)
             self.data.extend(struct.pack('<d', value))
         elif isinstance(value, Float128):
-            if self.version < 5 or not isinstance(value.wire_bytes, bytes) or len(value.wire_bytes) != 16:
-                raise SrlError('FLOAT_128 requires 16 bytes and protocol version 5 or later')
-            self.data.append(const.SRL_TYPE_FLOAT_128)
-            self.data.extend(value.wire_bytes)
+            self.data.extend(_float128_bytes(value, self.version))
         elif isinstance(value, VString):
-            self.write_vstring(value)
+            self.data.extend(_vstring_bytes(value, self.version))
         elif isinstance(value, PerlObject):
             self.write_object(value, depth)
         elif isinstance(value, PerlReference):
@@ -190,36 +267,8 @@ class _BodyEncoder(object):
             self.keys[lookup] = len(self.data)
         self.write_string(key)
 
-    def write_vstring(self, value):
-        if self.version < 6:
-            raise SrlError('v-strings require protocol version 6 or later')
-        components = _vstring_components(value.spelling)
-        if not isinstance(value.value, str) or list(map(ord, value.value)) != components:
-            raise SrlError('v-string value does not match the spelling')
-        spelling = value.spelling.encode('ascii')
-        self.data.append(const.SRL_TYPE_EXTEND)
-        self.data.append(const.SRL_EXT_VSTRING_UTF8 if any(x > 127 for x in components) else const.SRL_EXT_VSTRING_BINARY)
-        _write_varint(self.data, len(spelling))
-        self.data.extend(spelling)
-
     def write_regexp(self, value):
-        if isinstance(value, PerlRegexp):
-            pattern, modifiers = value
-        else:
-            flags = value.flags
-            modifiers = bytearray()
-            for flag, letters in ((re.I, b'i'), (re.M, b'm'), (re.S, b's'), (re.X, b'x'),
-                                  (re.A, b'aa'), (re.U, b'u'), (re.L, b'l')):
-                if flags & flag:
-                    flags &= ~int(flag)
-                    modifiers.extend(letters)
-            if flags:
-                raise SrlError('unsupported Python regexp flags')
-            pattern = value.pattern
-            modifiers = bytes(modifiers)
-        if not isinstance(pattern, (str, bytes)):
-            raise SrlError('regexp pattern must be text or bytes')
-        _validate_modifiers(modifiers)
+        pattern, modifiers = _regexp_parts(value)
         self.data.append(const.SRL_TYPE_REGEXP)
         self.write_string(pattern)
         self.write_string(modifiers)
@@ -274,3 +323,9 @@ class _BodyEncoder(object):
         else:
             for item in value:
                 self.write(item, depth + 1)
+
+
+if _native is not None:
+    _native.setup_encoder(SrlError, PerlObject, PerlReference, Float128, VString, PerlRegexp, re.Pattern,
+                           SrlEncoder._encode, _float128_bytes, _vstring_bytes, _regexp_parts,
+                           _zlib_compress, _zstd_compress)

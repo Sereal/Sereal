@@ -1,0 +1,5 @@
+# Build output of the optional C extension
+/build/
+/sereal/*.so
+/sereal/*.pyd
+/*.egg-info/

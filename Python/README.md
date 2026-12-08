@@ -50,6 +50,32 @@ On the decoder, `require_checksum=True` requires at least `require_v1`.
 You can combine it with a stronger minimum. Combining it with `ignore`
 or `ignore-warn` raises `ValueError`.
 
+### Native extension
+
+The optional C extension `sereal._native` decodes and encodes much
+faster than pure Python: on a document of 10,000 small records it
+decodes about 50 times faster, on par with `json.loads`, and encodes
+about 40 times faster, five times faster than `json.dumps`. `SrlDecoder`
+and `SrlEncoder` use it whenever it is importable, with the same
+options, values and errors; the encoder writes the same bytes as pure
+Python. The extension bundles Snappy, so it reads and writes Snappy
+documents without `python-snappy`, and it uses the same zlib and zstd
+bindings as pure Python. Its Snappy output, like Perl's, can differ byte
+for byte from `python-snappy`'s, though both hold the same document.
+
+Build it in place with `python3 setup.py build_ext --inplace`. Without a
+compiler, installation still succeeds and pure Python runs. To force
+pure Python, set the `SEREAL_PURE_PYTHON` environment variable to `1` or
+pass `pure_python=True` to `SrlDecoder` or `SrlEncoder`. The
+`uses_native` property shows which implementation an instance uses.
+
+The C encoder hands values it cannot mirror exactly to pure Python,
+which then encodes the whole value again: objects whose `__class__` is
+not their type and dictionary subclasses whose `items()` yields
+something other than pairs. Methods such subclasses define can run
+twice. Subclasses of `int` and `float` are encoded by their value, even
+if they override arithmetic or comparison operators.
+
 ### Decoder behaviour settings
 
     object_factory: Function to customize the construction of an object.
@@ -72,9 +98,10 @@ or `ignore-warn` raises `ValueError`.
 ### Miscellaneous
 
 - Compression supports `raw`, incremental `snappy`, `zlib` from v3 and
-  `zstd` from v4. Snappy requires `python-snappy`. Zstd uses Python 3.14+
-  `compression.zstd` or the `zstandard` package. The decoder also reads legacy
-  v1 Snappy packets.
+  `zstd` from v4. Snappy requires `python-snappy`, except when the C
+  extension reads or writes it. Zstd uses Python 3.14+
+  `compression.zstd` or the `zstandard` package. The decoder also reads
+  legacy v1 Snappy packets.
 - The encoder accepts `None`, booleans, 64-bit integers, floats, Unicode
   strings, bytes, compiled regular expressions, lists, tuples and
   dictionaries with string or byte keys.
@@ -118,6 +145,9 @@ or `ignore-warn` raises `ValueError`.
   - Weak references become strong references. Aliased Perl array and hash
     slots become ordinary Python entries.
 
-Run the tests from `Python/` with `python3 -m unittest discover -s sereal/tests`.
-Set `SEREAL_PERL` to a Perl executable with Sereal on its module search path
-to run the two-way interoperability tests.
+Run the tests from `Python/` with
+`python3 -m unittest discover -s sereal/tests`. Decoder and encoder
+tests run against the C extension when it is built and against pure
+Python in classes with a `PurePython` suffix. Set `SEREAL_PERL` to a
+Perl executable with Sereal on its module search path to run the two-way
+interoperability tests.

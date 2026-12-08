@@ -8,8 +8,10 @@ from sereal.checksum import digest, prepare_checksum_key
 from sereal.decoder import Float128, PerlObject, PerlReference, PerlRegexp, SrlDecoder, VString
 from sereal.encoder import SrlEncoder
 from sereal.exception import SrlError
+from sereal.tests._impl import both_implementations
 
 
+@both_implementations
 class TestProtocol(unittest.TestCase):
     def test_roundtrip_every_version(self):
         for version in range(1, 8):
