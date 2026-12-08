@@ -135,4 +135,29 @@ Copyright (C) 2012-2016, 2026 by Steffen Mueller
 
 Copyright (C) 2012-2020, 2022-2026 by Yves Orton
 
+=head2 Format and specification
+
+Independent implementations of the Sereal format may be used and
+distributed for any purpose, including commercial use, under a license
+of the implementer's choice, subject to the format-identity conditions
+in the specification license. See
+L<Permission to implement the format|https://github.com/Sereal/Sereal/blob/main/sereal_spec.pod#permission-to-implement-the-format>.
+
+The specification uses the Sereal Specification and Format License,
+Version 1.0. Its animating principle is purely clarity and
+interoperability. It permits independent documentation, requires clear
+identification of modified or unofficial documents, and requires a
+distinct name and magic string for incompatible formats. The full
+project-specific license is in
+L<LICENSE.specification|https://github.com/Sereal/Sereal/blob/main/LICENSE.specification>.
+Permissions already granted for earlier specification revisions are
+preserved.
+
+=head2 Implementations
+
+Each implementation and bundled dependency retains its own license.
+Consult its copyright and license notices when copying or modifying its
+code. The specification's license does not relicense the repository as a
+whole.
+
 =cut
