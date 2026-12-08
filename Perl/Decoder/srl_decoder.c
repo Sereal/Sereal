@@ -317,7 +317,7 @@ srl_build_decoder_struct(pTHX_ HV *opt, sv_with_hash *options,
     Newxz(dec, 1, srl_decoder_t);
     SAVEDESTRUCTOR_X(&srl_decoder_destructor_hook, (void *)dec);
 
-    dec->ref_seenhash = PTABLE_new();
+    dec->ref_seenhash = NULL;
     dec->max_recursion_depth = DEFAULT_MAX_RECUR_DEPTH;
      /* 0 == any number for array, hash & string */
     dec->max_num_hash_entries = 0;
@@ -726,7 +726,7 @@ srl_build_decoder_struct_alike(pTHX_ srl_decoder_t *proto)
 
     Newxz(dec, 1, srl_decoder_t);
 
-    dec->ref_seenhash = PTABLE_new();
+    dec->ref_seenhash = NULL;
     dec->max_recursion_depth = proto->max_recursion_depth;
     dec->max_num_hash_entries = proto->max_num_hash_entries;
     dec->max_num_array_entries = proto->max_num_array_entries;
@@ -781,7 +781,10 @@ srl_destroy_decoder(pTHX_ srl_decoder_t *dec)
         ZSTD_freeDCtx((ZSTD_DCtx *)dec->zstd_dctx);
         dec->zstd_dctx = NULL;
     }
-    PTABLE_free(dec->ref_seenhash);
+    if (dec->ref_seenhash) {
+        PTABLE_free(dec->ref_seenhash);
+        dec->ref_seenhash = NULL;
+    }
     if (dec->ref_stashes) {
         PTABLE_free(dec->ref_stashes);
         PTABLE_free(dec->ref_bless_av);
@@ -1047,7 +1050,8 @@ srl_clear_decoder_body_state(pTHX_ srl_decoder_t *dec)
     if (dec->weakref_av)
         av_clear(dec->weakref_av);
 
-    PTABLE_clear(dec->ref_seenhash);
+    if (dec->ref_seenhash)
+        PTABLE_clear(dec->ref_seenhash);
     if (dec->ref_stashes) {
         PTABLE_clear(dec->ref_stashes);
         PTABLE_clear(dec->ref_bless_av);
@@ -1793,6 +1797,14 @@ srl_finalize_structure(pTHX_ srl_decoder_t *dec)
 
 /* PRIVATE UTILITY FUNCTIONS */
 
+SRL_STATIC_INLINE PTABLE_t *
+srl_dec_get_ref_seenhash(srl_decoder_t *dec)
+{
+    if (expect_false(dec->ref_seenhash == NULL))
+        dec->ref_seenhash = PTABLE_new();
+    return dec->ref_seenhash;
+}
+
 SRL_STATIC_INLINE void
 srl_track_sv(pTHX_ srl_decoder_t *dec, const U8 *track_pos, SV *sv)
 {
@@ -1806,7 +1818,7 @@ srl_track_sv(pTHX_ srl_decoder_t *dec, const U8 *track_pos, SV *sv)
      * Update all of them when aliasing replaces the destination scalar. */
     do {
         if (*track_pos & SRL_HDR_TRACK_FLAG)
-            PTABLE_store(dec->ref_seenhash, (void *)(track_pos - dec->buf.body_pos), (void *)sv);
+            PTABLE_store(srl_dec_get_ref_seenhash(dec), (void *)(track_pos - dec->buf.body_pos), (void *)sv);
         if ((*track_pos & ~SRL_HDR_TRACK_FLAG) != SRL_HDR_PAD)
             break;
         ++track_pos;
@@ -1817,7 +1829,9 @@ srl_track_sv(pTHX_ srl_decoder_t *dec, const U8 *track_pos, SV *sv)
 SRL_STATIC_INLINE SV *
 srl_fetch_item(pTHX_ srl_decoder_t *dec, UV item, const char * const tag_name)
 {
-    SV *sv= (SV *)PTABLE_fetch(dec->ref_seenhash, (void *)item);
+    SV *sv = dec->ref_seenhash
+        ? (SV *)PTABLE_fetch(dec->ref_seenhash, (void *)item)
+        : NULL;
 #ifndef FOLLOW_REFERENCES_IF_NOT_STASHED
     if (expect_false( !sv )) {
         /*srl_ptable_debug_dump(aTHX_ dec->ref_seenhash);*/
@@ -2590,7 +2604,9 @@ srl_follow_refp_alias_reference(pTHX_ srl_decoder_t *dec, UV offset, int is_refn
             dec->buf.pos = dec->buf.body_pos + object;
             srl_read_single_value(aTHX_ dec, into, NULL);
             dec->buf.pos = orig_pos;
-            target = (SV *) PTABLE_fetch(dec->ref_seenhash, INT2PTR(void *, offset));
+            target = dec->ref_seenhash
+                ? (SV *) PTABLE_fetch(dec->ref_seenhash, INT2PTR(void *, offset))
+                : NULL;
             if (!target) SRL_RDR_ERROR(dec->pbuf, "Object did not define its tracked value");
             return target;
         }
@@ -2601,7 +2617,7 @@ srl_follow_refp_alias_reference(pTHX_ srl_decoder_t *dec, UV offset, int is_refn
      * instead of reading it again until the recursion limit, and so does
      * every later reference, which would otherwise read it again each
      * time (exponentially often for a chain of such references). */
-    PTABLE_store(dec->ref_seenhash, (void *)offset, (void *)into);
+    PTABLE_store(srl_dec_get_ref_seenhash(dec), (void *)offset, (void *)into);
 
     dec->buf.pos = new_pos;
     /* a REFP target is the referent of the original REFN, so it may be a
@@ -2613,7 +2629,7 @@ srl_follow_refp_alias_reference(pTHX_ srl_decoder_t *dec, UV offset, int is_refn
         SV **slot = av_store(owner, 0, SvREFCNT_inc(into));
         srl_read_single_value_ex(aTHX_ dec, into, slot, is_refn_referent);
         into = *slot; /* decoding an alias replaces the containing slot */
-        PTABLE_store(dec->ref_seenhash, (void *)offset, (void *)into);
+        PTABLE_store(srl_dec_get_ref_seenhash(dec), (void *)offset, (void *)into);
     } else {
         srl_read_single_value_ex(aTHX_ dec, into, NULL, is_refn_referent);
     }
@@ -3381,7 +3397,7 @@ srl_decode_single_value(pTHX_ srl_decoder_t *dec, SV* into, SV** container)
 #endif
     srl_read_single_value(aTHX_ dec, into, container);
 #ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
-    if (start != dec->buf.body_start && dec->ref_seenhash->tbl_items) {
+    if (start != dec->buf.body_start && dec->ref_seenhash && dec->ref_seenhash->tbl_items) {
         srl_reader_char_ptr end = dec->buf.pos;
         srl_index_partial_objects(aTHX_ dec);
         if (dec->partial_index->late_objects) {
