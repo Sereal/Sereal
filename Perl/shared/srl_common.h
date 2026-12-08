@@ -200,8 +200,8 @@ srl_handle_unknown_option_keys(pTHX_ AV *keys, SV *policy_value,
  *
  * The limit is recomputed on each encode or decode call from the current
  * stack position. The bottom of the stack comes from VirtualQuery, which
- * is a system call, so it is cached and looked up again only when the
- * call runs on a different stack. */
+ * is a system call, so it is cached with the top of the stack it belongs
+ * to, and looked up again when a call runs on a different stack. */
 /* The worst case measured with MSVC 19.44 was 944 bytes per level, for the
  * encoder on hashes with sort_keys in an unoptimized (-Od) threaded build;
  * optimized builds used 544 or less. 1280 leaves about 35% over the worst
@@ -218,10 +218,13 @@ srl_handle_unknown_option_keys(pTHX_ AV *keys, SV *policy_value,
 /* perl.h has included <windows.h> through win32.h */
 
 /* Set *limit from default_depth for the stack below the caller, unless
- * default_depth is 0 (an explicit limit). *stack_bottom caches the lowest
- * address of the stack the last call ran on. */
+ * default_depth is 0 (an explicit limit). stack[0] and stack[1] cache the
+ * bottom and top of the stack the last call ran on. The top is checked as
+ * well as the bottom because an embedder could reuse an object on another
+ * thread, whose stack may lie above the old one: the old bottom would then
+ * pass the range check and overstate the room. */
 static void
-srl_refresh_stack_limit(UV default_depth, void **stack_bottom, UV *limit)
+srl_refresh_stack_limit(UV default_depth, void **stack, UV *limit)
 {
     NT_TIB *tib;
     char *here = (char *)&tib;
@@ -235,8 +238,8 @@ srl_refresh_stack_limit(UV default_depth, void **stack_bottom, UV *limit)
     if (!tib)
         return;
     top = (char *)tib->StackBase;
-    bottom = (char *)*stack_bottom;
-    if (!bottom || here <= bottom || here >= top) {
+    bottom = (char *)stack[0];
+    if (!bottom || (char *)stack[1] != top || here <= bottom || here >= top) {
         /* The reservation's allocation base is the bottom of the stack,
          * however much of it is committed so far. */
         MEMORY_BASIC_INFORMATION mbi;
@@ -245,19 +248,24 @@ srl_refresh_stack_limit(UV default_depth, void **stack_bottom, UV *limit)
         bottom = (char *)mbi.AllocationBase;
         if (here <= bottom || here >= top)
             return;
-        *stack_bottom = bottom;
+        stack[0] = bottom;
+        stack[1] = top;
     }
     room = (UV)(here - bottom);
     fits = room > SRL_STACK_RESERVE
          ? (room - SRL_STACK_RESERVE) / SRL_STACK_BYTES_PER_LEVEL
          : 0;
-    if (fits < SRL_STACK_MIN_DEPTH)
-        fits = SRL_STACK_MIN_DEPTH;
+    /* The floor may use the reserve, but never more stack than is left. */
+    if (fits < SRL_STACK_MIN_DEPTH) {
+        fits = room / SRL_STACK_BYTES_PER_LEVEL;
+        if (fits > SRL_STACK_MIN_DEPTH)
+            fits = SRL_STACK_MIN_DEPTH;
+    }
     if (fits < default_depth)
         *limit = fits;
 }
 #else
-#define srl_refresh_stack_limit(default_depth, stack_bottom, limit) ((void)0)
+#define srl_refresh_stack_limit(default_depth, stack, limit) ((void)0)
 #endif
 
 #endif
