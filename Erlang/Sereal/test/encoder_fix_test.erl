@@ -37,3 +37,21 @@ large_document_test_() ->
      [?_assertEqual({ok, [V]}, rt(V))
       || V <- [lists:seq(1, 1500), lists:seq(1, 200000),
                [binary:copy(<<"x">>, 100) || _ <- lists:seq(1, 5000)]]]}.
+
+%% Perl only accepts string hash keys, so map keys are written as strings,
+%% the way Perl would stringify them
+string_keys_test_() ->
+    H = fun(V) -> binary:encode_hex(sereal:encode(V)) end,
+    [?_assertEqual(<<"3DF3726C030051613102">>, H(#{1 => 2})),
+     ?_assertEqual(<<"3DF3726C030051622D3503">>, H(#{-5 => 3})),
+     ?_assertEqual(<<"3DF3726C030051637573650C">>, H(#{use => 12})),
+     ?_assertEqual(<<"3DF3726C03005164747275650C">>, H(#{true => 12})),
+     ?_assertEqual(<<"3DF3726C030051613102">>, H({[{1, 2}]})),
+     ?_assertMatch({ok, [#{<<"1">> := 2}]}, rt(#{1 => 2})),
+     ?_assertThrow({error, 'Map key must be a binary, atom or integer', _},
+                   sereal:encode(#{{a} => 1})),
+     ?_assertThrow({error, 'Map key must be a binary, atom or integer', _},
+                   sereal:encode(#{1.5 => 1})),
+     ?_assertThrow({error, 'Wrongly formatted key-value pair', _},
+                   sereal:encode({[{1, 2, 3}]}))].
+

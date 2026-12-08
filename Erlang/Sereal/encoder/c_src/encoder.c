@@ -68,6 +68,7 @@ ERL_NIF_TERM srl_encoder_setup(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arguments[]);
 
 static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData *encoder_data);
+static int map_key_to_binary(ErlNifEnv *env, ERL_NIF_TERM key, ERL_NIF_TERM *out);
 
 static void encoder_destroy(ErlNifEnv* env, void* obj);
 
@@ -525,9 +526,16 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                         return PARSE_ERROR( "Ill-formed map: failed to get pair" );
                     }
 
+                    ERL_NIF_TERM key_bin;
+                    if ( !map_key_to_binary(env, key, &key_bin) ) {
+                        enif_map_iterator_destroy(env, &iterator);
+                        return parse_error( sereal_constants, env,
+                                            "Map key must be a binary, atom or integer", key );
+                    }
+
                     /* add `value`, then `key` to the input stack */
                     input = enif_make_list_cell(env, value, input);
-                    input = enif_make_list_cell(env, key, input);
+                    input = enif_make_list_cell(env, key_bin, input);
 
                 } while ( enif_map_iterator_next(env, &iterator) );
                 enif_map_iterator_destroy(env, &iterator);
@@ -575,16 +583,22 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                     }
 
                     const ERL_NIF_TERM* key_value;
-                    if ( !enif_get_tuple(env, head, &index, &key_value) ) {
+                    if ( !enif_get_tuple(env, head, &index, &key_value) || index != 2 ) {
                         return parse_error( sereal_constants,
                                             env,
                                             "Wrongly formatted key-value pair",
                                             head );
                     }
 
+                    ERL_NIF_TERM key_bin;
+                    if ( !map_key_to_binary(env, key_value[0], &key_bin) ) {
+                        return parse_error( sereal_constants, env,
+                                            "Map key must be a binary, atom or integer", key_value[0] );
+                    }
+
                     /* add `value`, then `key` to the input stack */
                     input = enif_make_list_cell(env, key_value[1], input);
-                    input = enif_make_list_cell(env, key_value[0], input);
+                    input = enif_make_list_cell(env, key_bin, input);
                 }
             }
             break;
@@ -596,6 +610,42 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
 done:
     return encoder_finalize(sereal_constants, env, encoder_data);
+}
+
+/* Hash keys must be strings: Perl rejects anything else. Turn an Erlang
+ * map key into a binary as Perl would stringify it: binaries stay as they
+ * are, atoms (true, false and undefined included) become their names and
+ * integers their decimal text. Anything else cannot be a key. */
+static int map_key_to_binary(ErlNifEnv *env, ERL_NIF_TERM key, ERL_NIF_TERM *out) {
+    char text[256];
+    unsigned len;
+    ErlNifSInt64 i64;
+    ErlNifUInt64 u64;
+    int n;
+    unsigned char *bytes;
+
+    if (enif_is_binary(env, key)) {
+        *out = key;
+        return 1;
+    }
+    if (enif_is_atom(env, key)) {
+        if (  !enif_get_atom_length(env, key, &len, ERL_NIF_LATIN1)
+           || len >= sizeof(text)
+           || !enif_get_atom(env, key, text, sizeof(text), ERL_NIF_LATIN1) )
+            return 0;
+        n = (int)len;
+    } else if (enif_get_int64(env, key, &i64)) {
+        n = snprintf(text, sizeof(text), "%lld", (long long)i64);
+    } else if (enif_get_uint64(env, key, &u64)) {
+        n = snprintf(text, sizeof(text), "%llu", (unsigned long long)u64);
+    } else {
+        return 0;
+    }
+    bytes = enif_make_new_binary(env, (size_t)n, out);
+    if (bytes == NULL)
+        return 0;
+    memcpy(bytes, text, (size_t)n);
+    return 1;
 }
 
 static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData *encoder_data) {
