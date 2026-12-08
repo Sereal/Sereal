@@ -242,9 +242,9 @@ static VALUE s_read_next_rb_string_bang(sereal_t *s) {
  * with ? or * are copied unchanged. Bytes are scanned one at a time, which
  * is safe for UTF-8 and other ASCII-compatible encodings. */
 static VALUE s_perl_no_capture(VALUE pattern) {
+    VALUE out = rb_enc_str_new(NULL,0,rb_enc_get(pattern));
     const char *p = RSTRING_PTR(pattern);
     long n = RSTRING_LEN(pattern), i = 0, start = 0;
-    VALUE out = rb_enc_str_new(NULL,0,rb_enc_get(pattern));
     while (i < n) {
         char c = p[i];
         if (c == '\\') {
@@ -275,6 +275,7 @@ static VALUE s_perl_no_capture(VALUE pattern) {
     }
     if (start < n)
         rb_str_cat(out,p + start,n - start);
+    RB_GC_GUARD(pattern);
     return out;
 }
 

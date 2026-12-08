@@ -47,22 +47,19 @@ The decoder rounds `FLOAT_128` to a Ruby `Float`, treats `WEAKEN` as an
 ordinary reference, and rejects v7 native `LONG_DOUBLE`. Cycles through
 Perl scalar references or blessed scalar values can fail to decode.
 
-Perl blesses every regexp into `Regexp`, so the decoder returns a Perl
-regexp as a plain Ruby `Regexp`, not a `SerealPerlObject`. Regexp
-modifiers keep their Perl meaning as closely as Ruby allows. Perl `s`
-becomes Ruby `m`, and Ruby `m` is written as Perl `s`. Ruby's `^` and
-`$` always match at line breaks, as Perl's do under `m`, so Ruby writes
-`m` on every regexp and needs nothing for it when reading. A Perl regexp
-without `m` still matches at line breaks in Ruby. Perl `u` and `a`
-choose Unicode or ASCII rules for `\w`, `\d`, `\s` and POSIX classes;
-Ruby defaults to ASCII, so they become an inline `(?u)` or `(?a)` at the
-start of the pattern, which Perl reads back unchanged. Perl `n` turns
-unnamed groups into `(?:...)`, so they do not capture. Ruby refuses
-numbered backreferences in a pattern that has named groups, so a Perl
-pattern mixing the two fails to decode. Perl `l`, `d` and `p` do not
-change what a pattern matches and are ignored. Perl `xx` becomes `x`, so
-blanks inside a bracket class stay literal. Any other modifier raises a
-`TypeError`. Ruby's regexp engine may also reject Perl-only syntax.
+Perl regular expressions decode to plain Ruby `Regexp` objects using
+Ruby's matching rules. Perl `s` becomes Ruby `m`, and the encoder writes
+Ruby `m` as Perl `s`. Ruby's `^` and `$` always match at line breaks, so
+the encoder also writes Perl `m` on every regexp. Incoming Perl patterns
+without `m` still use Ruby's line anchors.
+
+The decoder uses inline `(?u)` or `(?a)` for Perl's character-class
+modes, with the same ASCII mode for both `a` and `aa`. Case folding can
+differ between engines. Perl `n` turns unnamed groups into `(?:...)`.
+Ruby rejects a numbered backreference in a pattern with named groups.
+Perl `l`, `d` and `p` use Ruby's defaults. Perl `xx` becomes Ruby `x`,
+so blanks inside a bracket class stay literal. Unknown modifiers raise
+`TypeError`, and patterns Ruby cannot compile raise `RegexpError`.
 
 Use the v7 writer for Perl interoperability. It writes little-endian floats
 and accepts string or symbol hash keys. Ruby binary strings (`ASCII-8BIT`,
