@@ -186,7 +186,7 @@ public class EncoderOptions {
   }
 
   public EncoderOptions protocolVersion(int protocolVersion) {
-    if (protocolVersion < 1 || protocolVersion > 6) {
+    if (protocolVersion < 1 || protocolVersion > SerealHeader.MAX_PROTOCOL_VERSION) {
       throw new IllegalArgumentException("Unknown Sereal version " + protocolVersion);
     }
     this.protocolVersion = protocolVersion;

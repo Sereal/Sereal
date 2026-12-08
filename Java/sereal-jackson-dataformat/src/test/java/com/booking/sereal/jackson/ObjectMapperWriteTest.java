@@ -1,13 +1,16 @@
 package com.booking.sereal.jackson;
 
 import static org.hamcrest.Matchers.equalTo;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThat;
 import static org.junit.Assert.assertTrue;
 
 import com.booking.sereal.Decoder;
+import com.booking.sereal.EncoderOptions;
 import com.booking.sereal.SerealException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Arrays;
@@ -64,6 +67,15 @@ public class ObjectMapperWriteTest {
 
   private static class ArrayFields {
     public List<String> stringList;
+  }
+
+  @Test
+  public void protocolV7RoundTrip() throws IOException {
+    ObjectMapper mapper = new ObjectMapper(new SerealFactory(new EncoderOptions().protocolVersion(7), null));
+    Map<String, Double> source = Collections.singletonMap("value", 2.5);
+    byte[] wire = mapper.writeValueAsBytes(source);
+    assertEquals(7, wire[4] & 0x0f);
+    assertEquals(source, mapper.readValue(wire, Map.class));
   }
 
   @Test

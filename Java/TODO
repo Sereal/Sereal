@@ -12,4 +12,4 @@
 - rewrite Makefile in Maven
 
 v2:
-- OBJECT_FREEZE/OBJECTV_FREEZE
+- encode OBJECT_FREEZE/OBJECTV_FREEZE
