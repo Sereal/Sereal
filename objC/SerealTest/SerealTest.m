@@ -382,6 +382,31 @@ static NSData *declared(unsigned char format, const char *body, size_t length)
     ASSERT_REJECTS("=\xF3rl\x33\x00\x01\x09\x78\x9c\x63\x04", @"a zlib length past the end");
 }
 
+- (void)testPerlZstdFixtures
+{
+    for (int v = 4; v <= 7; v++) {
+        NSString *name = [NSString stringWithFormat:@"zstd_v%d", v];
+#ifdef SRL_HAVE_ZSTD
+        [self assertFixture:name version:v];
+#else
+        NSError *err = nil;
+        STAssertNil([[[SrlDecoder alloc] init] decode:fixture(name) error:&err], @"%@ decoded without zstd", name);
+        STAssertTrue([[err localizedDescription] rangeOfString:@"zstd not supported in this build"].location != NSNotFound,
+                     @"%@: unexpected error %@", name, err);
+#endif
+    }
+    NSMutableData *v3 = [fixture(@"zstd_v4") mutableCopy];
+    ((unsigned char *)v3.mutableBytes)[4] = 0x43;
+    [self assertRejects:v3.bytes length:v3.length what:@"zstd in version 3"];
+#ifdef SRL_HAVE_ZSTD
+    // a frame of the one byte body \x01 without a content size, then with one, and with a second frame after it
+    ASSERT_REJECTS("=\xF3rl\x44\x00\x0a\x28\xb5\x2f\xfd\x00\x48\x09\x00\x00\x01", @"a zstd frame without a content size");
+    STAssertEqualObjects(DECODE("=\xF3rl\x44\x00\x0a\x28\xb5\x2f\xfd\x20\x01\x09\x00\x00\x01"), @1, @"a minimal zstd body");
+    ASSERT_REJECTS("=\xF3rl\x44\x00\x14\x28\xb5\x2f\xfd\x20\x01\x09\x00\x00\x01\x28\xb5\x2f\xfd\x20\x01\x09\x00\x00\x01",
+                   @"two zstd frames");
+#endif
+}
+
 - (void)testUncompressedSizeLimit
 {
     NSData *data = fixture(@"snappy_v7");

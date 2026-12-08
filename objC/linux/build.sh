@@ -3,7 +3,8 @@
 # usage: build.sh OUTDIR
 # On macOS this needs only the Xcode command line tools. On Linux it needs a
 # clang-built GNUstep (libobjc2 + gnustep-base); set GNUSTEP_SH to its
-# GNUstep.sh if gnustep-config is not on PATH. Both need zlib.
+# GNUstep.sh if gnustep-config is not on PATH. Both need zlib; libzstd is used
+# when pkg-config or a test compile with $CPPFLAGS and $LDFLAGS finds it.
 set -e
 OUT=${1:?usage: build.sh OUTDIR}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -17,6 +18,22 @@ else
     LIBS="$(gnustep-config --base-libs) -lz"
 fi
 mkdir -p "$OUT"
+# zstd is optional: without it the decoder reports zstd documents as unsupported.
+# Set SRL_ZSTD=no to build without it even when it is installed.
+if [ "$SRL_ZSTD" != no ]; then
+    if pkg-config --exists libzstd 2>/dev/null; then
+        FLAGS="$FLAGS -DSRL_HAVE_ZSTD $(pkg-config --cflags libzstd)"
+        LIBS="$LIBS $(pkg-config --libs libzstd)"
+    elif printf '#include <zstd.h>\nint main(void) { return ZSTD_versionNumber() == 0; }\n' |
+            clang $CPPFLAGS -x c - $LDFLAGS -lzstd -o "$OUT/zstd_probe" 2>/dev/null; then
+        FLAGS="$FLAGS -DSRL_HAVE_ZSTD $CPPFLAGS"
+        LIBS="$LIBS $LDFLAGS -lzstd"
+    fi
+fi
+case "$FLAGS" in
+    *SRL_HAVE_ZSTD*) echo "zstd: yes" ;;
+    *) echo "zstd: no" ;;
+esac
 for f in SrlDecoder SrlEncoder SrlObject SrlAdditions Sereal; do
     clang $FLAGS -I"$SRC/Sereal" -I"$SRC" -I"$SRC/snappy" -c "$SRC/Sereal/$f.m" -o "$OUT/$f.o"
 done

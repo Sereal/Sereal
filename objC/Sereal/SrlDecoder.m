@@ -16,6 +16,9 @@
 #include <float.h>
 #include <math.h>
 #include <zlib.h>
+#ifdef SRL_HAVE_ZSTD
+#include <zstd.h>
+#endif
 
 typedef struct __srl_decoder_t {
     char    *hdr;
@@ -835,6 +838,9 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
         case SRL_PROTOCOL_ENCODING_ZLIB:
             if (version >= 3)
                 break;
+        case SRL_PROTOCOL_ENCODING_ZSTD:
+            if (type == SRL_PROTOCOL_ENCODING_ZSTD && version >= 4)
+                break;
         default:
             DOCUMENT_ERROR(@"Sereal document type %u is not supported for protocol version %u",
                            type >> SRL_PROTOCOL_VERSION_BITS, version);
@@ -892,6 +898,27 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
             DOCUMENT_ERROR(@"zlib decompression failed with error %d after %lu of %llu bytes", ret, (unsigned long)dlen, ulen);
         index += clen;
         bodyEnd = headerLength + ulen;
+    } else if (type == SRL_PROTOCOL_ENCODING_ZSTD) {
+#ifdef SRL_HAVE_ZSTD
+        ssize_t clen = (ssize_t)read_varint(&hdr);
+        CHECK_REMAINING((&hdr), clen);
+        const char *src = bytes + index + 1;
+        // the spec requires the frame to state the body length; it sizes the output buffer
+        unsigned long long ulen = ZSTD_getFrameContentSize(src, clen);
+        if (ulen == ZSTD_CONTENTSIZE_UNKNOWN || ulen == ZSTD_CONTENTSIZE_ERROR)
+            DOCUMENT_ERROR(@"Zstd frame without a content size");
+        size_t flen = ZSTD_findFrameCompressedSize(src, clen);
+        if (ZSTD_isError(flen) || flen != (size_t)clen)
+            DOCUMENT_ERROR(@"Zstd body is not exactly one frame");
+        body = alloc_body(&opt, headerLength, ulen, "Zstd", uncompressed);
+        size_t ret = ZSTD_decompress(body + headerLength, (size_t)ulen, src, clen);
+        if (ZSTD_isError(ret) || ret != ulen)
+            DOCUMENT_ERROR(@"Zstd decompression failed: %s", ZSTD_isError(ret) ? ZSTD_getErrorName(ret) : "size mismatch");
+        index += clen;
+        bodyEnd = headerLength + ulen;
+#else
+        DOCUMENT_ERROR(@"zstd not supported in this build");
+#endif
     }
 
     return decode_value(&opt, body, bodyStart, bodyEnd, version >= 2 ? bodyStart - 1 : 0, version, YES, NO);
