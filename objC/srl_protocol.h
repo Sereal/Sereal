@@ -143,8 +143,11 @@
 #define SRL_MAGIC_STRING                "=srl"          /* Magic string for header. Every packet starts with this */
 #define SRL_MAGIC_STRLEN                4               /* Length of SRL_MAGIC_STRING */
 #define SRL_MAGIC_STRING_UINT_LE     0x6c72733d      /* SRL_MAGIC_STRING as a little endian integer */
+#define SRL_MAGIC_STRING_HIGHBIT_UINT_LE 0x6c72f33d   /* "=\xF3rl", the magic of protocol version 3 and later */
+#define SRL_MAGIC_STRING_HIGHBIT_UTF8_UINT_LE 0x72b3c33d /* "=\xC3\xB3r", the v3 magic after accidental UTF-8 encoding */
 
-#define SRL_PROTOCOL_VERSION            ( 2 )
+#define SRL_PROTOCOL_VERSION            ( 2 )           /* the version the encoder writes */
+#define SRL_PROTOCOL_MAX_VERSION        ( 7 )           /* the highest version the decoder reads */
 #define SRL_PROTOCOL_VERSION_BITS       ( 4 )           /* how many bits we use for the version, the rest go to the encoding */
 #define SRL_PROTOCOL_VERSION_MASK       ( ( 1 << SRL_PROTOCOL_VERSION_BITS ) - 1 )
 
@@ -152,6 +155,9 @@
 #define SRL_PROTOCOL_ENCODING_RAW       ( 0 << SRL_PROTOCOL_VERSION_BITS )
 #define SRL_PROTOCOL_ENCODING_SNAPPY    ( 1 << SRL_PROTOCOL_VERSION_BITS )
 #define SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL    ( 2 << SRL_PROTOCOL_VERSION_BITS )
+#define SRL_PROTOCOL_ENCODING_ZLIB      ( 3 << SRL_PROTOCOL_VERSION_BITS ) /* protocol version 3 and later */
+#define SRL_PROTOCOL_ENCODING_ZSTD      ( 4 << SRL_PROTOCOL_VERSION_BITS ) /* protocol version 4 and later */
+#define SRL_PROTOCOL_ENCODING_CHECKSUM  ( 8 << SRL_PROTOCOL_VERSION_BITS ) /* keyed checksum envelope, version 6 and later */
 
 /* Bits in the header bitfield */
 #define SRL_PROTOCOL_HDR_USER_DATA      ( 1 )
@@ -198,21 +204,21 @@
 #define SRL_HDR_OBJECT_FREEZE   ((char)50)      /* <STR-TAG> <ITEM-TAG> - class, object-item. Need to call "THAW" method on class after decoding */
 #define SRL_HDR_OBJECTV_FREEZE  ((char)51)      /* <OFFSET-VARINT> <ITEM-TAG> - (OBJECTV_FREEZE is to OBJECT_FREEZE as OBJECTV is to OBJECT) */
 
-/* Note: Can do reserved check with a range now, but as we start using
- *       them, might have to explicit == check later. */
-#define SRL_HDR_RESERVED        ((char)52)      /* reserved */
-#define SRL_HDR_RESERVED_LOW    ((char)52)
-#define SRL_HDR_RESERVED_HIGH   ((char)57)
+#define SRL_HDR_NO              ((char)52)      /* false, Perl 5.36 boolean (protocol version 5 and later) */
+#define SRL_HDR_YES             ((char)53)      /* true, Perl 5.36 boolean (protocol version 5 and later) */
+#define SRL_HDR_RESERVED_0      ((char)54)      /* reserved, never valid */
+#define SRL_HDR_RESERVED_1      ((char)55)      /* reserved, never valid */
+#define SRL_HDR_FLOAT_128       ((char)56)      /* <IEEE-BINARY128> (protocol version 5 and later) */
+#define SRL_HDR_CANONICAL_UNDEF ((char)57)      /* undef (PL_sv_undef) (protocol version 3 and later) */
 
 #define SRL_HDR_FALSE           ((char)58)      /* false (PL_sv_no)  */
 #define SRL_HDR_TRUE            ((char)59)      /* true  (PL_sv_yes) */
 
-#define SRL_HDR_RESERVED_6      ((char)60)      /* reserved */
-#define SRL_HDR_MANY            SRL_HDR_RESERVED_6 /* deprecated alias */
+#define SRL_HDR_NEG_VARINT      ((char)60)      /* <VARINT> - absolute value of a negative integer (protocol version 6 and later) */
 #define SRL_HDR_PACKET_START    ((char)61)      /* (first byte of magic string in header) */
 
 
-#define SRL_HDR_EXTEND          ((char)62)      /* <BYTE> - for additional tags */
+#define SRL_HDR_EXTEND          ((char)62)      /* <BYTE> - for additional tags (protocol version 6 and later) */
 #define SRL_HDR_PAD             ((char)63)      /* (ignored tag, skip to next byte) */
 #define SRL_HDR_ARRAYREF        ((char)64)      /* [<ITEM-TAG> ...] - count of items in low 4 bits (ARRAY must be refcnt=1)*/
 #define SRL_MASK_ARRAYREF_COUNT ((char)15)      /* mask to get low bits from tag */
@@ -231,6 +237,12 @@
 #define SRL_MASK_SHORT_BINARY_LEN      ((char)31)      /* mask to get length of SRL_HDR_SHORT_BINARY type tags */
 
 #define SRL_HDR_TRACK_FLAG      ((char)128)         /* if this bit is set track the item */
+
+/* extended tag IDs, the byte after SRL_HDR_EXTEND */
+#define SRL_EXT_DECLARE         1       /* v7 declaration, only in the body prefix */
+#define SRL_EXT_VSTRING_BINARY  38      /* <LEN-VARINT> <SPELLING> - v-string, binary */
+#define SRL_EXT_VSTRING_UTF8    39      /* <LEN-VARINT> <SPELLING> - v-string, UTF-8 */
+#define SRL_EXT_UNDEF_DEADLY    255     /* undef diagnostic sentinel, no payload */
 
 /* TODO */
 
