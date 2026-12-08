@@ -1,8 +1,14 @@
 ﻿{
     "compilerOptions": {
-        "target": "es5",
+        "target": "es2020",
         "module": "amd",
+        "declaration": true,
         "sourceMap": false,
+        "alwaysStrict": true,
+        "strictFunctionTypes": true,
+        "noImplicitReturns": true,
+        "noImplicitOverride": true,
+        "noFallthroughCasesInSwitch": true,
         "outFile": "build/sereal.js"
     },
     "exclude": [ "t","build" ]
