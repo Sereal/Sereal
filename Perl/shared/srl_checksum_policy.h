@@ -43,27 +43,43 @@ srl_checksum_policy_name(U8 policy)
     }
 }
 
+/* Policy names historically mix hyphens (verify-if-available, ignore-warn)
+ * and underscores (require_key, allow_unsigned). Treat the two as the same
+ * character in every name so nobody has to remember which is which. */
+SRL_STATIC_INLINE int
+srl_checksum_policy_is(const char *policy, STRLEN len, const char *name)
+{
+    STRLEN i;
+    for (i = 0; i < len; i++) {
+        char c = policy[i] == '-' ? '_' : policy[i];
+        char n = name[i] == '-' ? '_' : name[i];
+        if (n == '\0' || c != n)
+            return 0;
+    }
+    return name[len] == '\0';
+}
+
 SRL_STATIC_INLINE U8
 srl_parse_checksum_policy(pTHX_ const char *policy, STRLEN len, const char *source)
 {
-    if (len == sizeof("verify-if-available") - 1 && memEQ(policy, "verify-if-available", len))
+    if (srl_checksum_policy_is(policy, len, "verify-if-available"))
         return SRL_CHECKSUM_POLICY_VERIFY_IF_AVAILABLE;
-    if ((len == sizeof("die") - 1 && memEQ(policy, "die", len))
-            || (len == sizeof("allow_unsigned") - 1 && memEQ(policy, "allow_unsigned", len)))
+    if (srl_checksum_policy_is(policy, len, "die")
+            || srl_checksum_policy_is(policy, len, "allow_unsigned"))
         return SRL_CHECKSUM_POLICY_DIE;
-    if ((len == sizeof("require_key") - 1 && memEQ(policy, "require_key", len))
-            || (len == sizeof("require") - 1 && memEQ(policy, "require", len))
-            || (len == sizeof("require_v1") - 1 && memEQ(policy, "require_v1", len)))
+    if (srl_checksum_policy_is(policy, len, "require_key")
+            || srl_checksum_policy_is(policy, len, "require")
+            || srl_checksum_policy_is(policy, len, "require_v1"))
         return SRL_CHECKSUM_POLICY_REQUIRE;
-    if (len == sizeof("require_v2") - 1 && memEQ(policy, "require_v2", len))
+    if (srl_checksum_policy_is(policy, len, "require_v2"))
         return SRL_CHECKSUM_POLICY_REQUIRE_V2;
-    if (len == sizeof("require_v3") - 1 && memEQ(policy, "require_v3", len))
+    if (srl_checksum_policy_is(policy, len, "require_v3"))
         return SRL_CHECKSUM_POLICY_REQUIRE_V3;
-    if (len == sizeof("ignore") - 1 && memEQ(policy, "ignore", len))
+    if (srl_checksum_policy_is(policy, len, "ignore"))
         return SRL_CHECKSUM_POLICY_IGNORE;
-    if (len == sizeof("ignore-warn") - 1 && memEQ(policy, "ignore-warn", len))
+    if (srl_checksum_policy_is(policy, len, "ignore-warn"))
         return SRL_CHECKSUM_POLICY_IGNORE_WARN;
-    croak("Invalid %s; expected 'verify-if-available', 'die', 'allow_unsigned', 'require_key', 'require_v1', 'require_v2', 'require_v3', 'ignore', or 'ignore-warn'", source);
+    croak("Invalid %s; expected 'verify-if-available', 'die', 'allow_unsigned', 'require_key', 'require_v1', 'require_v2', 'require_v3', 'ignore', or 'ignore-warn' (hyphens and underscores are interchangeable)", source);
     return SRL_CHECKSUM_POLICY_VERIFY_IF_AVAILABLE; /* not reached */
 }
 
