@@ -1489,6 +1489,14 @@ var Sereal;
         }
         return length;
     }
+    function varintLength(value) {
+        var length = 1;
+        while (value >= 128) {
+            value = Math.floor(value / 128);
+            length++;
+        }
+        return length;
+    }
     class WriteBuffer {
         constructor(capacity = 128) {
             this.length = 0;
@@ -1674,6 +1682,19 @@ var Sereal;
             this.data.writeVarint(bytes.length);
             this.data.writeBytes(bytes);
         }
+        writeKey(key) {
+            var previous = this.keyOffsets.get(key);
+            if (previous !== undefined) {
+                this.data.writeByte(Sereal.Tags.COPY);
+                this.data.writeVarint(previous);
+                return;
+            }
+            var start = this.data.length;
+            this.writeString(key);
+            var offset = this.offsetAdjustment + start;
+            if (1 + varintLength(offset) < this.data.length - start)
+                this.keyOffsets.set(key, offset);
+        }
         writeAggregate(value, depth) {
             var previous = this.tracked.get(value);
             if (previous !== undefined) {
@@ -1692,10 +1713,12 @@ var Sereal;
             }
             else {
                 var keys = Object.keys(value);
+                if (this.keyOffsets == null)
+                    this.keyOffsets = new Map();
                 this.data.writeByte(Sereal.Tags.HASH);
                 this.data.writeVarint(keys.length);
                 for (var i = 0; i < keys.length; i++) {
-                    this.writeString(keys[i]);
+                    this.writeKey(keys[i]);
                     this.write(value[keys[i]], depth + 1);
                 }
             }
