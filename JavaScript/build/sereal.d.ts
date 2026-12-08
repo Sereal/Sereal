@@ -268,6 +268,7 @@ declare namespace Sereal {
     class DataReader {
         constructor(data: any);
         view: DataView;
+        bytes: Uint8Array;
         pos: number;
         readString(length: number): string;
         readFloat(): number;
@@ -283,6 +284,7 @@ declare namespace Sereal {
         readByte(): number;
         readVarInt(): number;
         readInteger(): any;
+        private readLongInteger;
         readBytes(length?: number): Uint8Array;
         get absPos(): number;
         toHex(): string;
@@ -357,6 +359,11 @@ declare namespace Sereal {
         read_hash(tag: number, trackPos: number): Object;
         read_hash_ref(tag: number, trackPos: number): Object;
         _read_hash(num_keys: number, trackPos: number): Object;
+        private readHashKey;
+        private readKeyString;
+        private static keyCache;
+        private static keyString;
+        private static makeKey;
         read_varint(): number;
         read_pos(tag: number): number;
         read_neg(tag: number): number;
@@ -366,6 +373,8 @@ declare namespace Sereal {
         private readBinaryBytes;
         private readText;
         read_UTF8(): string;
+        private static utf8Decoder;
+        private static decodeUTF8;
         read_zigzag(): any;
         read_neg_varint(): any;
         read_extend(): any;
@@ -375,7 +384,9 @@ declare namespace Sereal {
         read_tracked_item(): Object;
         track(pos: number, val: Object): void;
         getTracked(pos: number): any;
+        private copyPosition;
         read_copy(): any;
+        private static copyFits;
         getClassByName(name: string): Function;
         bless(ctor: Function, obj: Object): Object;
         mapTagReaders(): void;
