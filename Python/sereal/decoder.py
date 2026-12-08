@@ -620,10 +620,14 @@ class SrlDecoder(object):
         _validate_modifiers(modifiers)
         if self.preserve_regexps:
             return PerlRegexp(pattern, modifiers)
+        # Keep the Perl meaning as closely as Python can. n (no captures), d
+        # (default rules) and p (preserve) do not change what matches. xx is
+        # x that also ignores blanks in bracket classes; VERBOSE is the
+        # nearest. Python allows u only for text and l only for bytes.
         flags = modifiers.decode('latin-1')
-        supported = {'i': re.I, 'm': re.M, 's': re.S, 'x': re.X, 'a': re.A, 'u': re.U, 'l': re.L, 'p': 0}
-        if flags.count('x') > 1:
-            raise exception.SrlError('bad regexp: /xx requires preserve_regexps=True')
+        text = isinstance(pattern, str)
+        supported = {'i': re.I, 'm': re.M, 's': re.S, 'x': re.X, 'a': re.A,
+                     'u': re.U if text else 0, 'l': 0 if text else re.L, 'p': 0, 'n': 0, 'd': 0}
         python_flags = 0
         for f in flags:
             if f not in supported:

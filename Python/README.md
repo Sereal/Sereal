@@ -94,11 +94,15 @@ or `ignore-warn` raises `ValueError`.
   `PerlReference` instances. The `value` attribute holds the referent.
   Repeated references share the wrapper. Lists and dictionaries continue
   to represent ordinary array and hash references.
-- The decoder normally compiles patterns with Python's `re` module.
-  For Perl syntax and modifiers such as `/n` or `/xx`, pass
-  `preserve_regexps=True` to read a `PerlRegexp(pattern, modifiers)`
-  that the encoder can write back. Use `bin_mode_classic=False` to
-  preserve byte patterns. Python and Perl have different regexp syntax.
+- The decoder normally compiles patterns with Python's `re` module, and
+  a Perl regexp, which Perl always blesses into `Regexp`, decodes to the
+  compiled pattern itself. Perl's `n`, `d` and `p` do not change what
+  matches and are ignored, and `xx` becomes `re.VERBOSE`, so blanks
+  inside a bracket class stay literal. For exact Perl syntax and
+  modifiers, pass `preserve_regexps=True` to read a
+  `PerlRegexp(pattern, modifiers)` that the encoder can write back. Use
+  `bin_mode_classic=False` to preserve byte patterns. Python and Perl
+  have different regexp syntax.
 - Perl compatibility notes:
   - `BINARY` / `SHORT_BINARY` strings with non-UTF-8 bytes (such as raw bytes or Latin-1 Perl strings) require `bin_mode_classic=False`
   - `OBJECT` / `OBJECTV` / `OBJECT_FREEZE` / `OBJECTV_FREEZE` invoke `object_factory(classname, data)`

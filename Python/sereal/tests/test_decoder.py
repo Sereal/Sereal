@@ -259,6 +259,14 @@ class TestDecoderCompatibility(unittest.TestCase):
         other = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578782831616160'))
         self.assertEqual(other['class'], 'Regexx')
 
+    def test_perl_regexp_modifiers_without_python_flags(self):
+        # n (no captures) matches the same strings; xx is nearest to VERBOSE.
+        n = SrlDecoder().decode(bytes.fromhex('3df3726c03002c66526567657870283163286129616e'))
+        self.assertEqual((n.pattern, n.flags & ~re.UNICODE), ('(a)', 0))
+        xx = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578702831655b6120625d627878'))
+        self.assertEqual(xx.pattern, '[a b]')
+        self.assertTrue(xx.flags & re.VERBOSE)
+
     def test_regexp_perl_preserve_flag(self):
         # REGEXP pattern "abc", flags "ip"
         body = bytes.fromhex('3163616263626970')
