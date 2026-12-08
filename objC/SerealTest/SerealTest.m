@@ -344,6 +344,23 @@ static NSData *declared(unsigned char format, const char *body, size_t length)
         [self assertRejects:bad[i].bytes length:bad[i].length what:[NSString stringWithFormat:@"bad declaration %zu", i]];
 }
 
+- (void)testCopyTargets
+{
+    // [ "ab", COPY ], [ "\u00e9", COPY ] and [ BINARY "ab", COPY ], with and without the track flag
+    STAssertEqualObjects(DECODE("=srl\x02\x00\x42\x62" "ab" "\x2f\x02"),
+                         (@[[NSData dataWithBytes:"ab" length:2], [NSData dataWithBytes:"ab" length:2]]), @"a COPY of a SHORT_BINARY");
+    STAssertEqualObjects(DECODE("=srl\x02\x00\x42\xa7\x02\xc3\xa9\x2f\x02"), (@[@"\u00e9", @"\u00e9"]), @"a COPY of a STR_UTF8");
+    STAssertEqualObjects(DECODE("=srl\x02\x00\x42\x26\x02" "ab" "\x2f\x02"),
+                         (@[[NSData dataWithBytes:"ab" length:2], [NSData dataWithBytes:"ab" length:2]]), @"a COPY of a BINARY");
+    // [ [1], COPY ] in every version, [ "ab", COPY, COPY of the COPY ], [ 1, COPY ], [ \"ab", COPY of the REFN ]
+    ASSERT_REJECTS("=srl\x01\x00\x42\x41\x01\x2f\x07", @"a version 1 COPY of an array");
+    ASSERT_REJECTS("=srl\x02\x00\x42\x41\x01\x2f\x02", @"a version 2 COPY of an array");
+    ASSERT_REJECTS("=\xF3rl\x07\x00\x42\x41\x01\x2f\x02", @"a version 7 COPY of an array");
+    ASSERT_REJECTS("=srl\x02\x00\x43\x62" "ab" "\x2f\x02\x2f\x05", @"a COPY of a COPY");
+    ASSERT_REJECTS("=srl\x02\x00\x42\x01\x2f\x02", @"a COPY of an integer");
+    ASSERT_REJECTS("=srl\x02\x00\x42\x28\x62" "ab" "\x2f\x02", @"a COPY of a reference");
+}
+
 - (void)setUp
 {
     [super setUp];

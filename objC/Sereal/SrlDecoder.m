@@ -380,6 +380,12 @@ static void create_decoders_lookup()
         }
         ssize_t tag = *dec->ofx;
         ssize_t offset = read_backref_offset(dec, tag);
+        // in every protocol version a COPY may only repeat a string
+        unsigned char target = dec->hdr[offset + 1] & ~SRL_HDR_TRACK_FLAG;
+        if (target != SRL_HDR_BINARY && target != SRL_HDR_STR_UTF8 && target < SRL_HDR_SHORT_BINARY_LOW)
+            @throw [NSException exceptionWithName:@"BadCopy"
+                                           reason:[NSString stringWithFormat:@"COPY target tag %02x is not a string", target]
+                                         userInfo:nil];
         srl_decoder_t copy_dec = COPY_DECODER(dec, offset, tag);
         return srl_decode(&copy_dec);
     };
