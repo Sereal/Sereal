@@ -74,6 +74,14 @@ New values:
 * YES/NO (v5) decode as `true`/`false`; NEG_VARINT (v6) decodes as a `Long`.
   Starting with protocol version 6, encoders write integers below -16 as NEG_VARINT.
 
+Starting with protocol version 2, `Decoder` reads `OBJECT_FREEZE` and
+`OBJECTV_FREEZE` as data. By default, `PerlObject.getName()` returns the
+class name and `getData()` returns the array of arguments produced by
+Perl's `FREEZE`. The usual object options and custom type mapper apply.
+Java does not call `THAW`. `TokenDecoder` exposes the class name on
+`OBJECT_START` followed by the argument array and `OBJECT_END`. Jackson
+exposes the argument array, as it does for an ordinary array-backed object.
+
 The diagnostic `UNDEF_DEADLY` extension uses ID 255 (bytes `3e ff`). It is
 intended primarily for testing decoder behavior, not normal data. Both
 decoders treat it as an ordinary undef by default. Set

@@ -95,9 +95,8 @@ public enum SerealToken {
   REFP,
 
   /**
-   * A Perl object.
-   * <p>
-   * This token will always by preceded by a {@code REFN} token.
+   * A Perl object. For a frozen object, the enclosed value is its argument array.
+   * The binary slice contains the class name.
    */
   OBJECT_START,
 

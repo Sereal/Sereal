@@ -777,26 +777,22 @@ public class Decoder implements SerealHeader {
           out = prev;
           break;
         case SRL_HDR_OBJECT:
-          if (refuseObjects)
-            throw new SerealException(
-                String.format(
-                    "Encountered object in input, but the 'refuseObject' option is in effect at offset %d of input",
-                    position));
-          depthIncrement();
-          Object obj = readObject();
-          depthDecrement();
-          out = obj;
-          break;
         case SRL_HDR_OBJECTV:
+        case SRL_HDR_OBJECT_FREEZE:
+        case SRL_HDR_OBJECTV_FREEZE:
           if (refuseObjects)
             throw new SerealException(
                 String.format(
                     "Encountered object in input, but the 'refuseObject' option is in effect at offset %d of input",
                     position));
-          // the class name offset may point at an OBJECT's class name, itself possibly a COPY
-          String className = readStringCopy(position - 1, true);
           depthIncrement();
-          out = readObject(className);
+          String className = tag == SRL_HDR_OBJECT || tag == SRL_HDR_OBJECT_FREEZE
+              ? readString() : readStringCopy(position - 1, true);
+          if (tag == SRL_HDR_OBJECT_FREEZE || tag == SRL_HDR_OBJECTV_FREEZE) {
+            checkFrozenArguments(protocolVersion, data, position, end);
+          }
+          Object structure = readSingleValue();
+          out = stripObjects ? structure : typeMapper.makeObject(className, structure);
           depthDecrement();
           break;
         case SRL_HDR_COPY:
@@ -1098,17 +1094,20 @@ public class Decoder implements SerealHeader {
     }
   }
 
-  private Object readObject() throws SerealException {
-    Object className = readString();
-
-    return readObject(className.toString());
-  }
-
-  private Object readObject(String className) throws SerealException {
-    Object structure = readSingleValue();
-    if (stripObjects) return structure;
-    Object object = typeMapper.makeObject(className, structure);
-    return object;
+  static void checkFrozenArguments(int version, byte[] data, int pos, int end) throws SerealException {
+    if (version < 2) {
+      throw new SerealException("Frozen objects require protocol version 2 or later");
+    }
+    // FREEZE returns a list. The wire format wraps its arguments in REFN + ARRAY.
+    int expected = SRL_HDR_REFN;
+    while (pos < end) {
+      int tag = data[pos++] & ~SRL_HDR_TRACK_FLAG;
+      if (tag == SRL_HDR_PAD) continue;
+      if (tag != expected) break;
+      if (tag == SRL_HDR_ARRAY) return;
+      expected = SRL_HDR_ARRAY;
+    }
+    throw new SerealException("Expected REFN and ARRAY for the arguments of a frozen object");
   }
 
   private String readString() throws SerealException {
