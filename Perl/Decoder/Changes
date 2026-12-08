@@ -11,6 +11,10 @@ Revision history for Perl extension Sereal-Decoder
 ****************************************************************
 
 7.011
+    * Skip t/800_threads.t on Debian and Ubuntu builds of perl that
+      carry the unbreak-locale-initialization patch. Those perls crash
+      at exit once Test::More, threads and Thread::Semaphore are loaded
+      and a thread has run, with or without Sereal.
     * Give the functional decode interfaces (sereal_decode_with_object and
       friends) a scope of their own, as the OO methods have. A header-only
       call no longer leaves the decoder marked in use until the end of the

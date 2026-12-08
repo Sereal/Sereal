@@ -11,6 +11,10 @@ Revision history for Perl extension Sereal-Encoder
 ****************************************************************
 
 7.011
+    * Skip t/800_threads.t on Debian and Ubuntu builds of perl that
+      carry the unbreak-locale-initialization patch. Those perls crash
+      at exit once Test::More, threads and Thread::Semaphore are loaded
+      and a thread has run, with or without Sereal.
     * Give sereal_encode_with_object a scope of its own, as the OO encode
       method has. It no longer leaves the encoder marked in use until the
       end of the enclosing block, so repeated calls in one block reuse the
