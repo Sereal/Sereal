@@ -52,7 +52,7 @@ or `ignore-warn` raises `ValueError`.
 
 ### Native decoder
 
-The optional C extension `sereal._csereal` decodes much faster than the
+The optional C extension `sereal._native` decodes much faster than the
 pure Python decoder: on a document of 10,000 small records it is about
 50 times faster and on par with `json.loads`. `SrlDecoder` uses it
 whenever it is importable, with the same options, values and errors. The

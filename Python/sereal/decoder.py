@@ -31,12 +31,12 @@ except ImportError:
 # to a non-empty value other than 0, or when a decoder is constructed with
 # pure_python=True.
 if os.environ.get('SEREAL_PURE_PYTHON', '') not in ('', '0'):
-    _csereal = None
+    _native = None
 else:
     try:
-        from sereal import _csereal
+        from sereal import _native
     except ImportError:
-        _csereal = None
+        _native = None
 
 
 Float128 = namedtuple('Float128', 'wire_bytes')
@@ -210,7 +210,7 @@ class SrlDecoder(object):
         self.checksum_key = checksum_key
         self.require_checksum = self.checksum_policy in checksum.REQUIRED_MODE
         self.protected = False
-        self._native = None if pure_python or _csereal is None else _csereal.decode
+        self._native = None if pure_python or _native is None else _native.decode
 
     @property
     def uses_native(self):
@@ -709,7 +709,7 @@ class SrlDecoder(object):
         return self._get_tracked_item(key)
 
 
-if _csereal is not None:
-    _csereal.setup(sys.modules[__name__], exception.SrlError, PerlObject, PerlReference, Float128,
+if _native is not None:
+    _native.setup(sys.modules[__name__], exception.SrlError, PerlObject, PerlReference, Float128,
                    _build_regexp, _build_vstring, SrlDecoder._default_object_factory,
                    _zlib_uncompress, _zstd_uncompress)

@@ -127,7 +127,7 @@ class ExplodingLength(list):
         raise KeyError('length failed')
 
 
-@unittest.skipIf(encoder_mod._csereal is None, 'the C extension sereal._csereal is not available')
+@unittest.skipIf(encoder_mod._native is None, 'the C extension sereal._native is not available')
 class TestNativeEncoder(unittest.TestCase):
     def assertSameOutcome(self, value, header=None, **options):
         native = outcome(value, header, **options)

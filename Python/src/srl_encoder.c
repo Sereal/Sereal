@@ -1,5 +1,5 @@
 /*
- * Native Sereal encoder for sereal._csereal.
+ * Native Sereal encoder for sereal._native.
  *
  * The pure Python encoder in sereal/encoder.py is the behavioural
  * specification: for any value and options this file must produce the
@@ -1368,7 +1368,7 @@ csereal_encode(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     int rc;
 
     if (!SrlError) {
-        PyErr_SetString(PyExc_RuntimeError, "sereal._csereal.setup_encoder() was not called");
+        PyErr_SetString(PyExc_RuntimeError, "sereal._native.setup_encoder() was not called");
         return NULL;
     }
     if (nargs < 2 || nargs > 3) {

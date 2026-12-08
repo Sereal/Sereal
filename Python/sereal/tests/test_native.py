@@ -93,7 +93,7 @@ def _valid_packets():
     return packets
 
 
-@unittest.skipIf(decoder_mod._csereal is None, 'the C extension sereal._csereal is not available')
+@unittest.skipIf(decoder_mod._native is None, 'the C extension sereal._native is not available')
 class TestNative(unittest.TestCase):
     def assertSameOutcome(self, packet, method='decode', **options):
         native = outcome(packet, False, method, **options)

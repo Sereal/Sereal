@@ -1,6 +1,6 @@
 """Build script for the Sereal Python port.
 
-The C extension sereal._csereal is optional: when it cannot be built the
+The C extension sereal._native is optional: when it cannot be built the
 package still installs and SrlDecoder and SrlEncoder use pure Python.
 Build it in place for the test suite with
 
@@ -17,9 +17,9 @@ from setuptools import Extension, setup
 def native_extension():
     snappy = os.path.join('shared', 'snappy')
     return Extension(
-        'sereal._csereal',
+        'sereal._native',
         sources=[
-            os.path.join('src', '_csereal.c'),
+            os.path.join('src', '_native.c'),
             os.path.join('src', 'srl_encoder.c'),
             os.path.join(snappy, 'csnappy_compress.c'),
             os.path.join(snappy, 'csnappy_decompress.c'),

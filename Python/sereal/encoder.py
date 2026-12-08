@@ -14,14 +14,14 @@ from sereal.exception import SrlError
 # a non-empty value other than 0 or an encoder is constructed with
 # pure_python=True.
 if os.environ.get('SEREAL_PURE_PYTHON', '') not in ('', '0'):
-    _csereal = None
+    _native = None
 else:
     try:
-        from sereal import _csereal
+        from sereal import _native
     except ImportError:
-        _csereal = None
-    if _csereal is not None and not hasattr(_csereal, 'setup_encoder'):
-        _csereal = None  # an extension built before the encoder existed
+        _native = None
+    if _native is not None and not hasattr(_native, 'setup_encoder'):
+        _native = None  # an extension built before the encoder existed
 
 _ENCODINGS = {'raw': 0, 'snappy': 2, 'zlib': 3, 'zstd': 4}
 
@@ -47,7 +47,7 @@ class SrlEncoder(object):
         self.compression = compression
         self.checksum_key = checksum_key
         self.checksum_type = checksum_type
-        self._native = None if pure_python or _csereal is None else _csereal.encode
+        self._native = None if pure_python or _native is None else _native.encode
 
     @property
     def uses_native(self):
@@ -325,7 +325,7 @@ class _BodyEncoder(object):
                 self.write(item, depth + 1)
 
 
-if _csereal is not None:
-    _csereal.setup_encoder(SrlError, PerlObject, PerlReference, Float128, VString, PerlRegexp, re.Pattern,
+if _native is not None:
+    _native.setup_encoder(SrlError, PerlObject, PerlReference, Float128, VString, PerlRegexp, re.Pattern,
                            SrlEncoder._encode, _float128_bytes, _vstring_bytes, _regexp_parts,
                            _zlib_compress, _zstd_compress)

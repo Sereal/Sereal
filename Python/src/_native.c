@@ -1,5 +1,5 @@
 /*
- * sereal._csereal: native Sereal decoder for the Python port.
+ * sereal._native: native Sereal decoder for the Python port.
  *
  * The pure Python decoder in sereal/decoder.py is the behavioural
  * specification. This module mirrors it value for value and, where
@@ -1517,7 +1517,7 @@ csereal_decode(PyObject *module, PyObject *args)
     srl_dec d;
 
     if (!SrlError) {
-        PyErr_SetString(PyExc_RuntimeError, "sereal._csereal.setup() was not called");
+        PyErr_SetString(PyExc_RuntimeError, "sereal._native.setup() was not called");
         return NULL;
     }
     if (!PyArg_ParseTuple(args, "OOp:decode", &self, &data, &with_header))
@@ -1598,14 +1598,14 @@ static PyMethodDef csereal_methods[] = {
 };
 
 static struct PyModuleDef csereal_module = {
-    PyModuleDef_HEAD_INIT, "sereal._csereal",
+    PyModuleDef_HEAD_INIT, "sereal._native",
     "Native Sereal decoder and encoder used by sereal.decoder.SrlDecoder\n"
     "and sereal.encoder.SrlEncoder.",
     -1, csereal_methods
 };
 
 PyMODINIT_FUNC
-PyInit__csereal(void)
+PyInit__native(void)
 {
     PyObject *m = PyModule_Create(&csereal_module);
     if (!m)

@@ -1,4 +1,4 @@
-/* The native encoder in srl_encoder.c, registered by _csereal.c. */
+/* The native encoder in srl_encoder.c, registered by _native.c. */
 #ifndef SRL_ENCODER_H
 #define SRL_ENCODER_H
 

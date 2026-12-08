@@ -8,15 +8,15 @@ from sereal import encoder as encoder_mod
 
 class _Native:
     def setUp(self):
-        if decoder_mod._csereal is None or encoder_mod._csereal is None:
-            self.skipTest('the C extension sereal._csereal is not available')
+        if decoder_mod._native is None or encoder_mod._native is None:
+            self.skipTest('the C extension sereal._native is not available')
         super().setUp()
 
 
 class _PurePython:
     def setUp(self):
         for module in (decoder_mod, encoder_mod):
-            patcher = mock.patch.object(module, '_csereal', None)
+            patcher = mock.patch.object(module, '_native', None)
             patcher.start()
             self.addCleanup(patcher.stop)
         super().setUp()
