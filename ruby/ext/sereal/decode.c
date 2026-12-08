@@ -415,18 +415,29 @@ static VALUE s_read_ref(sereal_t *s, u8 tag) {
     } while(0);
 
 
+/* Values a document may produce through container COPYs: at least a
+ * million, more for a large document. Older Ruby writers used COPY for
+ * equal arrays and hashes, and a COPY can name a container that holds
+ * COPYs, so a few bytes per level could otherwise double the output. */
+#define COPY_VALUES_MIN   (1u << 20)
+#define COPY_VALUES_RATIO 16
+
 static VALUE s_read_copy(sereal_t *s, u8 tag) {
     u32 stored_pos = 0;
     TRAVEL(s,stored_pos);
     u8 target = s_get_u8(s) & ~SRL_HDR_TRACK_FLAG;
-    if (!IS_STRING(target)) {
-        /* Older Ruby writers used COPY for equal arrays and hashes. */
+    VALUE object;
+    if (IS_STRING(target)) {
+        object = sereal_to_rb_object(s);
+    } else {
         int container = IS_ARRAYREF(target) || IS_HASHREF(target)
                      || target == SRL_HDR_ARRAY || target == SRL_HDR_HASH;
         if (s->paranoid || !container)
             s_raise(s,rb_eTypeError,"invalid COPY target tag %u",target);
+        s->copy_depth++;
+        object = sereal_to_rb_object(s);
+        s->copy_depth--;
     }
-    VALUE object = sereal_to_rb_object(s);
     BACK(s,stored_pos);
     return object;
 }
@@ -493,6 +504,14 @@ VALUE sereal_to_rb_object(sereal_t *s) {
 
         pos = s->pos;
         s->track_pos = tracked ? pos : 0;
+
+        if (unlikely(s->copy_depth)) {
+            u64 limit = (u64) s->size * COPY_VALUES_RATIO;
+            if (limit < COPY_VALUES_MIN)
+                limit = COPY_VALUES_MIN;
+            if (++s->copy_values > limit)
+                s_raise(s,rb_eArgError,"COPY expands to more than %" PRIu64 " values",limit);
+        }
 
         VALUE decoded = (*READERS[t])(s,t);
 
@@ -685,6 +704,8 @@ static VALUE s_decode(VALUE v_args) {
 again: 
     s->pos = 0;
     s_reset_tracker(s);
+    s->copy_depth = 0;
+    s->copy_values = 0;
 
     if (stream) {
         s->flags |= __STREAM;

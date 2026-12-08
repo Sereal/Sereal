@@ -135,6 +135,43 @@ class TestSereal < Test::Unit::TestCase
     end
   end
 
+  def copy_varint(n)
+    o = ''.b
+    while n >= 0x80
+      o << ((n & 0x7f) | 0x80).chr
+      n >>= 7
+    end
+    o << n.chr
+  end
+
+  # level k is [COPY of level k-1, COPY of level k-1]
+  def nested_container_copy(levels)
+    head = "\x28\x2b".b + copy_varint(levels + 1)
+    pos = head.bytesize + 1
+    body = "\x42\x01\x01".b
+    prev = pos
+    pos += 3
+    levels.times do
+      level = "\x42\x2f".b + copy_varint(prev) + "\x2f".b + copy_varint(prev)
+      body << level
+      prev = pos
+      pos += level.bytesize
+    end
+    "=\xF3rl\x07\x00".b + head + body
+  end
+
+  def test_nested_legacy_container_copy_is_bounded
+    # small nesting, as older writers produced, still decodes
+    two = [[1, 1], [1, 1]]
+    assert_equal([[two, two], [two, two]], Sereal.decode(nested_container_copy(3)).last)
+    # each level doubles the output; the decoder stops instead of expanding
+    started = Time.now
+    assert_raise_message(/COPY expands to more than \d+ values/) do
+      Sereal.decode(nested_container_copy(40))
+    end
+    assert_operator(Time.now - started, :<, 5)
+  end
+
   def test_copy_of_integer
     packet = "=srl\x02\x00".b + [0x42, 1, 0x2f, 2].pack('C*')
     assert_raise_message(/invalid COPY target/) { Sereal.decode(packet) }

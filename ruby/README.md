@@ -187,7 +187,10 @@ a.equal?(c)   # true
 With `paranoid: true`, the decoder accepts COPY only when it points
 directly to SHORT_BINARY, BINARY or STR_UTF8. This rule applies to every
 wire version. By default the decoder also accepts COPY of arrays and
-hashes for compatibility with older Ruby writers.
+hashes for compatibility with older Ruby writers. Such a COPY can name a
+container that itself holds COPYs, so the decoder stops with an error
+once these COPYs have produced more than a million values, or 16 per
+byte of a larger document.
 
 DEBUG
 :   enable debug output
