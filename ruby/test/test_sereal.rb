@@ -345,10 +345,8 @@ class TestSereal < Test::Unit::TestCase
   }
 
   def test_perl_regexp_modifiers_keep_their_meaning
-    # Perl blesses a regexp into Regexp; Ruby wraps it in SerealPerlObject.
-    perl = PERL_REGEXPS.transform_values do |packet|
-      Sereal.decode(packet).value rescue $!
-    end
+    # Perl blesses every regexp into Regexp, which decodes to a plain Regexp.
+    perl = PERL_REGEXPS.transform_values { |packet| Sereal.decode(packet) rescue $! }
     # Perl m: ^ and $ at line breaks, as Ruby always does.
     assert_equal(/^a$/, perl['m'])
     assert_match(perl['m'], "x\na\ny")
@@ -362,6 +360,14 @@ class TestSereal < Test::Unit::TestCase
       assert_kind_of(TypeError, perl[modifier], modifier)
       assert_match(/has no Ruby equivalent/, perl[modifier].message)
     end
+  end
+
+  def test_other_perl_classes_keep_their_wrapper
+    # OBJECT "Regexx" REFN REGEXP "a" "": only the class Regexp is dropped.
+    packet = ['3df3726c03002c665265676578782831616160'].pack('H*')
+    value = Sereal.decode(packet)
+    assert_kind_of(SerealPerlObject, value)
+    assert_equal(/a/, value.value)
   end
 
   def test_regexp_modifiers_written_for_perl

@@ -501,6 +501,11 @@ static VALUE s_read_perl_object(sereal_t *s, u8 tag) {
 
     VALUE object = sereal_to_rb_object(s);
 
+    /* Perl blesses every regexp into Regexp; a Ruby Regexp says as much */
+    if (RSTRING_LEN(s_klass) == 6 && !memcmp(RSTRING_PTR(s_klass),"Regexp",6)
+        && rb_obj_is_kind_of(object,rb_cRegexp))
+        return object;
+
     VALUE pobj =  rb_class_new_instance(0,NULL,SerealPerlObject);
     rb_ivar_set(pobj,ID_CLASS,s_klass);
     rb_ivar_set(pobj,ID_VALUE,object);

@@ -47,8 +47,10 @@ The decoder rounds `FLOAT_128` to a Ruby `Float`, treats `WEAKEN` as an
 ordinary reference, and rejects v7 native `LONG_DOUBLE`. Cycles through
 Perl scalar references or blessed scalar values can fail to decode.
 
-Regexp modifiers keep their Perl meaning. Perl `s` becomes Ruby `m`, and
-Ruby `m` is written as Perl `s`. Ruby's `^` and `$` always match at line
+Perl blesses every regexp into `Regexp`, so the decoder returns a Perl
+regexp as a plain Ruby `Regexp`, not a `SerealPerlObject`. Regexp
+modifiers keep their Perl meaning. Perl `s` becomes Ruby `m`, and Ruby
+`m` is written as Perl `s`. Ruby's `^` and `$` always match at line
 breaks, as Perl's do under `m`, so Ruby writes `m` on every regexp and
 needs nothing for it when reading. A Perl regexp without `m` still
 matches at line breaks in Ruby. Perl `u` needs no flag. The decoder
