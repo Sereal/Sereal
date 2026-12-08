@@ -17,6 +17,7 @@ from the the Encoder and Decoder changelogs:
 ****************************************************************
 
 7.011
+    * Decoder: reject Snappy bodies that end inside a copy offset.
     * The Decoder rejects a COPY of anything but a string, closing a way
       for small documents to decode into enormous structures.
     * Accept either separator in checksum policy names. Speed up reference-
