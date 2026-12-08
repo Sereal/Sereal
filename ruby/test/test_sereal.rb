@@ -332,6 +332,44 @@ class TestSereal < Test::Unit::TestCase
       assert_equal recode(x),x
     end
   end
+
+  # Perl writes these modifiers; each must keep its Perl meaning in Ruby.
+  PERL_REGEXPS = {
+    'a'    => ['3df3726c03002c665265676578702831625c776161'].pack('H*'),
+    'm'    => ['3df3726c03002c665265676578702831635e6124616d'].pack('H*'),
+    'msix' => ['3df3726c03002c6652656765787028316161646d736978'].pack('H*'),
+    'n'    => ['3df3726c03002c66526567657870283163286129616e'].pack('H*'),
+    's'    => ['3df3726c03002c66526567657870283163612e626173'].pack('H*'),
+    'u'    => ['3df3726c03002c6652656765787028312703e298ba6175'].pack('H*'),
+    'xx'   => ['3df3726c03002c665265676578702831655b6120625d627878'].pack('H*'),
+  }
+
+  def test_perl_regexp_modifiers_keep_their_meaning
+    # Perl blesses a regexp into Regexp; Ruby wraps it in SerealPerlObject.
+    perl = PERL_REGEXPS.transform_values do |packet|
+      Sereal.decode(packet).value rescue $!
+    end
+    # Perl m: ^ and $ at line breaks, as Ruby always does.
+    assert_equal(/^a$/, perl['m'])
+    assert_match(perl['m'], "x\na\ny")
+    # Perl s: dot matches newline, Ruby's MULTILINE.
+    assert_equal(/a.b/m, perl['s'])
+    assert_match(perl['s'], "a\nb")
+    assert_equal(/a/mix, perl['msix'])
+    assert_equal(Regexp.new("\u263a"), perl['u'])
+    # Modifiers Ruby cannot express are refused, not dropped.
+    %w[a n xx].each do |modifier|
+      assert_kind_of(TypeError, perl[modifier], modifier)
+      assert_match(/has no Ruby equivalent/, perl[modifier].message)
+    end
+  end
+
+  def test_regexp_modifiers_written_for_perl
+    # Ruby's anchors always match at line breaks (Perl m); MULTILINE is s.
+    packet = Sereal.encode(/a.b/mix)
+    assert(packet.end_with?("msix"), packet.inspect)
+    assert(Sereal.encode(/a/).end_with?("\x61\x61m".b), Sereal.encode(/a/).inspect)
+  end
   def test_utf
     a = "§§§§".encode("UTF-8")
     assert_equal recode(a),a

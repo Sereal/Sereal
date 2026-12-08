@@ -240,15 +240,30 @@ static VALUE s_read_regexp(sereal_t *s, u8 tag) {
     VALUE pattern = s_read_next_rb_string_bang(s);
     VALUE modifiers = s_read_next_rb_string_bang(s);
 
+    /* Perl's s (dot matches newline) is Ruby's MULTILINE. Perl's m makes
+     * ^ and $ match at line breaks, which Ruby always does, and Ruby
+     * patterns are already Unicode, so m and u need no flag. The other
+     * modifiers change what a pattern matches and Ruby has no equivalent,
+     * so refuse them rather than match differently. */
     u32 flags = 0;
-    if (strchr(RSTRING_PTR(modifiers),'i'))
-        flags |= IGNORECASE;
-
-    if (strchr(RSTRING_PTR(modifiers),'m'))
-        flags |= MULTILINE;
-
-    if (strchr(RSTRING_PTR(modifiers),'x'))
-        flags |= EXTENDED;
+    const char *m = RSTRING_PTR(modifiers);
+    long len = RSTRING_LEN(modifiers);
+    for (long i = 0; i < len; i++) {
+        switch (m[i]) {
+        case 'i': flags |= IGNORECASE; break;
+        case 's': flags |= MULTILINE; break;
+        case 'x':
+            if (i + 1 < len && m[i + 1] == 'x')
+                s_raise(s,rb_eTypeError,"Perl regexp modifier xx has no Ruby equivalent");
+            flags |= EXTENDED;
+            break;
+        case 'm': case 'u': break;
+        default:
+            if (m[i] >= 0x20 && m[i] < 0x7f)
+                s_raise(s,rb_eTypeError,"Perl regexp modifier %c has no Ruby equivalent",m[i]);
+            s_raise(s,rb_eTypeError,"invalid regexp modifier byte 0x%02x",(u8) m[i]);
+        }
+    }
 
 #ifdef RUBINIUS
     return rb_reg_new(RSTRING_PTR(pattern),RSTRING_LEN(pattern),flags);
