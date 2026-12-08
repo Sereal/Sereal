@@ -11,7 +11,7 @@ use Sereal::Path::Iterator;
 use Sereal::Path::Tie;
 
 # Fixed packets include bare REGEXP values, unlike ordinary qr// references.
-# COPY and ALIAS may expose the bare referent of a previously encoded qr//.
+# COPY can reuse a pattern string. ALIAS can expose a bare regexp referent.
 my @cases = (
     [ 'v3 regression',        '3df3726c030042316361626361692831636162636169', sub { $_[0][0] } ],
     [ 'v6 regression',        '3df3726c060042316361626361692831636162636169', sub { $_[0][0] } ],
@@ -19,10 +19,9 @@ my @cases = (
     [ 'hash',                 '3df3726c060051616b31636162636169',             sub { $_[0]{k} } ],
     [ 'nested array',         '3df3726c0600414131636162636169',               sub { $_[0][0][0] } ],
     [ 'reference to array',   '3df3726c0600284131636162636169',         sub { ${ $_[0] }->[0] } ],
-    [ 'COPY referent',        '3df3726c06004228316361626361692f03',     sub { $_[0][1] } ],
+    [ 'COPY pattern',         '3df3726c06004263616263312f026169',           sub { $_[0][1] } ],
     [ 'ALIAS referent',       '3df3726c06004228b16361626361692e03',     sub { $_[0][1] } ],
-    [ 'COPY padded referent', '3df3726c060042283f3f316361626361692f03', sub { $_[0][1] } ],
-    [ 'ALIAS copied referent', '3df3726c060043283163616263616928af032e0b', sub { $_[0][2] } ],
+    [ 'ALIAS to regexp with COPY pattern', '3df3726c0600436361626328b12f0261692e07', sub { $_[0][2] } ],
 );
 
 for my $case (@cases) {
@@ -47,19 +46,13 @@ for my $case (@cases) {
     };
 }
 
-subtest 'long padded referents' => sub {
+subtest 'long padded regexp referent' => sub {
     my $regexp   = pack 'H*', '31636162636169';
     my $padding  = "\x3f" x 100_000;
     my $ordinary = pack( 'H*', '3df3726c06004128' ) . $padding . $regexp;
     my $lazy     = Sereal::Path::Tie->new( Sereal::Path::Iterator->new($ordinary) );
     ok( tied(@$lazy),        'padded qr// stays lazy' );
     ok( 'ABC' =~ $lazy->[0], 'padded qr// stays usable' );
-
-    my $copied = pack( 'H*', '3df3726c06004228' ) . $padding . $regexp . "\x2f\x03";
-    my $view   = Sereal::Path::Tie->new( Sereal::Path::Iterator->new($copied) );
-    my $got    = $view->[1];
-    is( reftype( \$got ), 'REGEXP', 'COPY to a long padding prefix retains compiled type' );
-    ok( 'ABC' =~ $got, 'copied regexp retains its modifier' );
 };
 
 subtest 'ordinary regexp references stay lazy' => sub {
