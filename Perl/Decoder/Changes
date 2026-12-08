@@ -10,7 +10,7 @@ Revision history for Perl extension Sereal-Decoder
 * require a version 7 Decoder.                                 *
 ****************************************************************
 
-Unreleased
+7.011
     * Compare bundled Snappy literal lengths as unsigned values so large
       lengths are checked against the available input correctly (PR #100).
     * Use the configured archiver for bundled Zstd, including configure-time

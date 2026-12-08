@@ -10,7 +10,7 @@ Revision history for Perl extension Sereal-Encoder
 * require a version 7 Decoder.                                 *
 ****************************************************************
 
-Unreleased
+7.011
     * Use the configured archiver for bundled Zstd, including configure-time
       AR settings and recursive make command-line overrides (PR #288).
     * Preserve shared build overrides during nested MakeMaker
