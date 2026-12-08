@@ -826,6 +826,10 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
         case SRL_PROTOCOL_ENCODING_RAW:
         case SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL:
             break;
+        case SRL_PROTOCOL_ENCODING_SNAPPY:
+            // its body runs to the end of the document, which only version 1 allowed
+            if (version == 1)
+                break;
         default:
             DOCUMENT_ERROR(@"Sereal document type %u is not supported for protocol version %u",
                            type >> SRL_PROTOCOL_VERSION_BITS, version);
@@ -848,9 +852,12 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
     char *body = bytes;
     ssize_t bodyStart = headerLength;
     ssize_t bodyEnd = end;
-    if (type == SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL) {
-        ssize_t blen = (ssize_t)read_varint(&hdr);
-        CHECK_REMAINING((&hdr), blen);
+    if (type == SRL_PROTOCOL_ENCODING_SNAPPY || type == SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL) {
+        ssize_t blen = end - index - 1;
+        if (type == SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL) {
+            blen = (ssize_t)read_varint(&hdr);
+            CHECK_REMAINING((&hdr), blen);
+        }
         if (!blen || blen > UINT32_MAX)
             DOCUMENT_ERROR(@"Can't read the length for the compressed buffer");
         uint32_t ulen = 0;

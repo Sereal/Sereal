@@ -212,7 +212,12 @@ static char encoded_test[] = {
 
 - (void)testPerlSnappyFixtures
 {
+    [self assertFixture:@"snappy_v1" version:1];
     [self assertFixture:@"snappy_incr_v1" version:1];
+    // non-incremental Snappy, document type 1, ended with protocol version 1
+    NSMutableData *v2 = [fixture(@"snappy_v1") mutableCopy];
+    ((unsigned char *)v2.mutableBytes)[4] = 0x12;
+    [self assertRejects:v2.bytes length:v2.length what:@"non-incremental Snappy in version 2"];
     for (int v = 2; v <= 7; v++)
         [self assertFixture:[NSString stringWithFormat:@"snappy_v%d", v] version:v];
 }
