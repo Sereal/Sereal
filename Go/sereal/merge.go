@@ -355,22 +355,31 @@ func (m *Merger) buildTrackTable(doc *mergerDoc) error {
 		switch {
 		case tag < typeVARINT,
 			tag == typePAD, tag == typeREFN, tag == typeWEAKEN,
-			tag == typeUNDEF, tag == typeCANONICAL_UNDEF,
+			tag == typeUNDEF, tag == typeCANONICAL_UNDEF && doc.version >= 3,
 			tag == typeTRUE, tag == typeFALSE,
 			tag == typeREGEXP, tag == typeOBJECT, tag == typeOBJECT_FREEZE:
 			idx++
 
-		case (tag == typeNO || tag == typeYES) && m.version >= 7 && doc.version >= 5:
+		case (tag == typeNO || tag == typeYES) && doc.version >= 5:
 			idx++
 
 		case tag == typeEXTEND:
+			if doc.version < 6 {
+				return ErrCorrupt{errExtendVersion}
+			}
 			ln, err := extendSize(buf[idx:])
 			if err != nil {
 				return err
 			}
+			if m.version < 6 {
+				return ErrVStringVersion
+			}
 			idx += ln
 
 		case tag == typeVARINT, tag == typeZIGZAG, tag == typeNEG_VARINT:
+			if tag == typeNEG_VARINT && doc.version < 6 {
+				return ErrCorrupt{errNegVarintVersion}
+			}
 			_, sz, err := varintdecode(buf[idx+1:])
 			if err != nil {
 				return err
@@ -383,7 +392,10 @@ func (m *Merger) buildTrackTable(doc *mergerDoc) error {
 		case tag == typeDOUBLE:
 			idx += 9 // 8 bytes + tag
 
-		case tag == typeFLOAT128 && m.version >= 7 && doc.version >= 5:
+		case tag == typeFLOAT128 && doc.version >= 5:
+			if m.version < 5 {
+				return ErrFloat128Version
+			}
 			idx += 17
 
 		case tag == typeLONG_DOUBLE:
@@ -515,12 +527,12 @@ LOOP:
 		//fmt.Println("------")
 
 		switch {
-		case tag < typeVARINT, tag == typeUNDEF, tag == typeCANONICAL_UNDEF, tag == typeTRUE, tag == typeFALSE, tag == typeSHORT_BINARY_0:
+		case tag < typeVARINT, tag == typeUNDEF, tag == typeTRUE, tag == typeFALSE, tag == typeSHORT_BINARY_0:
 			mbuf = append(mbuf, dbuf[didx])
 			didx++
 
-		case tag == typeNO, tag == typeYES:
-			mbuf = append(mbuf, dbuf[didx])
+		case tag == typeNO, tag == typeYES, tag == typeCANONICAL_UNDEF:
+			mbuf = append(mbuf, tagForVersion(tag, m.version)|(dbuf[didx]&trackFlag))
 			didx++
 
 		case tag == typePAD, tag == typeREFN, tag == typeWEAKEN:
@@ -530,7 +542,23 @@ LOOP:
 			mbuf = append(mbuf, dbuf[didx])
 			didx++
 
-		case tag == typeVARINT, tag == typeZIGZAG, tag == typeNEG_VARINT:
+		case tag == typeNEG_VARINT:
+			magnitude, sz := binary.Uvarint(dbuf[didx+1:])
+			if sz <= 0 {
+				return ErrCorrupt{errBadVarint}
+			}
+			if magnitude == 0 || magnitude > 1<<63 {
+				return ErrCorrupt{errBadNegVarint}
+			}
+			if m.version < 6 {
+				mbuf = append(mbuf, typeZIGZAG|(dbuf[didx]&trackFlag))
+				mbuf = binary.AppendUvarint(mbuf, 2*magnitude-1)
+			} else {
+				mbuf = append(mbuf, dbuf[didx:didx+sz+1]...)
+			}
+			didx += sz + 1
+
+		case tag == typeVARINT, tag == typeZIGZAG:
 			_, sz, err := varintdecode(dbuf[didx+1:])
 			if err != nil {
 				return err

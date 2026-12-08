@@ -309,8 +309,12 @@ public class MalformedInputTest {
     assertRejected("3df3726c03002f00");
     assertRejected("3df3726c03002f01");
     assertRejected("3df3726c0300422f0401");
-    // COPY of the enclosing ARRAYREF_1 (TokenDecoder leaves following COPYs to its caller)
-    assertThrows(SerealException.class, () -> decode(hex("3df3726c0300412f01")));
+  }
+
+  @Test
+  public void copyRequiresString() {
+    assertRejected("3df3726c030042072f02");
+    assertRejected("3df3726c0300412f01");
   }
 
   @Test

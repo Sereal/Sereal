@@ -40,7 +40,7 @@ func BenchmarkMerger(b *testing.B) {
 }
 
 func TestMergerSizesV6Tags(t *testing.T) {
-	m := NewMergerV3()
+	m := NewMergerV7()
 	for _, doc := range []string{"3df3726c06003e260676312e322e33", "3df3726c06003ce807"} {
 		if _, err := m.Append(mustHex(t, doc)); err != nil {
 			t.Fatalf("Append(%s) error: %v", doc, err)
@@ -56,6 +56,24 @@ func TestMergerSizesV6Tags(t *testing.T) {
 	negVarint := bytes.Index(b, mustHex(t, "3ce807"))
 	if vstring < 0 || negVarint < vstring {
 		t.Errorf("merged document %x lacks the v-string followed by NEG_VARINT", b)
+	}
+}
+
+func TestMergeV6IntoV3(t *testing.T) {
+	m := NewMergerV3()
+	if _, err := m.Append(mustHex(t, "3df3726c06003e260676312e322e33")); err != ErrVStringVersion {
+		t.Fatalf("Append v-string: got %v, want ErrVStringVersion", err)
+	}
+	if _, err := m.Append(mustHex(t, "3df3726c06003ce807")); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := m.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int
+	if err := Unmarshal(doc, &got); err != nil || len(got) != 1 || got[0] != -1000 {
+		t.Fatalf("Unmarshal: got %v, %v, want [-1000]", got, err)
 	}
 }
 

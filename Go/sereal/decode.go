@@ -123,7 +123,8 @@ type Decoder struct {
 	// disables the limit
 	MaxUncompressedSize int
 
-	docVersion byte // protocol version of the document being decoded
+	remainingItems int  // aggregate entries the current header or body can still contain
+	docVersion     byte // protocol version of the document being decoded
 }
 
 // DefaultMaxUncompressedSize is the default limit on the size of a
@@ -309,6 +310,7 @@ func (d *Decoder) UnmarshalHeaderBody(b []byte, vheader interface{}, vbody inter
 		// header offsets are relative to the suffix flags byte
 		suffix := b[header.suffixStart:headerEnd]
 		d.minOffset = 1
+		d.remainingItems = len(suffix) - 1
 
 		header.suffixFlags = suffix[0]
 		if header.suffixFlags&1 == 1 {
@@ -359,6 +361,7 @@ func (d *Decoder) UnmarshalHeaderBody(b []byte, vheader interface{}, vbody inter
 			return ErrBodyPointer
 		}
 
+		d.remainingItems = bodyEnd - bodyStart
 		if header.version == 1 {
 			d.minOffset = bodyStart
 			if ptr, ok := vbody.(*interface{}); ok && *ptr == nil {
@@ -567,14 +570,14 @@ func (d *Decoder) decodeValue(by []byte, idx int, ptr *interface{}) (int, error)
 	case tag == typeFALSE:
 		*ptr = false
 
-	case tag == typeYES:
+	case tag == typeYES && d.docVersion >= 5:
 		if d.PerlCompat {
 			*ptr = &PerlYes{}
 		} else {
 			*ptr = true
 		}
 
-	case tag == typeNO:
+	case tag == typeNO && d.docVersion >= 5:
 		if d.PerlCompat {
 			*ptr = &PerlNo{}
 		} else {
@@ -643,7 +646,7 @@ func (d *Decoder) decodeValue(by []byte, idx int, ptr *interface{}) (int, error)
 			return 0, err
 		}
 
-	case tag == typeUNDEF, tag == typeCANONICAL_UNDEF:
+	case tag == typeUNDEF, tag == typeCANONICAL_UNDEF && d.docVersion >= 3:
 		if d.PerlCompat && tag == typeCANONICAL_UNDEF {
 			*ptr = perlCanonicalUndef
 		} else if d.PerlCompat {
@@ -893,6 +896,9 @@ func (d *Decoder) decodeFloat(by []byte, idx int) (float32, int, error) {
 }
 
 func (d *Decoder) decodeFloat128(by []byte, idx int) (*Float128, int, error) {
+	if d.docVersion < 5 {
+		return nil, 0, ErrFloat128Version
+	}
 	if idx+15 >= len(by) {
 		return nil, 0, ErrTruncated
 	}
@@ -911,12 +917,23 @@ func (d *Decoder) decodeDouble(by []byte, idx int) (float64, int, error) {
 	return math.Float64frombits(bits), idx + 8, nil
 }
 
+// Each array element, hash key and hash value has its own tag byte. Charge
+// the whole count before allocation so nested containers cannot each claim
+// the same remaining bytes.
+func (d *Decoder) reserveItems(count, itemsPerEntry, bytesLeft int) bool {
+	if count > min(bytesLeft, d.remainingItems)/itemsPerEntry {
+		return false
+	}
+	d.remainingItems -= count * itemsPerEntry
+	return true
+}
+
 func (d *Decoder) decodeHash(by []byte, idx int, ln int, ptr *interface{}, isRef bool) (int, error) {
 	if ln < 0 || ln > math.MaxInt32 {
 		return 0, ErrCorrupt{errBadHashSize}
 	}
 
-	if idx+2*ln > len(by) {
+	if !d.reserveItems(ln, 2, len(by)-idx) {
 		return 0, ErrTruncated
 	}
 
@@ -953,7 +970,7 @@ func (d *Decoder) decodeArray(by []byte, idx int, ln int, ptr *interface{}, isRe
 		return 0, ErrCorrupt{errBadSliceSize}
 	}
 
-	if idx+ln > len(by) {
+	if !d.reserveItems(ln, 1, len(by)-idx) {
 		return 0, ErrTruncated
 	}
 
@@ -1204,7 +1221,7 @@ func (d *Decoder) decodeValueViaReflection(by []byte, idx int, ptr reflect.Value
 	case tag == typeTRUE, tag == typeFALSE:
 		ptr.SetBool(tag == typeTRUE)
 
-	case tag == typeNO, tag == typeYES:
+	case (tag == typeNO || tag == typeYES) && d.docVersion >= 5:
 		if d.PerlCompat {
 			if tag == typeYES {
 				ptr.Set(reflect.ValueOf(&PerlYes{}))
@@ -1268,7 +1285,7 @@ func (d *Decoder) decodeValueViaReflection(by []byte, idx int, ptr reflect.Value
 	case tag >= typeARRAYREF_0 && tag < typeARRAYREF_0+16:
 		idx, err = d.decodeArrayViaReflection(by, idx, int(tag&0x0f), ptr)
 
-	case tag == typeUNDEF, tag == typeCANONICAL_UNDEF:
+	case tag == typeUNDEF, tag == typeCANONICAL_UNDEF && d.docVersion >= 3:
 		d.setUndef(ptr, tag == typeCANONICAL_UNDEF)
 
 	case tag == typeCOPY:
@@ -1336,7 +1353,7 @@ func (d *Decoder) decodeArrayViaReflection(by []byte, idx int, ln int, ptr refle
 		return 0, ErrCorrupt{errBadSliceSize}
 	}
 
-	if idx+ln > len(by) {
+	if !d.reserveItems(ln, 1, len(by)-idx) {
 		return 0, ErrTruncated
 	}
 
@@ -1378,8 +1395,15 @@ func (d *Decoder) decodeHashViaReflection(by []byte, idx int, ln int, ptr reflec
 		return 0, ErrCorrupt{errBadHashSize}
 	}
 
-	if idx+2*ln > len(by) {
+	if !d.reserveItems(ln, 2, len(by)-idx) {
 		return 0, ErrTruncated
+	}
+
+	for ptr.Kind() == reflect.Ptr {
+		if ptr.IsNil() {
+			ptr.Set(reflect.New(ptr.Type().Elem()))
+		}
+		ptr = ptr.Elem()
 	}
 
 	switch ptr.Kind() {
@@ -1416,13 +1440,6 @@ func (d *Decoder) decodeHashViaReflection(by []byte, idx int, ln int, ptr reflec
 			}
 		}
 
-	case reflect.Ptr:
-		if ptr.IsNil() {
-			n := reflect.New(ptr.Type().Elem())
-			ptr.Set(n)
-		}
-
-		return d.decodeHashViaReflection(by, idx, ln, ptr.Elem())
 	case reflect.Struct:
 		tags := d.tcache.Get(ptr)
 		var err error

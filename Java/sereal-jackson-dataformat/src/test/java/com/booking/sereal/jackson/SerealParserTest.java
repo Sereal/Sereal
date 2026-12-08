@@ -35,6 +35,23 @@ public class SerealParserTest {
   private static final SerealFactory FACTORY = new SerealFactory();
 
   @Test
+  public void parseFrozenObjectsAsArgumentArrays() throws IOException {
+    byte[] packet = hex("3df3726c0700423265506f696e74282b0201023303282b0103");
+    try (JsonParser parser = FACTORY.createParser(packet)) {
+      assertEquals(JsonToken.START_ARRAY, parser.nextToken());
+      assertEquals(JsonToken.START_ARRAY, parser.nextToken());
+      assertEquals(1, parser.nextIntValue(-1));
+      assertEquals(2, parser.nextIntValue(-1));
+      assertEquals(JsonToken.END_ARRAY, parser.nextToken());
+      assertEquals(JsonToken.START_ARRAY, parser.nextToken());
+      assertEquals(3, parser.nextIntValue(-1));
+      assertEquals(JsonToken.END_ARRAY, parser.nextToken());
+      assertEquals(JsonToken.END_ARRAY, parser.nextToken());
+      assertNull(parser.nextToken());
+    }
+  }
+
+  @Test
   public void parseInt() throws SerealException, IOException {
     SerealParser parser = setupParser(encoder -> encoder.appendLong(1777));
 

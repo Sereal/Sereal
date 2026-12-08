@@ -59,6 +59,12 @@ holds the 16 wire bytes of a binary128 value. Pass little-endian bytes when
 writing v7. Go rejects native `LONG_DOUBLE` values. A zero-value `Encoder{}`
 writes version 3.
 
+When writing v1 through v6 for a Perl reader, set `enc.PerlCompat = true`
+and use maps with string keys. This makes the encoder wrap arrays and hashes
+in references. With the default settings, these versions can write bare
+arrays or hashes, which the Perl decoder rejects. The v7 encoder writes
+aggregate references and requires string keys with either setting.
+
 `NewMergerV7()` accepts v7 input and writes v7 output. When it merges older
 documents, their floats must already use little-endian byte order and their
 arrays and hashes must already be encoded as references.
@@ -131,7 +137,8 @@ Differences from the perl implementation:
   `ErrChecksummedDocument`.
 - `require` is not accepted as an alias of `require_key`; use
   `ChecksumRequireKey`.
-- the encoder never writes the v5 `YES`/`NO` tags or legacy snappy at
-  version 6; the decoder reads them.
+- Go booleans use `TRUE` and `FALSE`. The encoder writes `PerlYes` and
+  `PerlNo` as `YES` and `NO` from v5 onward and as `TRUE` and `FALSE` in
+  earlier versions. Encoding a `Float128` requires v5 or later.
 - v-strings decode to `*sereal.PerlVString`, which keeps the original
   spelling; perl reconstructs the string value from it.

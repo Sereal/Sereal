@@ -15,7 +15,9 @@ import (
 
 // An Encoder encodes Go data structures into Sereal byte streams
 type Encoder struct {
-	PerlCompat           bool       // try to mimic Perl's structure as much as possible
+	// Enable PerlCompat for v1 through v6 output intended for Perl. It
+	// wraps arrays and hashes in references. Use maps with string keys.
+	PerlCompat           bool
 	Compression          compressor // optionally compress the main payload of the document using SnappyCompressor or ZlibCompressor
 	CompressionThreshold int        // threshold in bytes above which compression is attempted: 1024 bytes by default
 	DisableDedup         bool       // should we disable deduping of class names and hash keys
@@ -353,18 +355,21 @@ func (e *Encoder) encode(b []byte, v interface{}, isKeyOrClass bool, isRefNext b
 
 	case PerlUndef:
 		if value.canonical {
-			b = append(b, typeCANONICAL_UNDEF)
+			b = append(b, tagForVersion(typeCANONICAL_UNDEF, e.version))
 		} else {
 			b = append(b, typeUNDEF)
 		}
 
 	case PerlNo:
-		b = append(b, typeNO)
+		b = append(b, tagForVersion(typeNO, e.version))
 
 	case PerlYes:
-		b = append(b, typeYES)
+		b = append(b, tagForVersion(typeYES, e.version))
 
 	case Float128:
+		if e.version < 5 {
+			return nil, ErrFloat128Version
+		}
 		b = append(b, typeFLOAT128)
 		b = append(b, value.Bytes[:]...)
 
