@@ -250,7 +250,8 @@ rejects("510102", /hash key/, "integer hash key rejected");
     var re = decode("3163612e636173");
     ok(re instanceof vm.runInContext("RegExp", ctx) && re.dotAll && re.source === "a.c", "REGEXP with the s modifier");
 })();
-rejects("3163612e636175", /modifiers 'u'/, "REGEXP charset modifier rejected");
+ok(decode("3163612e636175").source === "a.c", "REGEXP charset modifier u keeps ASCII rules");
+rejects("31636120626178", /modifiers 'x'/, "REGEXP x modifier has no JavaScript equivalent");
 rejects("3163612e636167", /modifiers 'g'/, "REGEXP JavaScript-only flag rejected");
 rejects("3163612e63627878", /modifiers 'xx'/, "REGEXP x modifier rejected");
 rejects("5141616101", /hash key/, "array hash key rejected");
@@ -348,5 +349,12 @@ var perlRe = perlDoc("3df3726c03002c665265676578702831635e6124616d");  // qr/^a$
 ok(Object.prototype.toString.call(perlRe) === "[object RegExp]" && perlRe.multiline && perlRe.source === "^a$", "Perl qr// decodes to a RegExp");
 var otherClass = perlDoc("3df3726c03002c665265676578782831616160");   // bless qr/a/, "Regexx"
 ok(otherClass instanceof Sereal.PerlObject && otherClass.name === "Regexx", "other classes keep PerlObject");
+// Perl modifiers JavaScript has no flag for: u is accepted with ASCII rules,
+// x has no equivalent and is refused.
+var unicodeRe = perlDoc("3df3726c03002c6652656765787028312703e298ba6175");   // qr/\x{263a}/u
+ok(Object.prototype.toString.call(unicodeRe) === "[object RegExp]" && unicodeRe.source === "\u263a" && unicodeRe.flags === "",
+    "Perl u is accepted");
+rejectsWith(function () { perlDoc("3df3726c03002c665265676578702831636120626178"); },
+    /unsupported regular expression modifiers 'x'/, "Perl x is refused");
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");

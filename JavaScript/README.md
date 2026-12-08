@@ -55,12 +55,15 @@ regular expression patterns use JavaScript strings in both modes.
 the Perl v-string spelling and its string value. Perl objects decode to
 data wrappers. When writing a decoded scalar `Alias`, the encoder writes
 its value because JavaScript has no equivalent to a Perl variable alias.
-The decoder rejects native `LONG_DOUBLE` values and opaque
-`LONG_DOUBLE` declarations. Floats use little-endian byte order in every
-version. This excludes v1 to v6 documents from big-endian producers.
-Perl regular expressions become `RegExp` objects with the `i`, `m` and
-`s` flags. The decoder rejects other modifiers. Perl-only pattern syntax
-may match differently.
+The decoder rejects native `LONG_DOUBLE` values and opaque `LONG_DOUBLE`
+declarations. Floats use little-endian byte order in every version. This
+excludes v1 to v6 documents from big-endian producers. Perl regular
+expressions become plain `RegExp` objects, with Perl's `i`, `m` and `s`
+as the same flags. JavaScript's `\w`, `\d` and `\s` are always ASCII, as
+under Perl's `a`, so a pattern marked `u` or `l` keeps ASCII rules.
+Perl's `d`, `p` and `n` are ignored. JavaScript has nothing like `x` or
+`xx`, so the decoder rejects them. Perl-only pattern syntax may match
+differently.
 
 ## Keyed checksums
 

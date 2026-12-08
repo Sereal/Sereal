@@ -1112,11 +1112,16 @@ var Sereal;
             else {
                 throw new Sereal.SerealException("Expecting SHORT_BINARY for modifiers of regexp, got: " + tag);
             }
-            // i, m and s mean the same in Perl and JavaScript; any other Perl modifier
-            // (x, n, p, charset modes) or a JavaScript-only flag would change the match
-            if (!/^[ims]*$/.test(flags) || /(.).*\1/.test(flags))
+            // i, m and s mean the same in Perl and JavaScript. JavaScript's \w,
+            // \d and \s are always ASCII, which is Perl's a; a pattern marked u
+            // or l keeps those ASCII rules. d, p and n do not change what
+            // matches. JavaScript has nothing like x or xx, so they are refused.
+            if (!/^[imspadlun]*$/.test(flags))
                 throw new Sereal.SerealException("unsupported regular expression modifiers '" + flags + "'");
-            return new RegExp(regex, flags);
+            var jsFlags = "";
+            "ims".split("").forEach(function (f) { if (flags.indexOf(f) >= 0)
+                jsFlags += f; });
+            return new RegExp(regex, jsFlags);
         };
         Decoder.prototype.read_object = function () {
             var position = this.reader.pos + this.offsetBase + 1;
