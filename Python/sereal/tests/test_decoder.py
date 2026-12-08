@@ -250,6 +250,62 @@ class TestDecoderCompatibility(unittest.TestCase):
         self.assertEqual(SrlDecoder().decode(_wrap_packet(4, 0, body)),
                          ['Foo', {'class': 'Foo', 'object': 1}, {'class': 'Foo', 'object': 2}])
 
+    def test_perl_regexp_decodes_to_a_pattern(self):
+        # Perl blesses every regexp into Regexp; the pattern says as much.
+        value = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578702831635e6124616d'))
+        self.assertIsInstance(value, re.Pattern)
+        self.assertEqual(value.pattern, '^a$')
+        self.assertTrue(value.flags & re.MULTILINE)
+        other = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578782831616160'))
+        self.assertEqual(other['class'], 'Regexx')
+
+    def test_perl_regexp_explicit_factory_sees_regexp(self):
+        seen = []
+        def factory(classname, data):
+            seen.append((classname, data))
+            return 'mapped'
+        packet = bytes.fromhex('3df3726c03002c665265676578702831635e6124616d')
+        self.assertEqual(SrlDecoder(object_factory=factory).decode(packet), 'mapped')
+        self.assertEqual(seen[0][0], 'Regexp')
+        self.assertIsInstance(seen[0][1], re.Pattern)
+
+    def test_perl_regexp_n_counts_groups_as_perl(self):
+        # qr/(a)(?P<x>b)\1/n from Perl: \1 is the named group, so Perl
+        # matches "abb" and not "aba".
+        n = SrlDecoder().decode(bytes.fromhex(
+            '3df3726c03002c6652656765787028316d286129283f503c783e62295c31616e'))
+        self.assertTrue(n.fullmatch('abb'))
+        self.assertIsNone(n.fullmatch('aba'))
+        self.assertEqual(n.groups, 1)
+
+    def test_perl_regexp_named_groups_use_python_spelling(self):
+        # qr/^(?<x>a)\k<x>$/ and qr/^(?'y'b)\k{y}\g{y}$/ from Perl
+        angle = SrlDecoder().decode(bytes.fromhex(
+            '3df3726c03002c6652656765787028316e5e283f3c783e61295c6b3c783e2460'))
+        self.assertEqual(angle.pattern, '^(?P<x>a)(?P=x)$')
+        self.assertTrue(angle.fullmatch('aa'))
+        quoted = SrlDecoder().decode(bytes.fromhex(
+            '3df3726c03002c665265676578702831735e283f27792762295c6b7b797d5c677b797d2460'))
+        self.assertTrue(quoted.fullmatch('bbb'))
+        self.assertEqual(quoted.groupindex, {'y': 1})
+
+    def test_perl_regexp_modifiers_without_python_flags(self):
+        # n leaves no unnamed captures; xx is nearest to VERBOSE.
+        n = SrlDecoder().decode(bytes.fromhex('3df3726c03002c66526567657870283163286129616e'))
+        self.assertEqual((n.pattern, n.flags & ~re.UNICODE), ('(?:a)', 0))
+        xx = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578702831655b6120625d627878'))
+        self.assertEqual(xx.pattern, '[a b]')
+        self.assertTrue(xx.flags & re.VERBOSE)
+
+    def test_perl_regexp_n_preserves_group_conditions(self):
+        # qr/^(?P<x>a)?(?(1)b|c)$/n from Perl.
+        packet = bytes.fromhex(
+            '3df3726c07002c665265676578702831745e283f503c783e61293f283f283129627c632924616e')
+        n = SrlDecoder().decode(packet)
+        self.assertTrue(n.fullmatch('ab'))
+        self.assertTrue(n.fullmatch('c'))
+        self.assertIsNone(n.fullmatch('ac'))
+
     def test_regexp_perl_preserve_flag(self):
         # REGEXP pattern "abc", flags "ip"
         body = bytes.fromhex('3163616263626970')

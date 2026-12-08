@@ -952,7 +952,13 @@ var Sereal;
             var className = this.read_tracked_item();
             if (typeof className !== "string")
                 throw new Sereal.SerealException("invalid OBJECTV class name");
-            return new Sereal.PerlObject(className, this.read());
+            return this.perlObject(className, this.read());
+        };
+        // Perl blesses every regexp into Regexp, which a RegExp already says.
+        Decoder.prototype.perlObject = function (className, structure) {
+            if (className === "Regexp" && structure instanceof RegExp)
+                return structure;
+            return new Sereal.PerlObject(className, structure);
         };
         Decoder.prototype.read_refp = function () {
             var offset_prev = this.read_varint();
@@ -1106,17 +1112,90 @@ var Sereal;
             else {
                 throw new Sereal.SerealException("Expecting SHORT_BINARY for modifiers of regexp, got: " + tag);
             }
-            // i, m and s mean the same in Perl and JavaScript; any other Perl modifier
-            // (x, n, p, charset modes) or a JavaScript-only flag would change the match
-            if (!/^[ims]*$/.test(flags) || /(.).*\1/.test(flags))
+            // i, m and s mean the same in Perl and JavaScript. JavaScript's \w
+            // and \d are always ASCII, which is Perl's a; a pattern marked u or
+            // l keeps those ASCII rules. Its \s matches Unicode spaces, so under
+            // a it is narrowed to ASCII. n makes unnamed groups non-capturing.
+            // d and p do not change what matches. JavaScript has nothing like x
+            // or xx, so they are refused.
+            if (!/^[imspadlun]*$/.test(flags))
                 throw new Sereal.SerealException("unsupported regular expression modifiers '" + flags + "'");
-            return new RegExp(regex, flags);
+            var jsFlags = "";
+            "ims".split("").forEach(function (f) { if (flags.indexOf(f) >= 0)
+                jsFlags += f; });
+            if (flags.indexOf("n") >= 0 || flags.indexOf("a") >= 0)
+                regex = Decoder.rewritePerlPattern(regex, flags.indexOf("n") >= 0, flags.indexOf("a") >= 0);
+            return new RegExp(regex, jsFlags);
+        };
+        // Rewrites a Perl pattern for JavaScript: with noCapture, unnamed
+        // groups become (?:...) as under Perl's n; with asciiSpace, \s and \S
+        // use Perl's ASCII space rules. Inside a class \s becomes the ASCII
+        // list and \S is rejected because it cannot be substituted there.
+        Decoder.rewritePerlPattern = function (pattern, noCapture, asciiSpace) {
+            var SPACES = "\\t\\n\\v\\f\\r ";
+            var out = "", i = 0, n = pattern.length, inClass = false;
+            while (i < n) {
+                var c = pattern.charAt(i);
+                if (c === "\\") {
+                    var e = pattern.charAt(i + 1);
+                    if (asciiSpace && e === "s")
+                        out += inClass ? SPACES : "[" + SPACES + "]";
+                    else if (asciiSpace && e === "S") {
+                        if (inClass)
+                            throw new Sereal.SerealException("Perl /a with \\S inside a character class is unsupported");
+                        out += "[^" + SPACES + "]";
+                    }
+                    else
+                        out += pattern.substr(i, 2);
+                    i += 2;
+                    continue;
+                }
+                if (inClass) {
+                    if (c === "[" && pattern.charAt(i + 1) === ":") {
+                        var end = pattern.indexOf(":]", i + 2);
+                        if (end >= 0) {
+                            out += pattern.substring(i, end + 2);
+                            i = end + 2;
+                            continue;
+                        }
+                    }
+                    if (c === "]")
+                        inClass = false;
+                    out += c;
+                    i++;
+                    continue;
+                }
+                if (c === "[") {
+                    inClass = true;
+                    out += c;
+                    i++;
+                    if (pattern.charAt(i) === "^") {
+                        out += "^";
+                        i++;
+                    }
+                    // Perl reads a leading ] as literal; JavaScript ends the class
+                    if (pattern.charAt(i) === "]") {
+                        out += "\\]";
+                        i++;
+                    }
+                    continue;
+                }
+                out += c;
+                if (noCapture && c === "(" && i + 1 < n && "?*".indexOf(pattern.charAt(i + 1)) < 0)
+                    out += "?:";
+                else if (noCapture && c === "(" && i + 1 >= n)
+                    out += "?:";
+                i++;
+            }
+            return out;
         };
         Decoder.prototype.read_object = function () {
             var position = this.reader.pos + this.offsetBase + 1;
             var className = this.readText("OBJECT class name");
             this.track(position, className);
             var structure = this.read();
+            if (className === "Regexp" && structure instanceof RegExp)
+                return structure;
             if (!this.perlStyleObjects && structure !== null && typeof structure === "object") {
                 try {
                     return this.bless(this.getClassByName(className), structure);

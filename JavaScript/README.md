@@ -51,16 +51,21 @@ and write, use `new Sereal.Decoder({binaryAsUint8Array: true})`. Binary
 values then decode to independent byte arrays. Hash keys, class names and
 regular expression patterns use JavaScript strings in both modes.
 
-`Sereal.Float128` retains the 16 wire bytes. `Sereal.VString` retains
-the Perl v-string spelling and its string value. Perl objects decode to
-data wrappers. When writing a decoded scalar `Alias`, the encoder writes
-its value because JavaScript has no equivalent to a Perl variable alias.
-The decoder rejects native `LONG_DOUBLE` values and opaque
-`LONG_DOUBLE` declarations. Floats use little-endian byte order in every
-version. This excludes v1 to v6 documents from big-endian producers.
-Perl regular expressions become `RegExp` objects with the `i`, `m` and
-`s` flags. The decoder rejects other modifiers. Perl-only pattern syntax
-may match differently.
+The decoder rejects native `LONG_DOUBLE` values and opaque `LONG_DOUBLE`
+declarations. Floats use little-endian byte order in every version. This
+excludes v1 to v6 documents from big-endian producers.
+
+Perl regular expressions become plain `RegExp` objects using JavaScript's
+matching rules. The decoder passes through `i`, `m` and `s` and rewrites
+unnamed captures under Perl's `n` as `(?:...)`. For Perl's `a`, it narrows
+`\s` to ASCII whitespace and adjusts `\S` to its complement. The decoder
+rejects `\S` inside a character class, where it cannot preserve the
+complement. JavaScript's `\w` and `\d` remain ASCII for Perl `u` and `l`
+patterns, and JavaScript uses its own whitespace rules without `a`.
+
+The decoder ignores `d` and `p`, and rejects `x` and `xx`. Perl-only
+syntax, Unicode case folding and locale-sensitive matches can differ
+between engines.
 
 ## Keyed checksums
 

@@ -250,7 +250,8 @@ rejects("510102", /hash key/, "integer hash key rejected");
     var re = decode("3163612e636173");
     ok(re instanceof vm.runInContext("RegExp", ctx) && re.dotAll && re.source === "a.c", "REGEXP with the s modifier");
 })();
-rejects("3163612e636175", /modifiers 'u'/, "REGEXP charset modifier rejected");
+ok(decode("3163612e636175").source === "a.c", "REGEXP charset modifier u keeps ASCII rules");
+rejects("31636120626178", /modifiers 'x'/, "REGEXP x modifier has no JavaScript equivalent");
 rejects("3163612e636167", /modifiers 'g'/, "REGEXP JavaScript-only flag rejected");
 rejects("3163612e63627878", /modifiers 'xx'/, "REGEXP x modifier rejected");
 rejects("5141616101", /hash key/, "array hash key rejected");
@@ -342,5 +343,29 @@ if (hasZstd) {
     rejectsIn(native, function () { new native.Decoder().decodeDocument(sizelessDoc); },
         /frame content size/, "Zstd requires a frame content size");
 }
+// Perl blesses every regexp into Regexp; it decodes to a plain RegExp.
+function perlDoc(hex) { return new Sereal.Decoder().decodeDocument(Buffer.from(hex, "hex")).body; }
+var perlRe = perlDoc("3df3726c03002c665265676578702831635e6124616d");  // qr/^a$/m
+ok(Object.prototype.toString.call(perlRe) === "[object RegExp]" && perlRe.multiline && perlRe.source === "^a$", "Perl qr// decodes to a RegExp");
+var otherClass = perlDoc("3df3726c03002c665265676578782831616160");   // bless qr/a/, "Regexx"
+ok(otherClass instanceof Sereal.PerlObject && otherClass.name === "Regexx", "other classes keep PerlObject");
+// Perl modifiers JavaScript has no flag for: u is accepted with ASCII rules,
+// x has no equivalent and is refused.
+var unicodeRe = perlDoc("3df3726c03002c6652656765787028312703e298ba6175");   // qr/\x{263a}/u
+ok(Object.prototype.toString.call(unicodeRe) === "[object RegExp]" && unicodeRe.source === "\u263a" && unicodeRe.flags === "",
+    "Perl u is accepted");
+rejectsWith(function () { perlDoc("3df3726c03002c665265676578702831636120626178"); },
+    /unsupported regular expression modifiers 'x'/, "Perl x is refused");
+// Perl n makes unnamed groups non-capturing, so \1 is the named group:
+// Perl matches "abb" and not "aba".
+var noCapture = perlDoc("3df3726c03002c6652656765787028316e5e286129283f3c783e62295c3124616e");   // qr/^(a)(?<x>b)\1$/n
+ok(noCapture.test("abb") && !noCapture.test("aba"), "Perl n counts groups as Perl does");
+// Perl a keeps \s to ASCII spaces; JavaScript's \s also matches U+00A0.
+var asciiSpace = perlDoc("3df3726c03002c665265676578702831645e5c73246161");   // qr/^\s$/a
+ok(asciiSpace.test(" ") && asciiSpace.test("\u000b") && !asciiSpace.test("\u00a0"), "Perl a keeps \\s ASCII");
+// qr/^[\S]$/a from Perl. The class would reject U+00A0 under JavaScript's rules.
+rejectsWith(function () { perlDoc("3df3726c07002c665265676578702831665e5b5c535d246161"); },
+    /inside a character class/, "Perl a rejects \\S inside a character class");
+ok(Sereal.Decoder.rewritePerlPattern("[]a](b)", true, false) === "[\\]a](?:b)", "a leading ] stays literal in a class");
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");

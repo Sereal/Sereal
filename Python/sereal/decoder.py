@@ -45,6 +45,78 @@ class PerlReference:
         self.value = value
 
 
+_PERL_GROUP_NAME = re.compile(r"\(\?(?:<([A-Za-z_]\w*)>|'([A-Za-z_]\w*)')")
+_PERL_CONDITION_NAME = re.compile(r"\(\?\((?:<([A-Za-z_]\w*)>|'([A-Za-z_]\w*)')\)")
+_PERL_NAMED_BACKREF = re.compile(r"\\(?:k<([A-Za-z_]\w*)>|k'([A-Za-z_]\w*)'|[kg]\{([A-Za-z_]\w*)\})")
+
+
+def _perl_to_python_pattern(pattern, no_capture=False):
+    """Rewrite Perl pattern syntax Python spells differently: named groups
+    (?<name>...) and (?'name'...) become (?P<name>...), and named
+    backreferences \\k<name>, \\k'name', \\k{name} and \\g{name} become
+    (?P=name), and conditions (?(<name>)...) become (?(name)...). With
+    no_capture, as under Perl's /n, unnamed capturing groups become (?:...);
+    the parentheses of a group condition are not a group. Escapes and
+    bracket classes (POSIX classes included) are copied unchanged. pattern may be str or bytes."""
+    text = isinstance(pattern, str)
+    chars = pattern if text else pattern.decode('latin-1')
+    out = []
+    i, n = 0, len(chars)
+    while i < n:
+        c = chars[i]
+        if c == '\\':
+            m = _PERL_NAMED_BACKREF.match(chars, i)
+            if m:
+                out.append('(?P={})'.format(m.group(1) or m.group(2) or m.group(3)))
+                i = m.end()
+            else:
+                out.append(chars[i:i + 2])
+                i += 2
+            continue
+        if c == '[':
+            j = i + 1
+            if j < n and chars[j] == '^':
+                j += 1
+            if j < n and chars[j] == ']':
+                j += 1
+            while j < n and chars[j] != ']':
+                if chars[j] == '\\':
+                    j += 2
+                elif chars.startswith('[:', j) and ':]' in chars[j + 2:]:
+                    j = chars.index(':]', j + 2) + 2
+                else:
+                    j += 1
+            out.append(chars[i:j + 1])
+            i = j + 1
+            continue
+        if chars.startswith('(?(', i):
+            # a group condition: its parentheses are not a capture; Perl
+            # names the group as (?(<name>)...) or (?('name')...)
+            m = _PERL_CONDITION_NAME.match(chars, i)
+            if m:
+                out.append('(?({})'.format(m.group(1) or m.group(2)))
+                i = m.end()
+            else:
+                out.append('(?(')
+                i += 3
+            continue
+        if c == '(':
+            m = _PERL_GROUP_NAME.match(chars, i)
+            if m:
+                out.append('(?P<{}>'.format(m.group(1) or m.group(2)))
+                i = m.end()
+                continue
+            out.append(c)
+            if no_capture and (i + 1 >= n or chars[i + 1] not in '?*'):
+                out.append('?:')
+            i += 1
+            continue
+        out.append(c)
+        i += 1
+    result = ''.join(out)
+    return result if text else result.encode('latin-1')
+
+
 def _validate_modifiers(modifiers):
     if not isinstance(modifiers, bytes) or len(modifiers) > const.SRL_SHORT_BINARY_LEN:
         raise exception.SrlError('bad regexp: expected short binary modifiers')
@@ -96,6 +168,8 @@ class SrlDecoder(object):
         self.offset_base = 0
         self.value_start = 0
         self.depth = 0
+        # Perl regexps become native patterns unless the caller maps classes
+        self._unwrap_regexps = object_factory is None
         self.object_factory = object_factory if object_factory is not None else self._default_object_factory
         self.preserve_regexps = preserve_regexps
         self.preserve_references = preserve_references
@@ -572,6 +646,11 @@ class SrlDecoder(object):
             obj.data = self._decode_bytes(perl_object=obj)
             return obj
         data = self._decode_bytes()
+        # Perl blesses every regexp into Regexp, which a pattern already says.
+        # An explicit object_factory still sees it, as it always has.
+        if (self._unwrap_regexps and name in ('Regexp', b'Regexp')
+                and isinstance(data, (re.Pattern, PerlRegexp))):
+            return data
         return self.object_factory(classname=name, data=data)
 
     @staticmethod
@@ -617,10 +696,18 @@ class SrlDecoder(object):
         _validate_modifiers(modifiers)
         if self.preserve_regexps:
             return PerlRegexp(pattern, modifiers)
+        # Keep the Perl meaning as closely as Python can. Named groups and
+        # backreferences take Python's (?P...) spelling. n (no captures)
+        # turns unnamed groups into non-capturing ones, so numbered groups
+        # and backreferences count as in Perl. d (default rules) and p
+        # (preserve) do not change what matches. xx is x that also ignores
+        # blanks in bracket classes; VERBOSE is the nearest. Python allows u
+        # only for text and l only for bytes.
         flags = modifiers.decode('latin-1')
-        supported = {'i': re.I, 'm': re.M, 's': re.S, 'x': re.X, 'a': re.A, 'u': re.U, 'l': re.L, 'p': 0}
-        if flags.count('x') > 1:
-            raise exception.SrlError('bad regexp: /xx requires preserve_regexps=True')
+        pattern = _perl_to_python_pattern(pattern, 'n' in flags)
+        text = isinstance(pattern, str)
+        supported = {'i': re.I, 'm': re.M, 's': re.S, 'x': re.X, 'a': re.A,
+                     'u': re.U if text else 0, 'l': 0 if text else re.L, 'p': 0, 'n': 0, 'd': 0}
         python_flags = 0
         for f in flags:
             if f not in supported:
