@@ -238,8 +238,8 @@ static VALUE s_read_next_rb_string_bang(sereal_t *s) {
 
 /* Perl's n modifier makes unnamed groups non-capturing; rewrite each as
  * (?:...) so numbered groups and backreferences count as in Perl. Escapes,
- * bracket classes (POSIX classes included) and groups that already start
- * with ? or * are copied unchanged. Bytes are scanned one at a time, which
+ * bracket classes (POSIX classes included), group conditions and groups
+ * that already start with ? or * are copied unchanged. Bytes are scanned one at a time, which
  * is safe for UTF-8 and other ASCII-compatible encodings. */
 static VALUE s_perl_no_capture(VALUE pattern) {
     VALUE out = rb_enc_str_new(NULL,0,rb_enc_get(pattern));
@@ -265,6 +265,9 @@ static VALUE s_perl_no_capture(VALUE pattern) {
                 }
             }
             i++;
+        } else if (c == '(' && i + 2 < n && p[i+1] == '?' && p[i+2] == '(') {
+            /* a group condition: its parentheses are not a capture */
+            i += 3;
         } else if (c == '(' && (i + 1 >= n || (p[i+1] != '?' && p[i+1] != '*'))) {
             rb_str_cat(out,p + start,i + 1 - start);
             rb_str_cat(out,"?:",2);

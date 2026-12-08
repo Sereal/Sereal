@@ -364,6 +364,11 @@ class TestSereal < Test::Unit::TestCase
     assert_equal(/(?:a)/, perl['n'])
     assert_equal(/^(?:a)(?:b)$/, perl['n2'])
     assert_equal(1, perl['n2'].match("ab").size)
+    # The parentheses of a group condition are not a group.
+    cond = Sereal.decode(['3df3726c03002c665265676578702831755e283f3c783e61293f283f283c783e29627c632924616e'].pack('H*'))
+    assert_match(cond, "ab")
+    assert_match(cond, "c")
+    assert_no_match(cond, "b")
     # xx has no exact Ruby equivalent; it matches the same strings apart
     # from blanks inside bracket classes.
     assert_equal(/[a b]/x, perl['xx'])
