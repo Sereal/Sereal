@@ -29,6 +29,16 @@ Revision history for Perl extension Sereal-Decoder
       single-value decoding helper used by Sereal::Path::Iterator.
     * Preserve shared build overrides during nested MakeMaker
       configuration, fixing ancillary parallel bundled builds.
+    * Use Test2 for warning checks and remove unused external test
+      helper prerequisites.
+    * Build and test inside a Perl core tree. Under PERL_CORE, skip the
+      library probes that miniperl cannot run and always use the bundled
+      compression libraries. Child perls in the tests load the modules
+      from core's library path.
+    * Build the bundled Zstd with nmake and Microsoft's C compiler.
+    * Fix a false binary128 underflow test failure with MSVC, whose
+      maths library rounds 2**-1075 away from zero.
+    * Skip the build tools test when no C compiler is on PATH.
 
 7.009
     * Make the Zstd re-entrancy test independent of hash order and

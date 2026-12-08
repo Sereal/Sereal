@@ -11,6 +11,9 @@ Revision history for Perl extension Sereal-Encoder
 ****************************************************************
 
 7.011
+    * Fix Snappy compression in MSVC builds. The bundled Snappy took its
+      big-endian path on little-endian Windows, so long repeated strings
+      were written corrupted and decoded to the wrong bytes.
     * Accept hyphens and underscores interchangeably in checksum policy
       names.
     * Reduce checksum packet assembly and improve sorted hash encoding
@@ -20,6 +23,17 @@ Revision history for Perl extension Sereal-Encoder
       AR settings and recursive make command-line overrides (PR #288).
     * Preserve shared build overrides during nested MakeMaker
       configuration, fixing ancillary parallel bundled builds.
+    * Use Test::More and Test2 for string comparison and warning checks.
+      Keep Test::Deep as an optional additional comparison and remove
+      unused Test::Differences and Test::LongString prerequisites.
+    * Build and test inside a Perl core tree. Under PERL_CORE, skip the
+      library probes that miniperl cannot run and always use the bundled
+      compression libraries. Child perls in the tests load the modules
+      from core's library path.
+    * Build the bundled Zstd with nmake and Microsoft's C compiler.
+    * Fix a false binary128 underflow test failure with MSVC, whose
+      maths library rounds 2**-1075 away from zero.
+    * Skip the build tools test when no C compiler is on PATH.
 
 7.009
     * Fix string deduplication builds on threaded Perl 5.14 and 5.16.

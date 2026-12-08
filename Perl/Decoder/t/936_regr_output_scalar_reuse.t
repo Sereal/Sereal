@@ -8,7 +8,7 @@ BEGIN { lib->import('lib') if !-d 't' }
 
 use Test::More;
 use Scalar::Util    qw(weaken);
-use Sereal::TestSet qw(Header);
+use Sereal::TestSet qw(Header perl_lib_args);
 use Sereal::Decoder;
 
 # decode($blob, $out) and friends write into a caller-supplied scalar that
@@ -28,7 +28,7 @@ my $int_packet    = Header(6) . "\x05";             # 5
 sub child_survives {
     my ( $code, $name ) = @_;
     my $status =
-        system( $^X, '-Mblib', '-It/lib', '-MSereal::Decoder', '-MSereal::TestSet=Header', '-e',
+        system( $^X, perl_lib_args(), '-It/lib', '-MSereal::Decoder', '-MSereal::TestSet=Header', '-e',
         $code
         );
     is( $status, 0, "$name: child exits cleanly" );

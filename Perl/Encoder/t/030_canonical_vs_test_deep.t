@@ -10,6 +10,7 @@ BEGIN {
 }
 use Sereal::TestSet;
 use Test::More;
+use Test2::Compare qw(compare strict_convert);
 use Sereal::Encoder qw(encode_sereal);
 use version;
 my %tests = (
@@ -36,18 +37,14 @@ my %tests = (
     ],
 );
 
-eval {
+my $have_test_deep = eval {
     require Test::Deep::NoTest;
     die
         "PANIC: We expect at least Test::Deep 0.110 (and Test::Deep::NoTest doesn't support ->VERSION(...)"
         unless version->new( Test::Deep->VERSION ) >= version->new('0.110');
     1;
-} or do {
-    my $error = $@ || "Zombie Error";
-    plan skip_all =>
-        "We are skipping all our tests because we don't have a suitable Test::Deep here, got error: $error";
-};
-plan tests => keys(%tests) * 2;
+} ? 1 : 0;
+plan tests => keys(%tests) * ( 2 + $have_test_deep );
 
 for my $test ( keys %tests ) {
     my ( $x, $y ) = @{ $tests{$test} };
@@ -62,7 +59,11 @@ for my $test ( keys %tests ) {
         "The $test values are not the same under Sereal"
     );
     ok(
+        !compare( $x_value, $y_value, \&strict_convert ),
+        "The $test values are the same under ordinary deep comparison"
+    );
+    ok(
         Test::Deep::eq_deeply( $x_value, $y_value ),
         "The $test values are the same under Test::Deep though"
-    );
+    ) if $have_test_deep;
 }

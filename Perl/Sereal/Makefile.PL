@@ -46,11 +46,7 @@ WriteMakefile1(
         'Scalar::Util'      => '0',
         'Sereal::Decoder'   => $VERSION,
         'Sereal::Encoder'   => $VERSION,
-        'Test::Deep'        => '0',
-        'Test::Differences' => '0',
-        'Test::LongString'  => '0',
         'Test::More'        => '0.88',
-        'Test::Warn'        => '0',
     },
     NAME         => 'Sereal',
     VERSION_FROM => 'lib/Sereal.pm',    # finds $VERSION

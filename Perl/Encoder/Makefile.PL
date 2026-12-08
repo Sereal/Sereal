@@ -65,7 +65,13 @@ $inc .= ' -I/usr/local/include'
 # Prefer external libraries over the bundled one.
 inc::Sereal::BuildTools::check_external_libraries( \$libs, \$defines, \$objects, $subdirs );
 
-if ( $defines !~ /HAVE_CSNAPPY/ ) {
+if ( $defines !~ /HAVE_CSNAPPY/ && $ENV{PERL_CORE} ) {
+
+    # Devel::CheckLib cannot run under the miniperl of a Perl core build.
+    # GCC and Clang provide the builtin; other compilers use the fallback.
+    $defines .= ' -DHAVE_BUILTIN_CTZ' if $Config{gccversion};
+}
+elsif ( $defines !~ /HAVE_CSNAPPY/ ) {
 
     # from Compress::Snappy
     require Devel::CheckLib;
@@ -81,6 +87,9 @@ if ( $defines !~ /HAVE_CSNAPPY/ ) {
 inc::Sereal::BuildTools::WriteMakefile(
     MIN_PERL_VERSION => '5.014',
     META_MERGE       => {
+        prereqs => {
+            test => { recommends => { 'Test::Deep' => '0.110' } },
+        },
         resources => {
             repository => {
                 url => 'git://github.com/Sereal/Sereal.git',
@@ -92,16 +101,14 @@ inc::Sereal::BuildTools::WriteMakefile(
         'meta-spec' => { version => 2 },
     },
     TEST_REQUIRES => {
-        'Data::Dumper'      => '0',
-        'File::Spec'        => '0',
-        'Hash::Util'        => '0',
-        'Scalar::Util'      => '0',
-        'Sereal::Decoder'   => $VERSION,
-        'Test::Deep'        => '0',
-        'Test::Differences' => '0',
-        'Test::LongString'  => '0',
-        'Test::More'        => '0.88',
-        'Test::Warn'        => '0',
+        'Test2::Tools::Warnings' => '0',
+        'Test2::Compare'         => '0',
+        'Data::Dumper'           => '0',
+        'File::Spec'             => '0',
+        'Hash::Util'             => '0',
+        'Scalar::Util'           => '0',
+        'Sereal::Decoder'        => $VERSION,
+        'Test::More'             => '0.88',
     },
     BUILD_REQUIRES => {
         'ExtUtils::ParseXS' => '2.21',

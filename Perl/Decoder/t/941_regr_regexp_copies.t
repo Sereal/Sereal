@@ -7,7 +7,7 @@ use lib File::Spec->catdir(qw(t lib));
 BEGIN { lib->import('lib') if !-d 't' }
 
 use Test::More;
-use Sereal::TestSet         qw(Header);
+use Sereal::TestSet         qw(Header perl_lib_args);
 use Sereal::TestSet::Corpus qw(read_packet);
 use Sereal::Decoder;
 use re         qw(regexp_pattern);
@@ -32,7 +32,7 @@ sub child_survives {
     print {$script}
         "use strict; use warnings; use Sereal::Decoder; use Sereal::TestSet qw(Header);\n", $code;
     close $script or die "close $child_file: $!";
-    my $status = system( $^X, '-Mblib', '-It/lib', $child_file );
+    my $status = system( $^X, perl_lib_args(), '-It/lib', $child_file );
     is( $status, 0, "$name: child exits cleanly" );
 }
 
