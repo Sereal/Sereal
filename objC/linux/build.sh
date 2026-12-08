@@ -1,0 +1,26 @@
+#!/bin/sh
+# Build the Objective-C port and its tests with GNUstep on Linux, then run them.
+# usage: build.sh OUTDIR   (needs a clang-built GNUstep: libobjc2 + gnustep-base;
+#                           set GNUSTEP_SH to its GNUstep.sh if it is not on PATH)
+set -e
+OUT=${1:?usage: build.sh OUTDIR}
+HERE=$(cd "$(dirname "$0")" && pwd)
+SRC=$HERE/..
+[ -n "$GNUSTEP_SH" ] && . "$GNUSTEP_SH"
+FLAGS="$(gnustep-config --objc-flags) -fobjc-arc -fblocks -Wall"
+LIBS="$(gnustep-config --base-libs)"
+mkdir -p "$OUT"
+for f in SrlDecoder SrlEncoder SrlObject SrlAdditions Sereal; do
+    clang $FLAGS -I"$SRC/Sereal" -I"$SRC" -I"$SRC/snappy" -c "$SRC/Sereal/$f.m" -o "$OUT/$f.o"
+done
+for f in csnappy_compress csnappy_decompress; do
+    clang -O2 -Wall -I"$SRC/snappy" -c "$SRC/snappy/$f.c" -o "$OUT/$f.o"
+done
+clang $FLAGS -I"$HERE" -I"$SRC/Sereal" -I"$SRC" -c "$SRC/SerealTest/SerealTest.m" -o "$OUT/SerealTest.o"
+clang $FLAGS -I"$HERE" -c "$HERE/run_tests.m" -o "$OUT/run_tests.o"
+OBJS=""
+for f in SrlDecoder SrlEncoder SrlObject SrlAdditions Sereal csnappy_compress csnappy_decompress SerealTest run_tests; do
+    OBJS="$OBJS $OUT/$f.o"
+done
+clang $OBJS -o "$OUT/run_tests" $LIBS
+cd "$SRC" && "$OUT/run_tests"

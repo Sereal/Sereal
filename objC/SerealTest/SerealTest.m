@@ -205,7 +205,9 @@ static char encoded_test[] = {
 - (void)testRoundTrip
 {
     NSDate *date = [NSDate date];
-    NSString *ciao = @"CIAO";
+    /* long enough that neither Apple nor GNUstep stores it inside the
+     * pointer, where equal strings are always the same instance */
+    NSString *ciao = @"CIAO CIAO CIAO CIAO";
     char bytes[6] = { 'a', 'b', 'c', 'd', 'e', 'f' };
     NSData *dataref = [NSData dataWithBytes:bytes length:6];
     NSDictionary *dict = [NSDictionary dictionaryWithObjectsAndKeys:
@@ -256,7 +258,8 @@ static char encoded_test[] = {
     
     id floatObj = [obj objectForKey:@"float"];
     STAssertTrue([floatObj isKindOfClass:[NSNumber class]], @"Can't get a number for 'float'");
-    STAssertTrue(strcmp([floatObj objCType], @encode(float)) == 0, @"Can't get a float back");
+    /* GNUstep keeps every float NSNumber as a double */
+    STAssertTrue(strcmp([floatObj objCType], [[NSNumber numberWithFloat:0.5] objCType]) == 0, @"Can't get a float back");
     STAssertTrue(34.5 == [floatObj floatValue], @"Can't get the correct float value back");
     
     id doubleObj = [obj objectForKey:@"double"];
