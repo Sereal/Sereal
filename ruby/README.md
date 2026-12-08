@@ -172,7 +172,8 @@ the sereal gem.
 ### COPY
 
 `Sereal::COPY` lets the encoder reuse a previous string with the same
-value. Each COPY decodes to a separate Ruby string. Combine COPY with
+value. Each COPY decodes to a separate Ruby string; copies of one string
+share its buffer until one of them is changed. Combine COPY with
 `Sereal::REF` to preserve the identity of shared objects as well.
 
 ```ruby
@@ -187,7 +188,11 @@ a.equal?(c)   # true
 With `paranoid: true`, the decoder accepts COPY only when it points
 directly to SHORT_BINARY, BINARY or STR_UTF8. This rule applies to every
 wire version. By default the decoder also accepts COPY of arrays and
-hashes for compatibility with older Ruby writers.
+hashes for compatibility with older Ruby writers. Such a COPY can name a
+container that itself holds COPYs. The decoder counts the values produced
+across these COPYs and starts again for each document. The limit starts at
+1,048,576 values and can grow to 16 times the bytes read in the current
+document before each outermost container COPY.
 
 DEBUG
 :   enable debug output

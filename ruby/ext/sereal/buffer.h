@@ -14,8 +14,13 @@ static inline void s_free_data_if_not_mine(sereal_t *s) {
 static inline void s_init_tracker(sereal_t *s) {
     if (s->tracked == Qnil) {
         SD(s,"initializing tracker");
-        s->tracked = rb_hash_new();
+        /* Registering can allocate and so collect, and the struct is not
+         * a GC root until it returns: the local keeps the hash alive. Only
+         * a non-nil slot is registered, which s_destroy relies on. */
+        VALUE tracked = rb_hash_new();
+        s->tracked = tracked;
         rb_gc_register_address(&s->tracked);
+        RB_GC_GUARD(tracked);
     }
 }
 
@@ -27,11 +32,13 @@ static inline void s_reset_tracker(sereal_t *s) {
 
 static inline void s_init_copy(sereal_t *s) {
     if (s->copy == Qnil) {
-        if (s->version >= 7)
-            s->copy = rb_ary_new_from_args(2,rb_hash_new(),rb_hash_new());
-        else
-            s->copy = rb_hash_new();
+        /* as for the tracker */
+        VALUE copy = s->version >= 7
+            ? rb_ary_new_from_args(2,rb_hash_new(),rb_hash_new())
+            : rb_hash_new();
+        s->copy = copy;
         rb_gc_register_address(&s->copy);
+        RB_GC_GUARD(copy);
     }
 }
 
@@ -65,6 +72,9 @@ static inline sereal_t * s_create(void) {
     ZERO(s,sizeof(*s));
     s->tracked = Qnil;
     s->copy = Qnil;
+    s->copy_depth = 0;
+    s->copy_values = 0;
+    s->copy_limit = 0;
 
     return s;
 }

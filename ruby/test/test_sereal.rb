@@ -135,6 +135,80 @@ class TestSereal < Test::Unit::TestCase
     end
   end
 
+  def copy_varint(n)
+    o = ''.b
+    while n >= 0x80
+      o << ((n & 0x7f) | 0x80).chr
+      n >>= 7
+    end
+    o << n.chr
+  end
+
+  # level k is [COPY of level k-1, COPY of level k-1]
+  def nested_container_copy(levels)
+    head = "\x28\x2b".b + copy_varint(levels + 1)
+    pos = head.bytesize + 1
+    body = "\x42\x01\x01".b
+    prev = pos
+    pos += 3
+    levels.times do
+      level = "\x42\x2f".b + copy_varint(prev) + "\x2f".b + copy_varint(prev)
+      body << level
+      prev = pos
+      pos += level.bytesize
+    end
+    "=\xF3rl\x07\x00".b + head + body
+  end
+
+  def test_nested_legacy_container_copy_is_bounded
+    # small nesting, as older writers produced, still decodes
+    two = [[1, 1], [1, 1]]
+    assert_equal([[two, two], [two, two]], Sereal.decode(nested_container_copy(3)).last)
+    # each level doubles the output; the decoder stops instead of expanding
+    started = Time.now
+    assert_raise_message(/COPY expands to more than \d+ values/) do
+      Sereal.decode(nested_container_copy(40))
+    end
+    assert_operator(Time.now - started, :<, 5)
+  end
+
+  def test_copy_limit_counts_only_the_current_document
+    # A large first document must not raise the limit for the next one.
+    big = Sereal.encode('x' * 1_000_000, protocol: 7)
+    docs = []
+    assert_raise_message(/COPY expands to more than 1048576 values/) do
+      Sereal.decode(big + nested_container_copy(22)) { |doc| docs << doc }
+    end
+    assert_equal(1, docs.size)
+  end
+
+  def test_copy_and_ref_survive_gc_stress
+    name = 'bazinga' * 10
+    packet = Sereal.encode([name, name.dup, name], Sereal::COPY | Sereal::REF)
+    GC.stress = true
+    begin
+      a, b, c = Sereal.decode(packet, Sereal::REF)
+    ensure
+      GC.stress = false
+    end
+    assert_equal([name] * 3, [a, b, c])
+    assert_same(a, c)
+    assert_not_same(a, b)
+  end
+
+  def test_string_copies_share_until_changed
+    # [STR, COPY 4, COPY 4, ...]: the string tag sits at offset 4
+    big = 'x' * 100_000
+    body = "\x28\x2b".b + copy_varint(51) + "\x26".b + copy_varint(big.bytesize) + big
+    50.times { body << "\x2f\x04".b }
+    values = Sereal.decode("=\xF3rl\x07\x00".b + body)
+    assert_equal([big] * 51, values)
+    values[1] << '!'
+    assert_equal(big, values[2])
+    assert_equal(big + '!', values[1])
+    assert_not_same(values[2], values[3])
+  end
+
   def test_copy_of_integer
     packet = "=srl\x02\x00".b + [0x42, 1, 0x2f, 2].pack('C*')
     assert_raise_message(/invalid COPY target/) { Sereal.decode(packet) }
