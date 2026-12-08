@@ -11,6 +11,7 @@ use Config;
 use Sereal::Decoder;
 use File::Spec;
 use File::Temp              qw(tempdir);
+use Sereal::TestSet         qw(perl_lib_args);
 use Sereal::TestSet::Corpus qw(read_packet);
 
 # A compressed document declares its uncompressed size, and the decoder
@@ -50,7 +51,7 @@ CODE
     print {$script} $code;
     close $script or die "close $child_file: $!";
     my $out = '';
-    open my $fh, '-|', $^X, '-Mblib', '-It/lib', $child_file
+    open my $fh, '-|', $^X, perl_lib_args(), '-It/lib', $child_file
         or die "start child: $!";
     $out .= $_ while <$fh>;
     close $fh;

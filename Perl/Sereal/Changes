@@ -16,12 +16,27 @@ from the the Encoder and Decoder changelogs:
 * require a version 7 Decoder.                                 *
 ****************************************************************
 
-Unreleased
-    * Fix a bundled Snappy signed/unsigned length comparison and Zstd
-      archiver selection for cross-compilation.
+7.011
+    * The Decoder rejects a COPY of anything but a string, closing a way
+      for small documents to decode into enormous structures.
+    * Accept either separator in checksum policy names. Speed up reference-
+      free decoding, decoding hashes, and encoding sorted hashes (PR #357).
+    * Coordinate this Perl release with protocol v7 support in Go and Java.
+      The specification now identifies itself as 7.00 and clarifies the
+      checksum options for each implementation.
+    * Fix bundled Snappy compression in MSVC builds, which corrupted long
+      repeated strings, and a bundled Snappy signed/unsigned length
+      comparison. Fix Zstd archiver selection for cross-compilation.
     * Fix nested ancillary builds and finalization of partially decoded
       objects used by Sereal::Path::Iterator.
     * Add ancillary source, distribution and core-corpus CI checks.
+    * Reuse Test::More and Test2 in the shared test suite instead of
+      requiring additional test-helper distributions.
+    * Build and test inside a Perl core tree, using the bundled compression
+      libraries without probing for system copies.
+    * Build the bundled Zstd with nmake and Microsoft's C compiler.
+    * Fix a false binary128 underflow test failure with MSVC.
+    * Skip the build tools test when no C compiler is on PATH.
 
 7.009
     * Fix Encoder builds on threaded Perl 5.14 and 5.16.

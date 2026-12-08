@@ -2,7 +2,7 @@ use strict;
 use warnings;
 
 use Test::More;
-use Test::Warn;
+use Test2::Tools::Warnings qw(warnings);
 use Sereal::Decoder            qw(:all);
 use Sereal::Decoder::Constants qw(:all);
 use lib ( 't/lib', 'lib' );
@@ -25,7 +25,7 @@ for my $i ( 1 .. $iterations ) {
     #my $content_len = int( rand() * 200 );
     $content .= chr( int( rand() * 256 ) ) for 1 .. $content_len;
 
-    warnings_are {
+    is_deeply( warnings {
         foreach my $hdr (
             [ 'v1', $header ],
             [ 'v2', $header_v2 ],
@@ -49,8 +49,7 @@ for my $i ( 1 .. $iterations ) {
                 chop $data;
             }
         }
-    }
-    [], "Alive and no warnings ($i)";
+    }, [], "Alive and no warnings ($i)" );
 }
 
 pass("Alive");

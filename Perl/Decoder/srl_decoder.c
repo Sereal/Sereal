@@ -785,6 +785,12 @@ srl_destroy_decoder(pTHX_ srl_decoder_t *dec)
         PTABLE_free(dec->ref_seenhash);
         dec->ref_seenhash = NULL;
     }
+    if (dec->copy_strings) {
+        PTABLE_free(dec->copy_strings);
+        dec->copy_strings = NULL;
+        SvREFCNT_dec(dec->copy_strings_av);
+        dec->copy_strings_av = NULL;
+    }
     if (dec->ref_stashes) {
         PTABLE_free(dec->ref_stashes);
         PTABLE_free(dec->ref_bless_av);
@@ -1052,6 +1058,10 @@ srl_clear_decoder_body_state(pTHX_ srl_decoder_t *dec)
 
     if (dec->ref_seenhash)
         PTABLE_clear(dec->ref_seenhash);
+    if (dec->copy_strings) {
+        PTABLE_clear(dec->copy_strings);
+        av_clear(dec->copy_strings_av);
+    }
     if (dec->ref_stashes) {
         PTABLE_clear(dec->ref_stashes);
         PTABLE_clear(dec->ref_bless_av);
@@ -2484,16 +2494,25 @@ srl_read_hash(pTHX_ srl_decoder_t *dec, SV* into, U8 tag) {
             }
 #if !defined(OLDHASH) && defined(HV_FETCH_EMPTY_HE)
             {
-                HE * const he = (HE *)hv_common((HV *)into, NULL, (char *)from, key_len, flags,
-                                                HV_FETCH_LVALUE|HV_FETCH_EMPTY_HE, NULL, 0);
-                if (expect_false(!he)) {
-                    SRL_RDR_ERROR_PANIC(dec->pbuf, "failed to hv_store");
-                }
-                if (expect_false(HeVAL(he) != NULL)) {
+                HE *he;
+                /* Read a leaf value before its key goes in: the reader can
+                 * croak, and the hash may belong to the caller (decode's
+                 * output argument), so it must never hold a half-made
+                 * entry. A failed leaf simply leaves its key out. */
+                SV *leaf = NULL;
+                const int have_leaf = expect_true(!at_max_depth)
+                                   && srl_try_read_leaf_sv(aTHX_ dec, &leaf);
+                he = (HE *)hv_common((HV *)into, NULL, (char *)from, key_len, flags,
+                                     HV_FETCH_LVALUE|HV_FETCH_EMPTY_HE, NULL, 0);
+                if (expect_false(!he || HeVAL(he) != NULL)) {
+                    if (have_leaf)
+                        SvREFCNT_dec(leaf);
+                    if (!he)
+                        SRL_RDR_ERROR_PANIC(dec->pbuf, "failed to hv_store");
                     srl_croak_duplicate_key(aTHX_ dec, from, key_len_uv);
                 }
-                HeVAL(he) = &PL_sv_undef;
-                if (expect_true(!at_max_depth) && srl_try_read_leaf_sv(aTHX_ dec, &HeVAL(he))) {
+                if (have_leaf) {
+                    HeVAL(he) = leaf;
                     continue;
                 }
                 HeVAL(he) = FRESH_SV();
@@ -3386,6 +3405,15 @@ srl_read_extend(pTHX_ srl_decoder_t *dec, SV* into)
     return 0;
 }
 
+/* Outside the core, SV_DO_COW_SVSETSV is 0 and sv_setsv() never shares a
+ * buffer. SV_COW_SHARED_HASH_KEYS asks for copy-on-write explicitly; perls
+ * without it simply copy. */
+#ifdef SV_COW_SHARED_HASH_KEYS
+#define SRL_SV_COW_FLAGS (SV_COW_SHARED_HASH_KEYS|SV_NOSTEAL)
+#else
+#define SRL_SV_COW_FLAGS SV_NOSTEAL
+#endif
+
 static SRL_NOINLINE void
 srl_read_copy(pTHX_ srl_decoder_t *dec, SV* into)
 {
@@ -3402,6 +3430,37 @@ srl_read_copy(pTHX_ srl_decoder_t *dec, SV* into)
     if (expect_false( target_start >= copytag_start )) {
         SRL_RDR_ERRORf1(dec->pbuf, "COPY target %d must precede its own tag", (int)ofs);
     }
+    {
+        /* COPY may only repeat a string. Encoders use it for repeated keys,
+         * class names and string values; a COPY of anything else was never
+         * legal, and repeating a large container a few bytes at a time lets
+         * a small document build an enormous structure. */
+        const U8 target_tag = *target_start & ~SRL_HDR_TRACK_FLAG;
+        if (expect_false( target_tag != SRL_HDR_BINARY
+                       && target_tag != SRL_HDR_STR_UTF8
+                       && ( target_tag < SRL_HDR_SHORT_BINARY_LOW
+                         || target_tag > SRL_HDR_SHORT_BINARY_HIGH ) ))
+        {
+            SRL_RDR_ERRORf1(dec->pbuf, "COPY target %d is not a string", (int)ofs);
+        }
+    }
+    if (dec->copy_strings) {
+        /* A later COPY of the same string shares the first copy's buffer
+         * through copy-on-write where Perl supports it, so a big string
+         * repeated by many COPYs is not rebuilt for each of them. */
+        SV *shared = (SV *)PTABLE_fetch(dec->copy_strings, (void *)target_start);
+        if (shared) {
+            sv_setsv_flags(into, shared, SRL_SV_COW_FLAGS);
+#ifdef PERL_COPY_ON_WRITE
+            /* A buffer counts its sharers in one byte, so after about 254
+             * of them sv_setsv() makes a full copy. Share that new buffer
+             * from now on, rather than copying every later COPY in full. */
+            if (SvPOK(into) && SvPVX_const(into) != SvPVX_const(shared))
+                sv_setsv_flags(shared, into, SRL_SV_COW_FLAGS);
+#endif
+            return;
+        }
+    }
     dec->save_pos= dec->buf.pos;
     dec->buf.pos= target_start;
     /* Bound the entire copied value, including lengths and nested values,
@@ -3414,6 +3473,17 @@ srl_read_copy(pTHX_ srl_decoder_t *dec, SV* into)
     dec->buf.end= packet_end;
     dec->buf.pos= dec->save_pos;
     dec->save_pos= 0;
+    {
+        SV *shared;
+        if (!dec->copy_strings) {
+            dec->copy_strings = PTABLE_new();
+            dec->copy_strings_av = newAV();
+        }
+        shared = newSV(0);
+        sv_setsv_flags(shared, into, SRL_SV_COW_FLAGS);
+        av_push(dec->copy_strings_av, shared);
+        PTABLE_store(dec->copy_strings, (void *)target_start, shared);
+    }
 }
 
 

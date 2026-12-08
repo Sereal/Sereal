@@ -9,7 +9,7 @@ BEGIN { lib->import('lib') if !-d 't' }
 use Test::More;
 use IPC::Open3      qw(open3);
 use File::Temp      qw(tempfile);
-use Sereal::TestSet qw(read_varint_at);
+use Sereal::TestSet qw(read_varint_at perl_lib_args);
 use Sereal::Decoder;
 use Sereal::Decoder::Constants qw(SRL_PROTOCOL_ENCODING_CHECKSUM);
 use Sereal::TestSet::Corpus    qw(read_packet);
@@ -79,7 +79,7 @@ sub run_hobodecoder {
     *HOBOSTDERR = $stderr;
     my $pid = open3(
         '<&HOBOSTDIN',                 '>&HOBOSTDOUT', '>&HOBOSTDERR',
-        $^X,                           '-Mblib',
+        $^X,                           perl_lib_args(),
         'author_tools/hobodecoder.pl', @args
     );
     binmode $stdout;

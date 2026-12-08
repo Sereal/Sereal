@@ -156,6 +156,34 @@ sub capture_warnings {
     );
 }
 
+# Policy names mix hyphens and underscores; either spelling works in every
+# name, and both spellings select the same policy.
+{
+    my @names = qw(
+        verify-if-available die allow_unsigned require_key require
+        require_v1 require_v2 require_v3 ignore ignore-warn
+    );
+    my $unsigned = Header(6) . "\x07";
+    for my $name (@names) {
+        ( my $swapped = $name ) =~ tr/-_/_-/;
+        for my $spelling ( $name, $swapped ) {
+            my $dec = eval {
+                Sereal::Decoder->new( { checksum_policy => $spelling, checksum_key => $misspelled_key } );
+            };
+            ok( $dec, "Decoder accepts checksum_policy '$spelling'" ) or diag($@);
+            my $ok = eval { $dec->decode($unsigned); 1 } ? 1 : 0;
+            is( $ok, ( $name =~ /^require/ ? 0 : 1 ),
+                "'$spelling' handles an unsigned packet like '$name'" );
+        }
+    }
+    for my $spelling (qw(require_key require-key require_v3 require-v3)) {
+        eval { Sereal::Decoder->new( { checksum_policy => $spelling } ) };
+        like( $@, qr/requires a checksum key/, "'$spelling' requires a key at construction" );
+    }
+    eval { Sereal::Decoder->new( { checksum_policy => 'require--v3' } ) };
+    like( $@, qr/Invalid checksum_policy/, 'separators are swapped, not collapsed' );
+}
+
 unless ( have_encoder_and_decoder(6.000_003) ) {
     my $corpus   = File::Spec->catdir( 't', 'data', 'packet_corpus' );
     my @fixtures = (

@@ -15,7 +15,14 @@ for my $version ( 1 .. 6 ) {
             [ 'scalar reference', "\x28\x07", 1 ], [ 'integer', "\x07",          0 ],
             [ 'string',           "\x61x",    0 ], [ 'object',  "\x2c\x61X\x40", 1 ] )
         {
-            my $out      = $dec->decode( $header . "\x42" . $case->[1] . "\x2f" . chr($offset) );
+            my $packet = $header . "\x42" . $case->[1] . "\x2f" . chr($offset);
+            if ( $case->[0] ne 'string' ) {
+                # COPY may only repeat a string.
+                eval { $dec->decode($packet); 1 };
+                like( $@, qr/COPY target $offset is not a string/, "$label COPY of $case->[0] is rejected" );
+                next;
+            }
+            my $out      = $dec->decode($packet);
             my $readonly = $options->{set_readonly}
                 || ( $options->{set_readonly_scalars} && !$case->[2] );
             is(

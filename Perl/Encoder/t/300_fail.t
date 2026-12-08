@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use File::Spec;
-use Test::Warn;
+use Test2::Tools::Warnings qw(warnings);
 
 use lib File::Spec->catdir(qw(t lib));
 
@@ -85,11 +85,11 @@ SCOPE: {
 SCOPE: {
     my $e   = Sereal::Encoder->new( { stringify_unknown => 1, warn_unknown => 1 } );
     my $sub = sub { };
-    warning_like {
+    my $warnings = warnings {
         $ok = eval { $out = $e->encode($sub); 1 };
-    }
-    qr/Sereal/,
-        "warn_unknown warns about stringified sub";
+    };
+    is( scalar @$warnings, 1, 'warn_unknown emits one warning for a stringified sub' );
+    like( $warnings->[0] // '', qr/Sereal/, 'warn_unknown warns about stringified sub' );
 }
 
 # test that blessed code refs with stringify_unknown don't throw exceptions
@@ -144,27 +144,33 @@ SCOPE: {
 
     # test that we get a warning with warn_unknown
     $e = Sereal::Encoder->new( { stringify_unknown => 1, warn_unknown => 1 } );
-    warning_like {
+    my $warnings = warnings {
         $ok = eval { $out = $e->encode($sub); 1 };
-    }
-    qr/Sereal/,
-        "warn_unknown warns about stringified sub despite overloading";
+    };
+    is( scalar @$warnings, 1, 'warn_unknown emits one warning despite overloading' );
+    like(
+        $warnings->[0] // '', qr/Sereal/,
+        'warn_unknown warns about stringified sub despite overloading'
+    );
 
     # Test that we do NOT get a warning with warn_unknown set to -1
-    # FIXME Test::Warn doesn't have a "no_warnings" function, so let's just
-    #       run this for now and hope the user will be spooked by the warning
-    #       if there is one. Duh.
     $e   = Sereal::Encoder->new( { stringify_unknown => 1, warn_unknown => -1 } );
-    $out = $e->encode($sub);
+    is_deeply(
+        warnings { $out = $e->encode($sub) }, [],
+        'overloaded code does not warn with warn_unknown -1'
+    );
     ok( defined $out && $out !~ /CODE/ && $out !~ "Blessed", "RV of encode makes some sense" );
 
     # Test that we DO get a warning for non-overloaded unsupported stuff
     my $sub2 = BlessedCodeRef->new("hello");
-    warning_like {
+    $warnings = warnings {
         $ok = eval { $out = $e->encode($sub2); 1 };
-    }
-    qr/Sereal/,
-        "warn_unknown == -1 warns about stringified sub without overloading";
+    };
+    is( scalar @$warnings, 1, 'warn_unknown -1 emits one warning without overloading' );
+    like(
+        $warnings->[0] // '', qr/Sereal/,
+        'warn_unknown == -1 warns about stringified sub without overloading'
+    );
 }
 
 {

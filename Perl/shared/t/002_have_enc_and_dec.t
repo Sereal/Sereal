@@ -19,9 +19,11 @@ if (  !$problem
 else {
     plan skip_all => 'Must have both encoder and decoder to run this test.';
 }
-diag "Testing with both encoder and decoder.";
-diag "Sereal::Decoder v$Sereal::Decoder::VERSION";
-diag "Sereal::Encoder v$Sereal::Encoder::VERSION";
+# Report the versions under test, but keep a Perl core test run quiet.
+my $report = $ENV{PERL_CORE} ? \&note : \&diag;
+$report->("Testing with both encoder and decoder.");
+$report->("Sereal::Decoder v$Sereal::Decoder::VERSION");
+$report->("Sereal::Encoder v$Sereal::Encoder::VERSION");
 my $show_diag;
 cmp_ok( $Sereal::Encoder::VERSION, '<=', $Sereal::Decoder::VERSION,
     "Check that Decoder version is newer or the same as Encoder" )

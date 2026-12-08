@@ -5,7 +5,7 @@ use warnings;
 use Carp qw/croak/;
 use XSLoader;
 
-our $VERSION    = '7.009';
+our $VERSION    = '7.011';
 our $XS_VERSION = $VERSION; $VERSION = eval $VERSION;
 
 our $ChecksumPolicy;
@@ -639,6 +639,9 @@ C<'allow_unsigned'> is an alias for C<'die'>. On the Decoder, it accepts
 unsigned packets but strictly verifies checksums when present.
 
 =back
+
+Hyphens and underscores are interchangeable in every policy name, so
+C<verify_if_available> and C<require-v2> work as well.
 
 Construction fails if a required key is missing or the selected mode is
 too low. C<'die'> and the C<'require'> policies require exactly 16 key

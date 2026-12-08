@@ -49,16 +49,16 @@ rejects( $HASHREF . $key . $HASH . varint(0),            'bare HASH as a hash va
 rejects( $REFN . $ARRAY . varint(1) . $HASH . varint(0), 'bare HASH inside a referenced array' );
 rejects( $ARRAY . varint(0), 'bare ARRAY as header user data', header => 1 );
 
-# COPY re-parses the bytes at its target. A target that is an ARRAY tag
-# (rather than the REFN preceding it) must be rejected the same way.
+# COPY may only repeat a string, so a COPY whose target is an ARRAY tag
+# (rather than the REFN preceding it) is rejected.
 for my $version ( 2 .. 6 ) {
     my $body   = $REFN . chr( 0x2b | TRACK_FLAG ) . varint(1) . $one;         # body offset 3 is the ARRAY tag
     my $packet = Header($version) . $ARRAYREF2 . $body . $COPY . varint(3);
     my $ok     = eval { $dec->decode($packet); 1 };
     ok( !$ok, "v$version COPY of an ARRAY tag is rejected" );
     like(
-        $@, qr/ARRAY.*REFN|REFN.*ARRAY/,
-        "v$version COPY of an ARRAY tag explains that REFN is required"
+        $@, qr/COPY target 3 is not a string/,
+        "v$version COPY of an ARRAY tag explains that COPY needs a string"
     );
 }
 

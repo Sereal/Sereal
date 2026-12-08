@@ -5,7 +5,7 @@ use warnings;
 use Carp qw/croak/;
 use XSLoader;
 
-our $VERSION    = '7.009';
+our $VERSION    = '7.011';
 our $XS_VERSION = $VERSION; $VERSION = eval $VERSION;
 
 our $ChecksumPolicy;
@@ -450,6 +450,9 @@ configured.
 checksummed packet.
 
 =back
+
+Hyphens and underscores are interchangeable in every policy name, so
+C<verify_if_available> and C<require-v2> work as well.
 
 The v1, v2 and v3 names refer to checksum modes. Policies other than the
 C<'require'> policies accept unsigned packets. C<'die'> and the

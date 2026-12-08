@@ -10,7 +10,17 @@ Revision history for Perl extension Sereal-Decoder
 * require a version 7 Decoder.                                 *
 ****************************************************************
 
-Unreleased
+7.011
+    * Reject a COPY whose target is not a string. Encoders only ever COPY
+      repeated strings; a COPY of a container let a small document build
+      an enormous structure.
+    * Share one string buffer between repeated COPYs of the same string,
+      through copy-on-write on perls that support it, instead of rebuilding
+      the string for every COPY.
+    * Accept hyphens and underscores interchangeably in checksum policy
+      names.
+    * Allocate the reference table on demand and speed up decoding scalar
+      hash values (PR #357).
     * Compare bundled Snappy literal lengths as unsigned values so large
       lengths are checked against the available input correctly (PR #100).
     * Use the configured archiver for bundled Zstd, including configure-time
@@ -19,6 +29,16 @@ Unreleased
       single-value decoding helper used by Sereal::Path::Iterator.
     * Preserve shared build overrides during nested MakeMaker
       configuration, fixing ancillary parallel bundled builds.
+    * Use Test2 for warning checks and remove unused external test
+      helper prerequisites.
+    * Build and test inside a Perl core tree. Under PERL_CORE, skip the
+      library probes that miniperl cannot run and always use the bundled
+      compression libraries. Child perls in the tests load the modules
+      from core's library path.
+    * Build the bundled Zstd with nmake and Microsoft's C compiler.
+    * Fix a false binary128 underflow test failure with MSVC, whose
+      maths library rounds 2**-1075 away from zero.
+    * Skip the build tools test when no C compiler is on PATH.
 
 7.009
     * Make the Zstd re-entrancy test independent of hash order and

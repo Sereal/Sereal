@@ -6,7 +6,7 @@ use File::Temp qw(tempdir);
 use Test::More;
 use lib File::Spec->catdir(qw(t lib));
 BEGIN { lib->import('lib') if !-d 't' }
-use Sereal::TestSet qw(have_encoder_and_decoder);
+use Sereal::TestSet qw(have_encoder_and_decoder perl_lib_args);
 use Sereal::Encoder;
 
 plan skip_all => 'Did not find right version of decoder' if !have_encoder_and_decoder();
@@ -23,7 +23,7 @@ sub run_child {
     print {$script} $code;
     close $script or die "close $child_file: $!";
     my @decoder_blib = -d '../Decoder/blib' ? ('-Mblib=../Decoder') : ();
-    open my $fh, '-|', $^X, '-Mblib', @decoder_blib, $child_file
+    open my $fh, '-|', $^X, perl_lib_args(), @decoder_blib, $child_file
         or die "start child: $!";
     my $output = do { local $/; <$fh> };
     close($fh);
