@@ -81,7 +81,9 @@ static BOOL reuse_object(srl_encoder_t *enc, id obj)
         enc->hdr[prevOffset] |= SRL_HDR_TRACK_FLAG;
         return YES;
     } else if (obj != [NSNull null] && ![obj isKindOfClass:[NSNumber class]] &&
-               !(enc->shk && [obj isKindOfClass:[NSString class]]))
+               // strings and data are Perl scalars: a REFP to one decodes as a reference to it,
+               // so repeats are written again, or as a COPY, by encode_string and encode_binary
+               ![obj isKindOfClass:[NSString class]] && ![obj isKindOfClass:[NSData class]])
     {
         ssize_t offset = *enc->ofx + 1;
         

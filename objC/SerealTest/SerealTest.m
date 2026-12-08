@@ -535,6 +535,20 @@ static NSData *hex(const char *string)
                          @"checksummed non-incremental Snappy: %@", err);
 }
 
+- (void)testRepeatedStrings
+{
+    // repeated string and data instances must not become REFP tags, which Perl reads as references
+    NSString *s = @"CIAO CIAO CIAO CIAO";
+    NSString *t = @"ab";
+    NSData *d = [NSData dataWithBytes:"abcdefgh" length:8];
+    NSData *data = [@[s, s, t, t, d, d] encodeSrl];
+    const char expected[] = "=srl\x02\x00\x46"
+        "\x27\x13" "CIAO CIAO CIAO CIAO" "\x2f\x02"
+        "\x27\x02" "ab" "\x27\x02" "ab"
+        "\x68" "abcdefgh" "\x2f\x21";
+    STAssertEqualObjects(data, [NSData dataWithBytes:expected length:sizeof expected - 1], @"unexpected encoding %@", data);
+}
+
 - (void)testUncompressedSizeLimit
 {
     NSData *data = fixture(@"snappy_v7");
@@ -642,9 +656,9 @@ static NSData *hex(const char *string)
 
     NSString *ciaostr = [obj objectForKey:@"key"];
     STAssertEqualObjects(ciaostr, ciao, @"Didn't get the same value for 'key'");
+    // a repeated string is a COPY of the first, not a reference to it
     NSString *ciaoref = [obj objectForKey:@"refp"];
-    //STAssertEquals(ciaoref, ciao, @"Didn't get the same instance for 'refp'");
-    STAssertTrue(ciaostr == ciaoref, @"Didn't get the same instance for 'refp'");
+    STAssertEqualObjects(ciaostr, ciaoref, @"Didn't get the same value for 'refp'");
 
     NSString *ciaocopy = [obj objectForKey:@"copy"];
     STAssertFalse(ciaostr == ciaocopy, @"Got the same instance for 'copy'");
@@ -688,7 +702,7 @@ static NSData *hex(const char *string)
 
     NSData *data2 = [obj objectForKey:@"data2"];
     STAssertTrue([data2 isKindOfClass:[NSData class]], @"Can't get back a NSData object");
-    STAssertTrue(data1 == data2, @"NSData objects are not the same instances");
+    STAssertEqualObjects(data1, data2, @"NSData objects differ");
     
     NSData *data3 = [obj objectForKey:@"data3"];
     STAssertTrue([data3 isKindOfClass:[NSData class]], @"Can't get back a NSData object");
