@@ -440,19 +440,19 @@ ok(new Sereal.Decoder({maxDepth: 1}).decodeDocument(v3doc(scalarRefs)).body !== 
     accepts(ascii40, repeat("a", 40), "long ASCII");
     accepts("00", "\u0000", "NUL");
     accepts("7f", "\u007f", "DEL");
-    accepts(repeat("61", 7) + "cebb", "aaaaaaaλ", "short ASCII then two-byte");
-    accepts(ascii40 + "cebb", repeat("a", 40) + "λ", "long ASCII then two-byte");
+    accepts(repeat("61", 7) + "cebb", "aaaaaaa\u03bb", "short ASCII then two-byte");
+    accepts(ascii40 + "cebb", repeat("a", 40) + "\u03bb", "long ASCII then two-byte");
     accepts("c280", "\u0080", "lowest two-byte");
-    accepts("dfbf", "߿", "highest two-byte");
-    accepts("e0a080", "ࠀ", "lowest three-byte");
-    accepts("ed9fbf", "퟿", "below the surrogates");
-    accepts("ee8080", "", "above the surrogates");
-    accepts("efbfbf", "￿", "U+FFFF");
-    accepts("efbbbf41", "﻿A", "leading BOM kept");
-    accepts("41efbbbf", "A﻿", "BOM inside kept");
-    accepts("f0908080", "𐀀", "lowest four-byte");
-    accepts("f09f9880", "😀", "emoji");
-    accepts("f48fbfbf", "􏿿", "U+10FFFF");
+    accepts("dfbf", "\u07ff", "highest two-byte");
+    accepts("e0a080", "\u0800", "lowest three-byte");
+    accepts("ed9fbf", "\ud7ff", "below the surrogates");
+    accepts("ee8080", "\ue000", "above the surrogates");
+    accepts("efbfbf", "\uffff", "U+FFFF");
+    accepts("efbbbf41", "\ufeffA", "leading BOM kept");
+    accepts("41efbbbf", "A\ufeff", "BOM inside kept");
+    accepts("f0908080", "\ud800\udc00", "lowest four-byte");
+    accepts("f09f9880", "\ud83d\ude00", "emoji");
+    accepts("f48fbfbf", "\udbff\udfff", "U+10FFFF");
     refuses("80", "lone continuation byte");
     refuses("61bf", "continuation byte after ASCII");
     refuses("c080", "overlong NUL");
@@ -484,7 +484,7 @@ ok(new Sereal.Decoder({maxDepth: 1}).decodeDocument(v3doc(scalarRefs)).body !== 
             e && (e.msg || e.message));
     }
     var h = dec("52" + str("cebb") + "01" + str("616263") + "02");
-    ok(JSON.stringify(h) === '{"λ":1,"abc":2}', label + " STR_UTF8 hash keys", JSON.stringify(h));
+    ok(JSON.stringify(h) === '{"\u03bb":1,"abc":2}', label + " STR_UTF8 hash keys", JSON.stringify(h));
 });
 
 // Hash keys become own enumerable, writable, configurable data properties,
