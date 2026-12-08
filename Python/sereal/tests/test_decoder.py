@@ -6,6 +6,7 @@ import zlib
 from sereal import decoder as decoder_mod
 from sereal.decoder import SrlDecoder
 from sereal.exception import SrlError
+from sereal.tests._impl import both_implementations
 
 
 def _encode_varint(n):
@@ -59,6 +60,7 @@ ISSUE_299_BODY = bytes.fromhex(
 ISSUE_299_EXPECTED = [{'projects': 'MYPROJ', 'name': 'DUMMY_FEATURE_NAME', 'id': 1, 'enabled': 'y'}]
 
 
+@both_implementations
 class TestDecoderCompatibility(unittest.TestCase):
     def test_issue_299_uncompressed_v4(self):
         packet = _wrap_packet(4, 0, ISSUE_299_BODY)
@@ -97,11 +99,13 @@ class TestDecoderCompatibility(unittest.TestCase):
         self.assertEqual(SrlDecoder().decode(packet), ['a', 'a', 'a'])
 
     def test_zstd_missing_library_rejected(self):
+        # The mocks hide the Python zstd bindings, which only the pure
+        # Python decoder uses.
         packet = _wrap_packet(4, 4, b'\x01\x00')
         with mock.patch.object(decoder_mod, '_stdlib_zstd', None), \
                 mock.patch.object(decoder_mod, '_zstandard', None):
             with self.assertRaises(SrlError) as cm:
-                SrlDecoder().decode(packet)
+                SrlDecoder(pure_python=True).decode(packet)
             self.assertIn('zstd', str(cm.exception))
 
     def test_zlib_malformed_cases(self):
