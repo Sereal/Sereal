@@ -7,6 +7,7 @@ author_tools/hobodecoder.pl
 author_tools/numeric_str_length.c
 author_tools/siphash_vectors.c
 author_tools/stringify_test.c
+author_tools/uaf_temporary_handle.pl
 author_tools/update_encoder_flag_consts.pl
 author_tools/update_from_header.pl
 author_tools/valgrind.supp
@@ -138,6 +139,7 @@ t/800_threads.t
 t/900_reentrancy.t
 t/900_regr_compress_bounds.t
 t/901_forged_handle.t
+t/901_regr_savestack_scope.t
 t/902_regr_scalar_fastpath.t
 t/903_regr_str_dedupe.t
 t/904_regr_buffer_growth.t
