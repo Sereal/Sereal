@@ -887,7 +887,7 @@ srl_empty_encoder_struct(pTHX)
     enc->protocol_version = SRL_PROTOCOL_VERSION;
     enc->max_recursion_depth = DEFAULT_MAX_RECUR_DEPTH;
     enc->default_recursion_depth = DEFAULT_MAX_RECUR_DEPTH;
-    enc->recursion_stack_base = NULL;
+    enc->recursion_stack_bottom = NULL;
     enc->zstd_cctx = NULL;
 
     return enc;
@@ -1347,7 +1347,7 @@ srl_build_encoder_struct_alike(pTHX_ srl_encoder_t *proto)
     enc->flags = proto->flags;
     enc->max_recursion_depth = proto->max_recursion_depth;
     enc->default_recursion_depth = proto->default_recursion_depth;
-    enc->recursion_stack_base = proto->recursion_stack_base;
+    enc->recursion_stack_bottom = proto->recursion_stack_bottom;
     enc->compress_threshold = proto->compress_threshold;
     enc->compress_level = proto->compress_level;
     enc->zstd_cctx = NULL;
@@ -1950,9 +1950,11 @@ srl_dump_data_structure(pTHX_ srl_encoder_t *enc, SV *src, SV *user_header_src)
     U32 compress_flags;
     ptrdiff_t sereal_header_len;
 
-    srl_refresh_stack_limit(enc->default_recursion_depth, &enc->recursion_stack_base,
-                            &enc->max_recursion_depth);
     enc = srl_prepare_encoder(aTHX_ enc);
+    /* After srl_prepare_encoder(), so a FREEZE hook reusing this object
+     * sizes the copy it gets, not the encoder still running above it. */
+    srl_refresh_stack_limit(enc->default_recursion_depth, &enc->recursion_stack_bottom,
+                            &enc->max_recursion_depth);
     enc->encoding_header = 0;
     enc->root_src = src;
     enc->header_src = user_header_src;

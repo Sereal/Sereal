@@ -190,17 +190,18 @@ srl_handle_unknown_option_keys(pTHX_ AV *keys, SV *policy_value,
  * default limits, but a stock Windows perl.exe reserves 1 MB, which an
  * MSVC Debug build exhausts after one to two thousand levels.
  *
- * On Windows, measure the thread's reserved stack and cap the limit at
- * what it can hold, assuming SRL_STACK_BYTES_PER_LEVEL bytes per level and
- * keeping SRL_STACK_RESERVE bytes for the caller and for callbacks. Only
- * defaults go through here: an explicit max_recursion_depth is the
- * caller's to size.
+ * On Windows, cap the limit at what the stack left below the caller can
+ * hold, assuming SRL_STACK_BYTES_PER_LEVEL bytes per level and keeping
+ * SRL_STACK_RESERVE bytes for callbacks and the system. Measuring what is
+ * left, rather than the whole stack, also covers an encoder or decoder
+ * used from a FREEZE or THAW hook deep inside another one. Only defaults
+ * go through here: an explicit max_recursion_depth is the caller's to
+ * size.
  *
- * An object may be used from threads with different stacks, for example
- * one created in the main thread and cloned into a thread started with a
- * small stack_size, so the limit is checked again on each call. Only the
- * stack base, read from the thread information block, is compared; the
- * VirtualQuery call that sizes the stack runs when it changes. */
+ * The limit is recomputed on each encode or decode call from the current
+ * stack position. The bottom of the stack comes from VirtualQuery, which
+ * is a system call, so it is cached and looked up again only when the
+ * call runs on a different stack. */
 #ifndef SRL_STACK_BYTES_PER_LEVEL
 #   define SRL_STACK_BYTES_PER_LEVEL 1024
 #endif
@@ -212,48 +213,47 @@ srl_handle_unknown_option_keys(pTHX_ AV *keys, SV *policy_value,
 #if defined(_WIN32) && !defined(__CYGWIN__)
 /* perl.h has included <windows.h> through win32.h */
 
-static UV
-srl_stack_limited_depth(UV depth)
+/* Set *limit from default_depth for the stack below the caller, unless
+ * default_depth is 0 (an explicit limit). *stack_bottom caches the lowest
+ * address of the stack the last call ran on. */
+static void
+srl_refresh_stack_limit(UV default_depth, void **stack_bottom, UV *limit)
 {
-    MEMORY_BASIC_INFORMATION mbi;
-    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    NT_TIB *tib;
+    char *here = (char *)&tib;
     char *top, *bottom;
-    UV size, fits;
+    UV room, fits;
 
-    /* StackBase is the top of the stack; the reservation's allocation base
-     * is its bottom, however much of it is committed so far. */
-    if (!tib || !VirtualQuery((LPCVOID)&mbi, &mbi, sizeof(mbi)))
-        return depth;
+    if (!default_depth)
+        return;
+    *limit = default_depth;
+    tib = (NT_TIB *)NtCurrentTeb();
+    if (!tib)
+        return;
     top = (char *)tib->StackBase;
-    bottom = (char *)mbi.AllocationBase;
-    if (top <= bottom)
-        return depth;
-    size = (UV)(top - bottom);
-    if (size <= SRL_STACK_RESERVE)
-        return SRL_STACK_MIN_DEPTH < depth ? SRL_STACK_MIN_DEPTH : depth;
-    fits = (size - SRL_STACK_RESERVE) / SRL_STACK_BYTES_PER_LEVEL;
+    bottom = (char *)*stack_bottom;
+    if (!bottom || here <= bottom || here >= top) {
+        /* The reservation's allocation base is the bottom of the stack,
+         * however much of it is committed so far. */
+        MEMORY_BASIC_INFORMATION mbi;
+        if (!VirtualQuery((LPCVOID)here, &mbi, sizeof(mbi)))
+            return;
+        bottom = (char *)mbi.AllocationBase;
+        if (here <= bottom || here >= top)
+            return;
+        *stack_bottom = bottom;
+    }
+    room = (UV)(here - bottom);
+    fits = room > SRL_STACK_RESERVE
+         ? (room - SRL_STACK_RESERVE) / SRL_STACK_BYTES_PER_LEVEL
+         : 0;
     if (fits < SRL_STACK_MIN_DEPTH)
         fits = SRL_STACK_MIN_DEPTH;
-    return fits < depth ? fits : depth;
-}
-
-/* Set *limit from default_depth for the calling thread's stack, unless
- * default_depth is 0 (an explicit limit) or *stack_base shows the limit
- * was already computed for this stack. */
-static void
-srl_refresh_stack_limit(UV default_depth, void **stack_base, UV *limit)
-{
-    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
-    void *base = tib ? tib->StackBase : NULL;
-
-    if (!default_depth || (base && base == *stack_base))
-        return;
-    *limit = srl_stack_limited_depth(default_depth);
-    *stack_base = base;
+    if (fits < default_depth)
+        *limit = fits;
 }
 #else
-#define srl_stack_limited_depth(depth) (depth)
-#define srl_refresh_stack_limit(default_depth, stack_base, limit) ((void)0)
+#define srl_refresh_stack_limit(default_depth, stack_bottom, limit) ((void)0)
 #endif
 
 #endif

@@ -726,11 +726,11 @@ C<allow_classes> is defined.
 
 Maximum recursion depth, default 4096 on Cygwin and 8192 elsewhere. On
 Windows the default, and the C<paranoid> default, are lowered to what
-the stack of the thread using the object can hold, so that a stock
-C<perl.exe> with a 1 MB stack reports the depth error instead of
-crashing. A limit set explicitly is used as given. The limit is
-approximate and depends on the structures encountered. Deep recursion
-can exhaust the C stack; raising this limit can cause a crash.
+the stack left at each call can hold, so that a stock C<perl.exe> with a
+1 MB stack reports the depth error instead of crashing. A limit set
+explicitly is used as given. The limit is approximate and depends on the
+structures encountered. Deep recursion can exhaust the C stack; raising
+this limit can cause a crash.
 
 =head4 paranoid
 

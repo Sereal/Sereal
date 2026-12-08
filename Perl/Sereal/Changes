@@ -17,8 +17,8 @@ from the the Encoder and Decoder changelogs:
 ****************************************************************
 
 7.011
-    * On Windows, scale the default recursion limits to the thread's stack,
-      so deep data no longer crashes a stock perl.exe.
+    * On Windows, scale the default recursion limits to the stack left
+      at each call, so deep data no longer crashes a stock perl.exe.
     * Copyright notices name Yves Orton alongside Steffen Mueller, with the
       years each has worked on Sereal.
     * Decoder: reject Snappy bodies that end inside a copy offset.

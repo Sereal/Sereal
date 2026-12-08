@@ -320,7 +320,7 @@ srl_build_decoder_struct(pTHX_ HV *opt, sv_with_hash *options,
     dec->ref_seenhash = NULL;
     dec->max_recursion_depth = DEFAULT_MAX_RECUR_DEPTH;
     dec->default_recursion_depth = DEFAULT_MAX_RECUR_DEPTH;
-    dec->recursion_stack_base = NULL;
+    dec->recursion_stack_bottom = NULL;
      /* 0 == any number for array, hash & string */
     dec->max_num_hash_entries = 0;
     dec->max_num_array_entries = 0;
@@ -733,7 +733,7 @@ srl_build_decoder_struct_alike(pTHX_ srl_decoder_t *proto)
     dec->ref_seenhash = NULL;
     dec->max_recursion_depth = proto->max_recursion_depth;
     dec->default_recursion_depth = proto->default_recursion_depth;
-    dec->recursion_stack_base = proto->recursion_stack_base;
+    dec->recursion_stack_bottom = proto->recursion_stack_bottom;
     dec->max_num_hash_entries = proto->max_num_hash_entries;
     dec->max_num_array_entries = proto->max_num_array_entries;
     dec->max_string_length = proto->max_string_length;
@@ -1110,9 +1110,6 @@ srl_begin_decoding(pTHX_ srl_decoder_t *dec, SV *src, UV start_offset, int copy_
     STRLEN len;
     unsigned char *tmp;
 
-    srl_refresh_stack_limit(dec->default_recursion_depth, &dec->recursion_stack_base,
-                            &dec->max_recursion_depth);
-
     /* Check whether decoder is in use and create a new one on the
      * fly if necessary. Should only happen in edge cases such as
      * a THAW hook calling back into the same decoder. */
@@ -1121,6 +1118,10 @@ srl_begin_decoding(pTHX_ srl_decoder_t *dec, SV *src, UV start_offset, int copy_
         dec = srl_build_decoder_struct_alike(aTHX_ proto);
         SRL_DEC_UNSET_OPTION(dec, SRL_F_DECODER_REUSE);
     }
+    /* After the copy above, so a THAW hook reusing this object sizes the
+     * copy it gets, not the decoder still running above it. */
+    srl_refresh_stack_limit(dec->default_recursion_depth, &dec->recursion_stack_bottom,
+                            &dec->max_recursion_depth);
 
     /* Needs to be before setting DIRTY because DIRTY is volatile. */
     SRL_DEC_RESET_VOLATILE_FLAGS(dec);
