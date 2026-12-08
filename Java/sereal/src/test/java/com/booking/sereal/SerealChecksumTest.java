@@ -252,4 +252,26 @@ public class SerealChecksumTest {
     assertMessage("Unknown Sereal version 8", assertThrows(IllegalArgumentException.class,
         () -> new EncoderOptions().protocolVersion(8)));
   }
+
+  @Test
+  public void policyNames() {
+    assertNames(Policy.VERIFY_IF_AVAILABLE, "verify-if-available", "verify_if_available",
+        "verify-if_available", "verify_if-available");
+    assertNames(Policy.DIE, "die", "allow_unsigned", "allow-unsigned");
+    assertNames(Policy.REQUIRE_KEY, "require", "require_key", "require-key", "require_v1", "require-v1");
+    assertNames(Policy.REQUIRE_V2, "require_v2", "require-v2");
+    assertNames(Policy.REQUIRE_V3, "require_v3", "require-v3");
+    assertNames(Policy.IGNORE, "ignore");
+    assertNames(Policy.IGNORE_WARN, "ignore_warn", "ignore-warn");
+
+    for (String name : new String[]{null, "", "Require_v1", "require--v2", " require-v3", "verifyifavailable"}) {
+      assertThrows(IllegalArgumentException.class, () -> Policy.fromName(name));
+    }
+  }
+
+  private static void assertNames(Policy expected, String... names) {
+    for (String name : names) {
+      assertEquals(name, expected, Policy.fromName(name));
+    }
+  }
 }

@@ -118,9 +118,9 @@ public class Decoder implements SerealHeader {
   }
 
   static void checkChecksumOptions(byte[][] keys, SerealChecksum.Policy policy) {
-    if (policy == SerealChecksum.Policy.REQUIRE_KEY
+    if (policy.minimumType >= 0
         && keys[0] == null && keys[1] == null && keys[2] == null) {
-      throw new IllegalArgumentException("checksum policy REQUIRE_KEY requires at least one checksum key");
+      throw new IllegalArgumentException("checksum policy " + policy + " requires at least one checksum key");
     }
   }
 
@@ -188,9 +188,7 @@ public class Decoder implements SerealHeader {
     if (hasChecksum && protocolVersion < 6) {
       throw new SerealException("Checksummed Sereal documents require protocol version 6 or later");
     }
-    if (!hasChecksum && checksumPolicy == SerealChecksum.Policy.REQUIRE_KEY) {
-      throw new SerealException("checksum_policy 'require_key' requires a checksummed packet");
-    }
+    checksumPolicy.checkPresence(hasChecksum);
 
     encoding = (protoAndFlags >> 4) & SRL_ENCODING_BASE_MASK;
     if (encoding == 1 && protocolVersion >= 2 && !hasChecksum) {

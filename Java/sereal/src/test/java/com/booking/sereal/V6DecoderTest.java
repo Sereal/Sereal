@@ -337,4 +337,24 @@ public class V6DecoderTest {
     }
     assertTrue(captured.toString().startsWith("Sereal: Decoding checksummed"));
   }
+
+  @Test
+  public void minimumChecksumType() throws SerealException {
+    String[] signed = {V6Vectors.RAW_V0KEY, V6Vectors.RAW_V1KEY, V6Vectors.RAW_V2KEY};
+    for (Policy policy : Arrays.asList(Policy.REQUIRE_V2, Policy.REQUIRE_V3)) {
+      DecoderOptions options = keyed().checksumPolicy(policy);
+      int minimum = policy == Policy.REQUIRE_V2 ? 1 : 2;
+      assertFails("requires a checksummed packet", () -> decode(options, V6Vectors.PLAIN_V6));
+      for (int type = 0; type < signed.length; type++) {
+        String packet = signed[type];
+        if (type < minimum) {
+          assertFails("requires checksum type " + minimum, () -> decode(options, packet));
+        } else {
+          assertEquals(normalize(decode(keyed(), packet)), normalize(decode(options, packet)));
+        }
+      }
+      assertFails("verification failed", () -> decode(
+          new DecoderOptions().checksumV2Key(new byte[16]).checksumPolicy(policy), V6Vectors.RAW_V2KEY_7));
+    }
+  }
 }

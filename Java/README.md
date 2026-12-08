@@ -98,18 +98,25 @@ are three checksum types, each with its own 16-byte key option:
 
 An encoder takes exactly one key, which selects the checksum type it
 emits. Keys require protocol version 6 or later. A decoder can hold a key for each
-type. `DecoderOptions.checksumPolicy()` decides what happens:
+type. Use `SerealChecksum.Policy.fromName(name)` to read a policy from
+configuration. Names are case-sensitive. Each separator may be a hyphen or
+an underscore, so `verify_if-available` and `verify-if-available` select
+the same policy. The lowercase enum names are accepted, as are `allow_unsigned`
+for `DIE` and `require` or `require_v1` for `REQUIRE_KEY`.
 
 | policy                          | unsigned document | signed, key for its type | signed, no key / unknown type |
 |---------------------------------|-------------------|--------------------------|-------------------------------|
 | `VERIFY_IF_AVAILABLE` (default) | accepted          | verified                 | warning, decoded unauthenticated |
 | `DIE`                           | accepted          | verified                 | error                         |
 | `REQUIRE_KEY`                   | error             | verified                 | error                         |
+| `REQUIRE_V2`                    | error             | verified for wire type 1 or higher, otherwise error | error |
+| `REQUIRE_V3`                    | error             | verified for wire type 2 or higher, otherwise error | error |
 | `IGNORE`                        | accepted          | not verified             | not verified                  |
 | `IGNORE_WARN`                   | accepted          | warning, not verified    | warning, not verified         |
 
-A checksum mismatch is always an error when the tag is verified. `REQUIRE_KEY`
-needs at least one key at construction time (decoder and encoder). Warnings
+A checksum mismatch is always an error when the tag is verified. The
+`REQUIRE` policies need at least one key at construction time. Encoders
+enforce the same minimum wire type when signing. Warnings
 go to `checksumWarningHandler()`, which by default prints `Sereal: <message>`
 to standard error, as Perl's `warn` does.
 

@@ -2,6 +2,7 @@ package com.booking.sereal;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 /**
@@ -37,7 +38,7 @@ public final class SerealChecksum {
   static final String IGNORE_WARNING = "Ignoring Sereal checksum authentication by request";
   static final String PAYLOAD_LENGTH_MISMATCH = "Checksummed Sereal payload length mismatch";
 
-  /** How a decoder treats checksum envelopes; mirrors Perl's {@code checksum_policy}. */
+  /** Controls checksum verification and the minimum checksum type for encoding. */
   public enum Policy {
     /**
      * Verify when a key for the document's checksum type is configured; otherwise decode the
@@ -50,11 +51,66 @@ public final class SerealChecksum {
      */
     DIE,
     /** Like {@link #DIE}, but unsigned documents are rejected too. Requires at least one key. */
-    REQUIRE_KEY,
+    REQUIRE_KEY(SIPHASH_2_4_64),
     /** Skip verification (the envelope framing is still validated). */
     IGNORE,
     /** Like {@link #IGNORE}, but report a warning for every signed document. */
     IGNORE_WARN,
+    /** Require a verified checksum of wire type 1 or higher. */
+    REQUIRE_V2(SIPHASH_2_4_128),
+    /** Require a verified checksum of wire type 2 or higher. */
+    REQUIRE_V3(SIPHASH_3_6_128);
+
+    final int minimumType;
+
+    Policy() {
+      this(-1);
+    }
+
+    Policy(int minimumType) {
+      this.minimumType = minimumType;
+    }
+
+    /**
+     * Parse a case-sensitive policy name. Each separator may be a hyphen or an underscore.
+     *
+     * @param name policy name such as {@code require-v2}
+     * @return the corresponding policy
+     * @throws IllegalArgumentException for a null or unknown name
+     */
+    public static Policy fromName(String name) {
+      if (name == null) {
+        throw new IllegalArgumentException("checksum policy name must not be null");
+      }
+      switch (name.replace('-', '_')) {
+        case "verify_if_available":
+          return VERIFY_IF_AVAILABLE;
+        case "die":
+        case "allow_unsigned":
+          return DIE;
+        case "require":
+        case "require_key":
+        case "require_v1":
+          return REQUIRE_KEY;
+        case "require_v2":
+          return REQUIRE_V2;
+        case "require_v3":
+          return REQUIRE_V3;
+        case "ignore":
+          return IGNORE;
+        case "ignore_warn":
+          return IGNORE_WARN;
+        default:
+          throw new IllegalArgumentException("Unknown checksum policy '" + name + "'");
+      }
+    }
+
+    void checkPresence(boolean hasChecksum) throws SerealException {
+      if (!hasChecksum && minimumType >= 0) {
+        throw new SerealException("checksum_policy '" + name().toLowerCase(Locale.ROOT)
+            + "' requires a checksummed packet");
+      }
+    }
   }
 
   /** Parsed envelope: offsets are absolute indexes into the document's array. */
@@ -296,12 +352,16 @@ public final class SerealChecksum {
   static Envelope process(byte[] data, int docStart, int pos, int end, byte[][] keys, Policy policy,
       Consumer<String> warn) throws SerealException {
     Envelope env = read(data, pos, end);
-    boolean strict = policy == Policy.DIE || policy == Policy.REQUIRE_KEY;
+    boolean strict = policy == Policy.DIE || policy.minimumType >= 0;
     byte[] key = env.knownType ? keys[env.type] : null;
     boolean hasKey = key != null;
 
     if (strict && !env.knownType) {
       throw new SerealException("Unsupported Sereal checksum type " + env.type);
+    }
+    if (env.type < policy.minimumType) {
+      throw new SerealException("Checksum policy " + policy + " requires checksum type "
+          + policy.minimumType + " or higher");
     }
     if (strict && !hasKey) {
       throw new SerealException("Checksummed Sereal document requires a checksum key for type " + env.type);

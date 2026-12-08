@@ -182,4 +182,24 @@ public class V6EncoderTest {
         new EncoderOptions().protocolVersion(6).checksumPolicy(Policy.REQUIRE_KEY)));
     assertEquals("checksum policy REQUIRE_KEY requires at least one checksum key", e.getMessage());
   }
+
+  @Test
+  public void minimumChecksumType() throws SerealException {
+    for (Policy policy : Arrays.asList(Policy.REQUIRE_V2, Policy.REQUIRE_V3)) {
+      int minimum = policy == Policy.REQUIRE_V2 ? 1 : 2;
+      EncoderOptions unsigned = new EncoderOptions().protocolVersion(7).checksumPolicy(policy);
+      assertThrows(IllegalArgumentException.class, () -> new Encoder(unsigned));
+      for (int type = 0; type <= 2; type++) {
+        EncoderOptions options = keyOption(new EncoderOptions().protocolVersion(7), type, V6Vectors.key())
+            .checksumPolicy(policy);
+        if (type < minimum) {
+          assertThrows(IllegalArgumentException.class, () -> new Encoder(options));
+          assertThrows(IllegalArgumentException.class, () -> new TokenEncoder(options));
+        } else {
+          byte[] packet = new Encoder(options).write(7).getData();
+          assertTrue(SerealChecksum.validateChecksum(packet, V6Vectors.key()));
+        }
+      }
+    }
+  }
 }
