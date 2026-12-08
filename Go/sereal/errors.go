@@ -39,9 +39,10 @@ var (
 	ErrChecksumKeyVersion    = errors.New("sereal: checksum keys require protocol version 6 or later")
 
 	// protocol version 6 body tags
-	ErrVStringVersion = errors.New("sereal: v-strings require protocol version 6 or later")
-	ErrBadVString     = errors.New("sereal: invalid v-string spelling")
-	ErrUndefDeadlyTag = errors.New("sereal: encountered UNDEF_DEADLY extended tag")
+	ErrVStringVersion        = errors.New("sereal: v-strings require protocol version 6 or later")
+	ErrBadVString            = errors.New("sereal: invalid v-string spelling")
+	ErrUndefDeadlyTag        = errors.New("sereal: encountered UNDEF_DEADLY extended tag")
+	ErrUnsupportedLongDouble = errors.New("sereal: native LONG_DOUBLE is unsupported")
 )
 
 // ErrCorrupt is returned if the sereal document was corrupt
@@ -70,6 +71,9 @@ var (
 	errUnknownExtend        = "unknown extended tag id"
 	errBadVString           = "bad v-string spelling"
 	errVStringEncoding      = "VSTRING extension id does not match the spelling"
+	errBadDeclaration       = "invalid LONG_DOUBLE declaration"
+	errMisplacedDeclaration = "declaration outside the document body prefix"
+	errBareAggregate        = "ARRAY or HASH outside REFN"
 )
 
 func (c ErrCorrupt) Error() string { return "sereal: corrupt document:" + c.Err }

@@ -754,8 +754,9 @@ func TestUnmarshalHeaderError(t *testing.T) {
 		{"3df3726c0500", nil},
 		// Version 6, "=srl" with a high-bit-set-on-the-"s"
 		{"3df3726c0600", nil},
-		// Non-existing (yet) version 7, "=srl" with a high-bit-set-on-the-"s"
-		{"3df3726c0700", errors.New("document version '7' not yet supported")},
+		// Version 7, "=srl" with a high-bit-set-on-the-"s"
+		{"3df3726c0700", nil},
+		{"3df3726c0800", errors.New("document version '8' not yet supported")},
 		// Checksum envelope bit on a version 5 document
 		{"3df3726c8500", ErrChecksumVersion},
 	}
