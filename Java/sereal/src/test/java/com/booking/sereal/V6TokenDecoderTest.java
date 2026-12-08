@@ -252,7 +252,7 @@ public class V6TokenDecoderTest {
         () -> body(keyed(), V6Vectors.CHECKSUM_ON_V5));
     assertFails("Checksummed Sereal documents require protocol version 6 or later",
         () -> body(unkeyed().checksumPolicy(Policy.DIE), V6Vectors.CHECKSUM_ON_V5));
-    assertFails("unsupported protocol version 7", () -> body(keyed(), V6Vectors.VERSION_7 + "0007"));
+    assertFails("unsupported protocol version 8", () -> body(keyed(), V6Vectors.VERSION_8 + "0007"));
     assertEquals("LONG:7", single(keyed(), V6Vectors.PLAIN_V6_7 + "3f"));
     assertEquals("LONG:7", single(keyed(), V6Vectors.PLAIN_V5_7 + "3f"));
   }
@@ -325,5 +325,13 @@ public class V6TokenDecoderTest {
         decoder.binarySliceStart(), decoder.binarySliceEnd()));
     assertFalse(decoder.binaryIsUtf8());
     assertFails("Unexpected end of data", () -> body(keyed(), "3df3726c05003800010203040506070809"));
+  }
+
+  @Test
+  public void requiredChecksumType() throws SerealException {
+    DecoderOptions options = keyed().checksumPolicy(Policy.REQUIRE_V3);
+    assertFails("requires a checksummed packet", () -> body(options, V6Vectors.PLAIN_V6));
+    assertFails("requires checksum type 2", () -> body(options, V6Vectors.RAW_V1KEY));
+    assertEquals("LONG:7", single(options, V6Vectors.RAW_V2KEY_7));
   }
 }

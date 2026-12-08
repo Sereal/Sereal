@@ -27,6 +27,8 @@ type PerlNo struct{}
 
 type PerlYes struct{}
 
+// Float128 holds the wire bytes of an IEEE binary128 value. Protocol version 7
+// requires little-endian bytes.
 type Float128 struct {
 	Bytes [16]byte
 }

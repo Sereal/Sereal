@@ -19,12 +19,14 @@ public interface SerealHeader {
   // version-type byte: low nibble = protocol version, bits 4-6 = base encoding,
   // bit 7 = keyed checksum envelope present (protocol version 6+)
   int SRL_PROTOCOL_VERSION_MASK = 0x0f;
+  int MAX_PROTOCOL_VERSION = 7;
   byte SRL_ENCODING_CHECKSUM_FLAG = (byte) 0x80;
   int SRL_ENCODING_BASE_MASK = 0x07;
 
   // ids following SRL_HDR_EXTEND (protocol version 6+)
   // Diagnostic undef sentinel. Compliant encoders must never emit it.
   int SRL_EXT_UNDEF_DEADLY = 0xff;
+  int SRL_EXT_DECLARE = 0x01;
   byte SRL_EXT_VSTRING_BINARY = 0x26;
   byte SRL_EXT_VSTRING_UTF8 = 0x27;
 
@@ -38,9 +40,9 @@ public interface SerealHeader {
   byte SRL_HDR_POS               = (byte)   0; /*   0 0x00 0b00000000 small positive integer - value in low 4 bits (identity) */
   byte SRL_HDR_POS_LOW           = (byte)   0; /*   0 0x00 0b00000000 small positive integer - value in low 4 bits (identity) */
   byte SRL_HDR_POS_HIGH          = (byte)  15; /*  15 0x0f 0b00001111 small positive integer - value in low 4 bits (identity) */
-  byte SRL_HDR_NEG               = (byte)  16; /*  16 0x10 0b00010000 small negative integer - value in low 4 bits (k+32) */
-  byte SRL_HDR_NEG_LOW           = (byte)  16; /*  16 0x10 0b00010000 small negative integer - value in low 4 bits (k+32) */
-  byte SRL_HDR_NEG_HIGH          = (byte)  31; /*  31 0x1f 0b00011111 small negative integer - value in low 4 bits (k+32) */
+  byte SRL_HDR_NEG               = (byte)  16; /*  16 0x10 0b00010000 small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32) */
+  byte SRL_HDR_NEG_LOW           = (byte)  16; /*  16 0x10 0b00010000 small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32) */
+  byte SRL_HDR_NEG_HIGH          = (byte)  31; /*  31 0x1f 0b00011111 small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32) */
   byte SRL_HDR_VARINT            = (byte)  32; /*  32 0x20 0b00100000 <VARINT> - Varint variable length integer */
   byte SRL_HDR_ZIGZAG            = (byte)  33; /*  33 0x21 0b00100001 <ZIGZAG-VARINT> - Zigzag variable length integer */
   byte SRL_HDR_FLOAT             = (byte)  34; /*  34 0x22 0b00100010 <IEEE-FLOAT> */
@@ -61,8 +63,8 @@ public interface SerealHeader {
   byte SRL_HDR_REGEXP            = (byte)  49; /*  49 0x31 0b00110001 <PATTERN-STR-TAG> <MODIFIERS-STR-TAG> */
   byte SRL_HDR_OBJECT_FREEZE     = (byte)  50; /*  50 0x32 0b00110010 <STR-TAG> <ITEM-TAG> - class, object-item. Need to call "THAW" method on class after decoding */
   byte SRL_HDR_OBJECTV_FREEZE    = (byte)  51; /*  51 0x33 0b00110011 <OFFSET-VARINT> <ITEM-TAG> - (OBJECTV_FREEZE is to OBJECT_FREEZE as OBJECTV is to OBJECT) */
-  byte SRL_HDR_NO                = (byte)  52; /*  52 0x34 0b00110100 SvIsBOOL() == PL_No,  5.36 and later only (json false) */
-  byte SRL_HDR_YES               = (byte)  53; /*  53 0x35 0b00110101 SvIsBOOL() == PL_Yes, 5.36 and later only (json true) */
+  byte SRL_HDR_NO                = (byte)  52; /*  52 0x34 0b00110100 Perl 5.36+ boolean false (SvIsBOOL(), json false) */
+  byte SRL_HDR_YES               = (byte)  53; /*  53 0x35 0b00110101 Perl 5.36+ boolean true (SvIsBOOL(), json true) */
   byte SRL_HDR_RESERVED          = (byte)  54; /*  54 0x36 0b00110110 reserved */
   byte SRL_HDR_RESERVED_LOW      = (byte)  54; /*  54 0x36 0b00110110 reserved */
   byte SRL_HDR_RESERVED_1        = (byte)  55; /*  55 0x37 0b00110111 reserved */

@@ -1,5 +1,6 @@
 #include "sereal.h"
 #include "encode.h"
+#include "checksum.h"
 
 VALUE Sereal = Qnil;
 VALUE SerealPerlObject = Qnil;
@@ -105,6 +106,7 @@ void Init_sereal() {
     rb_define_singleton_method(Sereal, "encode", method_sereal_encode, -2);
 
     rb_define_singleton_method(Sereal, "decode", method_sereal_decode, -2);
+    rb_define_singleton_method(Sereal, "prepare_checksum_key", s_prepare_checksum_key, -1);
 
     /*
      * instructs the encoder to use Snappy compression
@@ -167,43 +169,13 @@ void Init_sereal() {
     rb_define_const(Sereal, "REF",INT2NUM(__REF));
 
 
-    /* 
-     * very similar to Sereal::REF, but it instructs the decoder
-     * to create new item, by going back in time as if the OFFSET
-     * of the COPY tag was beeing read right now
-     * it puts every object as a key in a hash (instead of its 
-     * object_id)
-     * 
-     *    object = [ { name => "john"} , { name => "john"} ]
-     *    Sereal.encode(name,Sereal::COPY|Sereal::SNAPPY_INCR)
+    /*
+     * Reuse a previous string with the same value. Each COPY decodes to
+     * a separate Ruby string. Combine with Sereal::REF to preserve the
+     * identity of shared objects.
      *
-     * will produce:
-     *
-     *    000006/000001: 42  066 ARRAYREF(2)
-     *    000007/000002: 51  081   HASHREF(2)
-     *        KEY:
-     *    000008/000003: 64  100       SHORT_BINARY(4): 'name'
-     *        VALUE:
-     *    000013/000008: 64  100       SHORT_BINARY(4): 'john'
-     *    000018/000013: 2f  047   COPY(2)
-     *
-     * as you can see the hash is sent only once
-     * 
-     * COPY can be used with REF like:
-     * 
-     *    object = "bazinga"
-     *    
-     *    Sereal.encode([object,"bazinga",object],Sereal::REF|Sereal::COPY)
-     *
-     * will produce:
-     *    000006/000001: 43  067 ARRAYREF(3)
-     *    000007/000002: 67* 231   SHORT_BINARY(7): 'bazinga'
-     *    000015/000010: 2f  047   COPY(2)
-     *    000017/000012: 29  041   REFP(2)
-     *
-     * using Sereal::COPY also hurts performance because every encoding step
-     * the encoder must look into a hash if the object exists in it
-     * so it can create a COPY tag instead of encoding the object again
+     *    name = "bazinga"
+     *    Sereal.encode([name, name.dup, name], Sereal::COPY | Sereal::REF)
      */
     rb_define_const(Sereal, "COPY",INT2NUM(__COPY));
 

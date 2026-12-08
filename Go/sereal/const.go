@@ -6,8 +6,8 @@ package sereal
 const ProtocolVersion = 3
 
 // MaxProtocolVersion is the highest protocol version the sereal package can
-// decode and encode (see NewEncoderV6).
-const MaxProtocolVersion = 6
+// decode and encode (see NewEncoderV7).
+const MaxProtocolVersion = 7
 
 // magicHeadrBytes is a magic string for header. Every packet in protocol
 // version 1 and 2 starts with this.
@@ -83,8 +83,9 @@ const (
 	typeSHORT_BINARY_0  = 0x60
 )
 
-// ids following the EXTEND tag (protocol version 6)
+// IDs following the EXTEND tag.
 const (
+	extDECLARE        = 0x01
 	extUNDEF_DEADLY   = 0xff // diagnostic undef; compliant encoders must not emit this tag
 	extVSTRING_BINARY = 0x26 // v-string, no component above 127
 	extVSTRING_UTF8   = 0x27 // v-string with a component above 127
@@ -96,3 +97,21 @@ const (
 	checksumSipHash24_128 = 1 // SipHash-2-4-128, 128-bit tag
 	checksumSipHash36_128 = 2 // SipHash-3-6-128, 128-bit tag
 )
+
+func tagForVersion(tag byte, version int) byte {
+	switch tag {
+	case typeCANONICAL_UNDEF:
+		if version < 3 {
+			return typeUNDEF
+		}
+	case typeNO:
+		if version < 5 {
+			return typeFALSE
+		}
+	case typeYES:
+		if version < 5 {
+			return typeTRUE
+		}
+	}
+	return tag
+}

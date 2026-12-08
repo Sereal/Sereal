@@ -33,8 +33,6 @@ typedef struct _sereal          sereal_t;
 #define IS_HASHREF(t) THRESH(t,SRL_HDR_HASHREF_LOW,SRL_HDR_HASHREF_HIGH)
 #define IS_STRING(t) ((t) == SRL_HDR_STR_UTF8 || (t) == SRL_HDR_BINARY || IS_SHORT_BINARY((t)))
 
-#define SRL_HDR_SYM SRL_HDR_RESERVED_LOW
-#define SRL_HDR_RB_OBJ (SRL_HDR_RESERVED_LOW+1)
 
 #ifdef ONIGURUMA_H
 #define IGNORECASE ONIG_OPTION_IGNORECASE
@@ -77,6 +75,14 @@ struct _sereal {
     u32 level;
     u8 flags;
     u8 expect;
+    u8 paranoid;
+    u32 copy_depth;  /* container COPYs being expanded */
+    u64 copy_values; /* values they have produced */
+    u64 copy_limit;  /* most values they may produce */
+    u8 version;     /* protocol version being read or written */
+    u32 body_start; /* first offset after the v7 declaration prefix */
+    int64_t offset_base;
+    u32 track_pos;
     VALUE tracked;
     VALUE copy;
     u32 hdr_end;
@@ -120,6 +126,8 @@ extern VALUE SerealPerlObject;
 #define __RAW           0
 #define __SNAPPY        1
 #define __SNAPPY_INCR   2
+#define __ZLIB          3       /* decoder only: document type 3 */
+#define __ZSTD          5       /* decoder only: document type 4 (4 is __REF) */
 #define __REF           4
 #define __DEBUG         8
 #define __NOT_MINE      16

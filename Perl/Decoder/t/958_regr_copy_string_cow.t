@@ -24,7 +24,13 @@ use Test::More;
 my $BINARY   = chr(0x26);
 my $STR_UTF8 = chr(0x27);
 my $COPY     = chr(0x2f);
-my $can_cow  = defined &B::SVf_IsCOW;
+# B has SVf_IsCOW from 5.18, but copy-on-write is on by default only
+# from 5.20, so check that a plain assignment shares.
+my $can_cow = defined &B::SVf_IsCOW && do {
+    my $orig = 'x' x 100;
+    my $copy = $orig;
+    B::svref_2object( \$copy )->FLAGS & B::SVf_IsCOW();
+};
 
 # REFN ARRAY(n) followed by the given items. Returns the packet and the
 # body offset of the first item, which COPY tags use as their target.

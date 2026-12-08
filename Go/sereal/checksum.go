@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"fmt"
+	"strings"
 )
 
 // Protocol version 6 keyed checksum envelope.
@@ -17,7 +18,7 @@ import (
 // magic up to the payload end, except the checksum bytes themselves. See the
 // "Keyed checksum envelope" section of sereal_spec.pod.
 
-// ChecksumPolicy selects how a Decoder treats checksummed documents
+// ChecksumPolicy controls checksum verification and the minimum checksum type for encoding.
 type ChecksumPolicy int
 
 const (
@@ -38,7 +39,49 @@ const (
 	// ChecksumIgnoreWarn behaves like ChecksumIgnore and warns for every
 	// checksummed document.
 	ChecksumIgnoreWarn
+	// ChecksumRequireV2 requires a verified checksum of wire type 1 or higher.
+	ChecksumRequireV2
+	// ChecksumRequireV3 requires a verified checksum of wire type 2 or higher.
+	ChecksumRequireV3
 )
+
+// ParseChecksumPolicy parses a case-sensitive policy name. Hyphens and
+// underscores are interchangeable, including within a single name.
+func ParseChecksumPolicy(name string) (ChecksumPolicy, error) {
+	switch strings.ReplaceAll(name, "-", "_") {
+	case "verify_if_available":
+		return ChecksumVerifyIfAvailable, nil
+	case "die", "allow_unsigned":
+		return ChecksumDie, nil
+	case "require", "require_key", "require_v1":
+		return ChecksumRequireKey, nil
+	case "require_v2":
+		return ChecksumRequireV2, nil
+	case "require_v3":
+		return ChecksumRequireV3, nil
+	case "ignore":
+		return ChecksumIgnore, nil
+	case "ignore_warn":
+		return ChecksumIgnoreWarn, nil
+	default:
+		return 0, fmt.Errorf("sereal: unknown checksum policy %q", name)
+	}
+}
+
+// minimumType returns the lowest acceptable wire type, or -1 for a policy
+// that accepts unsigned documents.
+func (policy ChecksumPolicy) minimumType() int {
+	switch policy {
+	case ChecksumRequireKey:
+		return checksumSipHash24
+	case ChecksumRequireV2:
+		return checksumSipHash24_128
+	case ChecksumRequireV3:
+		return checksumSipHash36_128
+	default:
+		return -1
+	}
+}
 
 // warnings passed to Decoder.ChecksumWarningHandler
 const (

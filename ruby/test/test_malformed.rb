@@ -45,6 +45,14 @@ class TestSerealMalformed < Test::Unit::TestCase
     assert_raise(TypeError) { Sereal.decode(srl('3df3726c1300 80200826fd1f')) }
   end
 
+  def test_snappy_copy_with_truncated_offset
+    # SNAPPY_INCR stream: literal "\x64\x00", then a 2-byte-offset copy with
+    # only its first offset byte. The missing byte must not come from the
+    # decompressor's scratch buffer, which still holds the literal's 0x00
+    # and would make this the valid body "\0\0\0\0".
+    assert_raise(TypeError) { Sereal.decode(srl('3df3726c2300 06 050464000a01')) }
+  end
+
   def rss_kb
     if File.readable?('/proc/self/status')
       File.read('/proc/self/status')[/^VmRSS:\s+(\d+)/, 1].to_i
@@ -109,17 +117,25 @@ class TestSerealMalformed < Test::Unit::TestCase
   end
 
   def test_protocol_version
-    # protocol version 1 used absolute offsets
+    # Protocol version 1 used the original magic string.
     assert_raise(TypeError) { Sereal.decode(srl('3df3726c01 00 01')) }
-    # protocol version 0 and 7 are not defined
+    assert_equal(['a', 'a'], Sereal.decode(srl('3d73726c01 00 42 6161 2f07')))
+    # protocol version 0 and 8 are not defined
     assert_raise(TypeError) { Sereal.decode(srl('3df3726c00 00 01')) }
-    assert_raise(TypeError) { Sereal.decode(srl('3df3726c07 00 01')) }
+    assert_raise(TypeError) { Sereal.decode(srl('3df3726c08 00 01')) }
   end
 
   def test_unsupported_document_type
-    # zlib (3) and zstd (4) bodies must not be parsed as raw
-    assert_raise(TypeError) { Sereal.decode(srl('3df3726c33 00 01')) }
-    assert_raise(TypeError) { Sereal.decode(srl('3df3726c44 00 01')) }
+    # zlib (3) and zstd (4) are not defined before protocol 3 and 4
+    assert_raise(TypeError) { Sereal.decode(srl('3d73726c32 00 01')) }
+    assert_raise(TypeError) { Sereal.decode(srl('3df3726c43 00 01')) }
+    # truncated zlib and zstd framing must not be parsed as raw
+    assert_raise(RangeError) { Sereal.decode(srl('3df3726c33 00 01')) }
+    assert_raise(RangeError) { Sereal.decode(srl('3df3726c44 00 05')) }
+    # types 5 to 7 and 13 to 15 are reserved
+    %w[57 67 77 d7 e7 f7].each do |vt|
+      assert_raise(TypeError) { Sereal.decode(srl("3df3726c#{vt} 00 01")) }
+    end
   end
 
   def test_unaligned_double

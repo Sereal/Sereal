@@ -40,8 +40,6 @@ public class TokenDecoder {
     private final int type;
     private int total, remaining;
     private int originalPosition;
-    // a sub-decode started for a COPY token
-    private boolean isCopy;
 
     Context(Context outer, int type, int remaining) {
       this.outer = outer;
@@ -73,7 +71,7 @@ public class TokenDecoder {
   private static final AllowedEncoding[] ALLOWED_ENCODINGS = new AllowedEncoding[] {
     new AllowedEncoding(EncoderOptions.CompressionType.NONE, 0, 1, Integer.MAX_VALUE),
     new AllowedEncoding(EncoderOptions.CompressionType.SNAPPY, 1, 1, 1),
-    new AllowedEncoding(EncoderOptions.CompressionType.SNAPPY, 2, 2, Integer.MAX_VALUE),
+    new AllowedEncoding(EncoderOptions.CompressionType.SNAPPY, 2, 1, Integer.MAX_VALUE),
     new AllowedEncoding(EncoderOptions.CompressionType.ZLIB, 3, 3, Integer.MAX_VALUE),
     new AllowedEncoding(EncoderOptions.CompressionType.ZSTD, 4, 4, Integer.MAX_VALUE),
   };
@@ -101,20 +99,19 @@ public class TokenDecoder {
   private int protocolVersion = -1;
   private int encoding = -1;
   private int baseOffset = Integer.MAX_VALUE;
+  private int firstValuePosition;
   private int userHeaderPosition = -1;
   private int userHeaderSize = -1;
   // checksum envelope (protocol version 6): the body lives in [payloadStart, payloadEnd)
   private boolean hasChecksum;
   private int payloadStart = -1;
   private int payloadEnd = -1;
-  // true while iterating over an uncompressed checksummed body, which must end at payloadEnd
+  // The root token must consume the entire decoded body when this is set.
   private boolean checkPayloadEnd;
   private Inflater inflater;
   private byte[] bigintBuffer;
 
   private Context currentContext;
-  // number of enclosing sub-decodes following a COPY
-  private int copyDepth;
   private SerealToken currentToken = SerealToken.NONE;
   private boolean isSecondTime;
   private int trackOffset, tokenOffset;
@@ -183,7 +180,7 @@ public class TokenDecoder {
     if (magic != SerealHeader.MAGIC && magic != SerealHeader.MAGIC_V3) {
       throw new SerealException(
         String.format("Invalid Sereal header (%08x): doesn't match magic", magic));
-    } else if (protocolVersion < 1 || protocolVersion > 6) {
+    } else if (protocolVersion < 1 || protocolVersion > SerealHeader.MAX_PROTOCOL_VERSION) {
       throw new SerealException(
           String.format("Invalid Sereal header: unsupported protocol version %d", protocolVersion));
     } else if (magic == SerealHeader.MAGIC && protocolVersion > 2) {
@@ -197,9 +194,7 @@ public class TokenDecoder {
     if (hasChecksum && protocolVersion < 6) {
       throw new SerealException("Checksummed Sereal documents require protocol version 6 or later");
     }
-    if (!hasChecksum && checksumPolicy == SerealChecksum.Policy.REQUIRE_KEY) {
-      throw new SerealException("checksum_policy 'require_key' requires a checksummed packet");
-    }
+    checksumPolicy.checkPresence(hasChecksum);
 
     encoding = (versionAndType >> 4) & SerealHeader.SRL_ENCODING_BASE_MASK;
     if (encoding > 4) {
@@ -266,9 +261,9 @@ public class TokenDecoder {
 
     // because offsets start at 1
     baseOffset = position - 1;
+    firstValuePosition = protocolVersion >= 7 ? position : 0;
 
     currentContext = new Context(null, CONTEXT_ROOT, 1);
-    copyDepth = 0;
   }
 
   private void parseHeader() throws SerealException {
@@ -338,7 +333,7 @@ public class TokenDecoder {
     data = bodyData;
     position = bodyPosition;
     end = bodySize;
-    checkPayloadEnd = hasChecksum && encoding == 0;
+    checkPayloadEnd = hasChecksum && (encoding == 0 || protocolVersion >= 7);
 
     if (protocolVersion == 1) {
       baseOffset = 0;
@@ -347,8 +342,12 @@ public class TokenDecoder {
       baseOffset = position - 1;
     }
 
+    if (protocolVersion >= 7) {
+      position = V7Declarations.rootPosition(data, position, end);
+      firstValuePosition = position;
+    }
+
     currentContext = new Context(null, CONTEXT_ROOT, 1);
-    copyDepth = 0;
   }
 
   private void uncompressSnappy() throws SerealException {
@@ -403,7 +402,7 @@ public class TokenDecoder {
     byte[] uncompressed = new byte[(int) uncompressedLength];
     try {
       int inflatedSize = inflater.inflate(uncompressed);
-      if (inflatedSize != uncompressedLength || !inflater.finished()) {
+      if (inflatedSize != uncompressedLength || !inflater.finished() || inflater.getRemaining() != 0) {
         throw new SerealException("Error in zlib-compressed data");
       }
     } catch (DataFormatException e) {
@@ -488,6 +487,9 @@ public class TokenDecoder {
     checkNoEOD();
     int id = data[position++] & 0xff;
     switch (id) {
+      case SerealHeader.SRL_EXT_DECLARE:
+        checkMinVersion(7, "DECLARE tag requires protocol version 7");
+        throw new SerealException(V7Declarations.MISPLACED);
       case SerealHeader.SRL_EXT_UNDEF_DEADLY:
         if ("die".equals(undefDeadlyPolicy)) {
           throw new SerealException("Encountered UNDEF_DEADLY extended tag");
@@ -596,7 +598,7 @@ public class TokenDecoder {
       currentContext = popped.outer;
       switch (popped.type) {
         case CONTEXT_ROOT:
-          if (checkPayloadEnd && position != payloadEnd) {
+          if (checkPayloadEnd && position != end) {
             // undo the pop, so the error is reported again on a retry
             currentContext = popped;
             throw new SerealException(SerealChecksum.PAYLOAD_LENGTH_MISMATCH);
@@ -609,9 +611,6 @@ public class TokenDecoder {
         case CONTEXT_OBJECT:
           return (currentToken = SerealToken.OBJECT_END);
         case CONTEXT_SUBDECODE:
-          if (popped.isCopy) {
-            copyDepth--;
-          }
           position = popped.originalPosition;
           return (currentToken = SerealToken.SUBDECODE_END);
       }
@@ -720,6 +719,8 @@ public class TokenDecoder {
           binarySliceEnd = position + 16;
           position += 16;
           return (currentToken = SerealToken.FLOAT128);
+        case SerealHeader.SRL_HDR_LONG_DOUBLE:
+          throw new SerealException(V7Declarations.UNSUPPORTED_LONG_DOUBLE);
         case SerealHeader.SRL_HDR_NEG_VARINT:
           checkMinVersion(6, "NEG_VARINT tag requires protocol version 6");
           longValue = readNegVarint();
@@ -743,20 +744,22 @@ public class TokenDecoder {
           backreferenceOffset = readBackreference(position - 1);
           return (currentToken = SerealToken.REFP);
         case SerealHeader.SRL_HDR_OBJECT:
-          currentContext = new Context(currentContext, CONTEXT_OBJECT, 1);
-          readString();
-          return (currentToken = SerealToken.OBJECT_START);
         case SerealHeader.SRL_HDR_OBJECTV:
+        case SerealHeader.SRL_HDR_OBJECT_FREEZE:
+        case SerealHeader.SRL_HDR_OBJECTV_FREEZE:
+          if (tag == SerealHeader.SRL_HDR_OBJECT || tag == SerealHeader.SRL_HDR_OBJECT_FREEZE) {
+            readString();
+          } else {
+            // The earlier class name can itself be a COPY.
+            readStringCopy(position - 1, true);
+          }
+          if (tag == SerealHeader.SRL_HDR_OBJECT_FREEZE || tag == SerealHeader.SRL_HDR_OBJECTV_FREEZE) {
+            Decoder.checkFrozenArguments(protocolVersion, data, position, end);
+          }
           currentContext = new Context(currentContext, CONTEXT_OBJECT, 1);
-          // the class name offset may point at an OBJECT's class name, itself possibly a COPY
-          readStringCopy(position - 1, true);
           return (currentToken = SerealToken.OBJECT_START);
         case SerealHeader.SRL_HDR_COPY:
           backreferenceOffset = readCopyTarget(position - 1);
-          // a COPY target may not contain a COPY, except for hash keys and class names
-          if (copyDepth > 0 && !isHashKey()) {
-            throw new SerealException("Nested COPY at offset " + tokenOffset + " inside another COPY");
-          }
           return (currentToken = SerealToken.COPY);
         case SerealHeader.SRL_HDR_ALIAS:
           backreferenceOffset = readBackreference(position - 1);
@@ -797,14 +800,10 @@ public class TokenDecoder {
    */
   public void startSubDecode(int offset) throws SerealException {
     long target = (long) offset + baseOffset;
-    if (offset < 1 || target < 0 || target >= end) {
+    if (offset < 1 || target < firstValuePosition || target >= end) {
       throw new SerealException("Sub-decode offset " + offset + " is outside the document");
     }
     currentContext = new Context(currentContext, CONTEXT_SUBDECODE, 1, position);
-    if (currentToken == SerealToken.COPY && offset == backreferenceOffset) {
-      currentContext.isCopy = true;
-      copyDepth++;
-    }
     position = (int) target;
   }
 
@@ -1038,18 +1037,15 @@ public class TokenDecoder {
   private int readBackreference(int tag) throws SerealException {
     long offset = readVarint();
     long target = baseOffset + offset;
-    if (offset < 1 || target < 0 || target >= tag) {
+    if (offset < 1 || target < firstValuePosition || target >= tag) {
       throw new SerealException("Backreference " + offset + " at byte " + tag + " must precede its own tag");
     }
     return (int) offset;
   }
 
-  // a COPY offset is a backreference whose target is not itself a COPY
   private int readCopyTarget(int tag) throws SerealException {
     int offset = readBackreference(tag);
-    if ((byte) (data[offset + baseOffset] & ~SerealHeader.SRL_HDR_TRACK_FLAG) == SerealHeader.SRL_HDR_COPY) {
-      throw new SerealException("COPY at byte " + tag + " refers to another COPY");
-    }
+    Decoder.checkCopyTarget(data[offset + baseOffset], tag);
     return offset;
   }
 
@@ -1086,7 +1082,7 @@ public class TokenDecoder {
   private void readString() throws SerealException {
     checkNoEOD();
 
-    byte tag = data[position++];
+    byte tag = (byte) (data[position++] & ~SerealHeader.SRL_HDR_TRACK_FLAG);
 
     if ((tag & SerealHeader.SRL_HDR_SHORT_BINARY_LOW) == SerealHeader.SRL_HDR_SHORT_BINARY_LOW) {
       readShortBinary(tag);
@@ -1132,11 +1128,11 @@ public class TokenDecoder {
     data = bodyData = null;
     protocolVersion = encoding = -1;
     baseOffset = Integer.MAX_VALUE;
+    firstValuePosition = 0;
     userHeaderPosition = userHeaderSize = -1;
     hasChecksum = checkPayloadEnd = false;
     payloadStart = payloadEnd = -1;
     isSecondTime = false;
-    copyDepth = 0;
   }
 
   /**

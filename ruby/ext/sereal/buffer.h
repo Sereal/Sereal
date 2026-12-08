@@ -14,8 +14,13 @@ static inline void s_free_data_if_not_mine(sereal_t *s) {
 static inline void s_init_tracker(sereal_t *s) {
     if (s->tracked == Qnil) {
         SD(s,"initializing tracker");
-        s->tracked = rb_hash_new();
+        /* Registering can allocate and so collect, and the struct is not
+         * a GC root until it returns: the local keeps the hash alive. Only
+         * a non-nil slot is registered, which s_destroy relies on. */
+        VALUE tracked = rb_hash_new();
+        s->tracked = tracked;
         rb_gc_register_address(&s->tracked);
+        RB_GC_GUARD(tracked);
     }
 }
 
@@ -27,8 +32,13 @@ static inline void s_reset_tracker(sereal_t *s) {
 
 static inline void s_init_copy(sereal_t *s) {
     if (s->copy == Qnil) {
-        s->copy = rb_hash_new();
-        rb_gc_register_address(&s->tracked);
+        /* as for the tracker */
+        VALUE copy = s->version >= 7
+            ? rb_ary_new_from_args(2,rb_hash_new(),rb_hash_new())
+            : rb_hash_new();
+        s->copy = copy;
+        rb_gc_register_address(&s->copy);
+        RB_GC_GUARD(copy);
     }
 }
 
@@ -62,15 +72,21 @@ static inline sereal_t * s_create(void) {
     ZERO(s,sizeof(*s));
     s->tracked = Qnil;
     s->copy = Qnil;
+    s->copy_depth = 0;
+    s->copy_values = 0;
+    s->copy_limit = 0;
 
     return s;
 }
 
 static inline void s_alloc(sereal_t *s, u32 len) {
-    if (likely(s->rsize > s->size + len))
+    if (len > UINT32_MAX - s->size)
+        s_raise(s,rb_eRangeError,"buffer exceeds the supported size");
+    u32 size = s->size + len;
+    if (likely(s->rsize >= size))
         return;
-
-    u32 size = s->size + len + 10240; // every time allocate 10k more, so we wont alloc for a while
+    if (size <= UINT32_MAX - 10240)
+        size += 10240;
     u8 *buf = s_realloc_or_raise(s,s->data,size); 
     s->data = buf;
     s->rsize = size;

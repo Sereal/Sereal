@@ -214,8 +214,8 @@ their gratitude.
 
 =head1 COPYRIGHT AND LICENSE
 
-Copyright (C) 2012, 2013, 2014 by Steffen Mueller
-Copyright (C) 2012, 2013, 2014 by Yves Orton
+Copyright (C) 2012-2016, 2026 by Steffen Mueller
+Copyright (C) 2012-2020, 2022-2026 by Yves Orton
 
 The license for the code in this distribution is the following,
 with the exceptions listed below:

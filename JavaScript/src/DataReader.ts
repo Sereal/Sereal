@@ -1,5 +1,7 @@
 "use strict";
 
+declare function BigInt(value: number | string): any;
+
 module Sereal {
 
     /**
@@ -65,17 +67,39 @@ module Sereal {
         }
 
         readVarInt(): number {
-            var out = { bytesRead: null };
-            var value = varint.read(this.asUint8Array(), this.pos, out);
-            if (out.bytesRead == null)
-                throw new Error();
-            this.pos += out.bytesRead;
+            var value = this.readInteger();
+            if (typeof value !== "number")
+                throw new SerealException("varint length or offset exceeds the safe integer range");
             return value;
+        }
+
+        readInteger(): any {
+            var start = this.pos;
+            var value = 0;
+            for (var shift = 0; shift <= 63; shift += 7) {
+                var byte = this.readByte();
+                if (shift === 63 && byte > 1)
+                    throw new SerealException("varint exceeds 64 bits");
+                value += (byte & 127) * Math.pow(2, shift);
+                if (byte < 128) {
+                    if (value <= Consts.MAX_SAFE_INTEGER)
+                        return value;
+                    if (typeof BigInt !== "function")
+                        throw new SerealException("integer exceeds the safe Number range and BigInt is unavailable");
+                    var exact = BigInt(0);
+                    for (var i = this.pos - 1; i >= start; i--)
+                        exact = (exact << BigInt(7)) | BigInt(this.view.getUint8(i) & 127);
+                    return exact;
+                }
+            }
+            throw new SerealException("varint exceeds 64 bits");
         }
 
         readBytes(length?: number): Uint8Array {
             if (length == null)
                 length = this.view.byteLength - this.pos;
+            if (length < 0 || length > this.remaining())
+                throw new SerealException("byte length exceeds remaining input");
             var arr = new Uint8Array(this.view.buffer, this.view.byteOffset + this.pos, length);
             this.pos += length;
             return arr;

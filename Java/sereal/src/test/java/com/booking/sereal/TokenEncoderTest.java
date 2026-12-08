@@ -777,13 +777,13 @@ public class TokenEncoderTest {
 
     encoder.startArray(2);
     assertEquals(1, encoder.trackOffsetLastValue());
-    encoder.appendLong(7);
+    encoder.appendBinary(new byte[] {7});
     assertEquals(2, encoder.trackOffsetLastValue());
     encoder.appendCopy(2);
-    assertEquals(3, encoder.trackOffsetLastValue());
+    assertEquals(4, encoder.trackOffsetLastValue());
     encoder.endArray();
 
-    assertThat(bodyBytes(encoder), expectedBytes(0x42, 0x07, 0x2f, 0x02));
+    assertThat(bodyBytes(encoder), expectedBytes(0x42, 0x61, 0x07, 0x2f, 0x02));
   }
 
   @Test

@@ -346,15 +346,16 @@ public class TokenDecoderTest {
 
   @Test
   public void decodeCopy() throws SerealException {
-    TokenDecoder decoder = decoder(0x28, 0x2b, 0x02, 0x07, 0x2f, 0x04);
+    TokenDecoder decoder = decoder(0x28, 0x2b, 0x02, 0xe1, 0x37, 0x2f, 0x04);
 
     assertEquals(SerealToken.REFN, decoder.poisonNextToken());
     assertEquals(SerealToken.ARRAY_START, decoder.poisonNextToken());
     assertEquals(2, decoder.elementCount());
 
-    assertEquals(SerealToken.LONG, decoder.poisonNextToken());
-    assertEquals(0, decoder.trackOffset());
-    assertEquals(7, decoder.longValue());
+    assertEquals(SerealToken.BINARY, decoder.poisonNextToken());
+    assertEquals(4, decoder.trackOffset());
+    assertEquals(1, decoder.binarySliceLength());
+    assertEquals('7', decoder.decoderBuffer()[decoder.binarySliceStart()]);
 
     assertEquals(SerealToken.COPY, decoder.poisonNextToken());
     assertEquals(4, decoder.backreferenceOffset());
@@ -365,24 +366,26 @@ public class TokenDecoderTest {
 
   @Test
   public void decodeCopyDeep() throws SerealException {
-    TokenDecoder decoder = decoder(0x28, 0x2b, 0x02, 0x07, 0x2f, 0x04);
+    TokenDecoder decoder = decoder(0x28, 0x2b, 0x02, 0xe1, 0x37, 0x2f, 0x04);
 
     assertEquals(SerealToken.REFN, decoder.poisonNextToken());
     assertEquals(SerealToken.ARRAY_START, decoder.poisonNextToken());
     assertEquals(2, decoder.elementCount());
 
-    assertEquals(SerealToken.LONG, decoder.poisonNextToken());
-    assertEquals(0, decoder.trackOffset());
-    assertEquals(7, decoder.longValue());
+    assertEquals(SerealToken.BINARY, decoder.poisonNextToken());
+    assertEquals(4, decoder.trackOffset());
+    assertEquals(1, decoder.binarySliceLength());
+    assertEquals('7', decoder.decoderBuffer()[decoder.binarySliceStart()]);
 
     assertEquals(SerealToken.COPY, decoder.poisonNextToken());
     assertEquals(4, decoder.backreferenceOffset());
 
     decoder.startSubDecode(decoder.backreferenceOffset());
-    assertEquals(SerealToken.LONG, decoder.poisonNextToken());
-    assertEquals(0, decoder.trackOffset());
+    assertEquals(SerealToken.BINARY, decoder.poisonNextToken());
+    assertEquals(4, decoder.trackOffset());
     assertEquals(4, decoder.tokenOffset());
-    assertEquals(7, decoder.longValue());
+    assertEquals(1, decoder.binarySliceLength());
+    assertEquals('7', decoder.decoderBuffer()[decoder.binarySliceStart()]);
 
     assertEquals(SerealToken.SUBDECODE_END, decoder.poisonNextToken());
 

@@ -16,7 +16,7 @@ compat: test_dir
 	-rm -f test_dir/test_data_*-go.out
 	-rm -f test_freeze/*-go.out
 	go test $(TAGS) -test.run=TestCorpus
-	go test $(TAGS) -test.run=TestPrepareFreezeRoundtrip
+	env WRITE_FREEZE=1 go test $(TAGS) -test.run=TestPrepareFreezeRoundtrip
 	prove ./test-compat.pl
 	env RUN_FREEZE=1 go test $(TAGS) -test.run=TestFreezeRoundtrip
 

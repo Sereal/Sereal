@@ -55,6 +55,20 @@ var roundtrips = []interface{}{
 	[]interface{}{roundtripShared[0], roundtripShared[0]},
 }
 
+func TestZigzag(t *testing.T) {
+	for encoded, want := range []int{0, -1, 1, -2, 2} {
+		doc := append(mustHex(t, "3df3726c0300"), typeZIGZAG, byte(encoded))
+		var v interface{}
+		if err := Unmarshal(doc, &v); err != nil || v != want {
+			t.Errorf("ZIGZAG(%d) into interface{}: got %v, %v, want %d", encoded, v, err, want)
+		}
+		var n int
+		if err := Unmarshal(doc, &n); err != nil || n != want {
+			t.Errorf("ZIGZAG(%d) into int: got %d, %v, want %d", encoded, n, err, want)
+		}
+	}
+}
+
 func TestRoundtripGo(t *testing.T) {
 	testRoundtrip(t, false, 1)
 	testRoundtrip(t, false, 2)
@@ -162,7 +176,7 @@ func TestRoundtripCompat(t *testing.T) {
 		t.Errorf("perl compat: error during unmarshall: %s\n", err)
 	}
 
-	if !reflect.DeepEqual(expectGo, noyes) {
+	if !reflect.DeepEqual(expectPerlCompat, noyes) {
 		t.Errorf("perl compat: no yes failed: got %#v\n", noyes)
 	}
 
@@ -754,8 +768,9 @@ func TestUnmarshalHeaderError(t *testing.T) {
 		{"3df3726c0500", nil},
 		// Version 6, "=srl" with a high-bit-set-on-the-"s"
 		{"3df3726c0600", nil},
-		// Non-existing (yet) version 7, "=srl" with a high-bit-set-on-the-"s"
-		{"3df3726c0700", errors.New("document version '7' not yet supported")},
+		// Version 7, "=srl" with a high-bit-set-on-the-"s"
+		{"3df3726c0700", nil},
+		{"3df3726c0800", errors.New("document version '8' not yet supported")},
 		// Checksum envelope bit on a version 5 document
 		{"3df3726c8500", ErrChecksumVersion},
 	}
@@ -782,10 +797,16 @@ func TestUnmarshalHeaderError(t *testing.T) {
 	}
 }
 
+// TestPrepareFreezeRoundtrip checks the round trip in memory. With
+// WRITE_FREEZE=1, as "make compat" sets it, it also writes its documents
+// to test_freeze/ for test-compat.pl to read with Perl; a plain go test
+// leaves that directory alone.
 func TestPrepareFreezeRoundtrip(t *testing.T) {
-	_, err := os.Stat("test_freeze")
-	if os.IsNotExist(err) {
-		return
+	writeFiles := os.Getenv("WRITE_FREEZE") == "1"
+	if writeFiles {
+		if err := os.MkdirAll("test_freeze", 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	now := time.Now()
@@ -857,9 +878,11 @@ func TestPrepareFreezeRoundtrip(t *testing.T) {
 				continue
 			}
 
-			err = ioutil.WriteFile("test_freeze/"+name+"-go.out", x, 0600)
-			if err != nil {
-				t.Error(err)
+			if writeFiles {
+				err = ioutil.WriteFile("test_freeze/"+name+"-go.out", x, 0600)
+				if err != nil {
+					t.Error(err)
+				}
 			}
 
 			routvar := reflect.New(reflect.TypeOf(v.outvar))

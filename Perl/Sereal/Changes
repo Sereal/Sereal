@@ -19,6 +19,9 @@ from the the Encoder and Decoder changelogs:
 7.011
     * On Windows, scale the default recursion limits to the thread's stack,
       so deep data no longer crashes a stock perl.exe.
+    * Copyright notices name Yves Orton alongside Steffen Mueller, with the
+      years each has worked on Sereal.
+    * Decoder: reject Snappy bodies that end inside a copy offset.
     * The Decoder rejects a COPY of anything but a string, closing a way
       for small documents to decode into enormous structures.
     * Accept either separator in checksum policy names. Speed up reference-

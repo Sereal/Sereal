@@ -60,6 +60,19 @@ func decodeAllWays(t *testing.T, doc []byte) map[string]error {
 	return errs
 }
 
+func TestCollectionItemBudget(t *testing.T) {
+	d := Decoder{remainingItems: 7}
+	if !d.reserveItems(3, 1, 7) || !d.reserveItems(1, 2, 4) {
+		t.Fatal("array elements and hash entries should fit")
+	}
+	if d.reserveItems(2, 2, 4) || d.reserveItems(2, 1, 1) {
+		t.Fatal("accepted a count exceeding the section or the available bytes")
+	}
+	if !d.reserveItems(1, 2, 2) {
+		t.Fatal("the last hash entry should fit")
+	}
+}
+
 func TestMalformedHeader(t *testing.T) {
 	tests := []struct {
 		name string
@@ -103,6 +116,28 @@ func TestMalformedHeaderEmptySuffix(t *testing.T) {
 		err := callNoPanic(t, doc, func() error { return NewDecoder().UnmarshalHeader(mustHex(t, doc), &h) })
 		if err != nil || h != nil {
 			t.Errorf("UnmarshalHeader(%s) = %v, %v, want no header and no error", doc, h, err)
+		}
+	}
+}
+
+func TestCopyRequiresString(t *testing.T) {
+	doc := mustHex(t, "3df3726c030042072f02")
+	var value interface{}
+	var ints []int
+	for _, dst := range []interface{}{&value, &ints} {
+		if err := Unmarshal(doc, dst); err != (ErrCorrupt{errCopyTarget}) {
+			t.Errorf("Unmarshal into %T: got %v, want invalid COPY target", dst, err)
+		}
+	}
+	if _, err := NewMerger().Append(doc); err != (ErrCorrupt{errCopyTarget}) {
+		t.Errorf("Merger.Append: got %v, want invalid COPY target", err)
+	}
+
+	for _, target := range []string{"e161", "a60161", "a70161"} {
+		doc := mustHex(t, "3df3726c030042"+target+"2f02")
+		var strings []string
+		if err := Unmarshal(doc, &strings); err != nil || !reflect.DeepEqual(strings, []string{"a", "a"}) {
+			t.Errorf("Unmarshal with target %s: got %q, %v", target, strings, err)
 		}
 	}
 }

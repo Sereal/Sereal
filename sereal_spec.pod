@@ -12,11 +12,12 @@ This document describes the format and encoding of a Sereal data packet.
 
 =head1 VERSION
 
-This is the Sereal specification version 6.01.
+This is the Sereal specification version 7.00.
 
-The integer part of the document version corresponds to
-the Sereal protocol version. For details on incompatible changes between
-major protocol versions, see the L</"PROTOCOL CHANGES"> below.
+The integer part of the specification version is the Sereal wire protocol
+version. The remaining digits identify the revision of this specification.
+Library releases have their own version numbers. For incompatible changes
+between wire protocol versions, see L</"PROTOCOL CHANGES">.
 
 =head1 DESCRIPTION
 
@@ -75,7 +76,7 @@ magic string.
 
 In protocol version 3 and higher the magic string has been changed to
 "=\xF3rl", where \xF3 is "s" with the high bit set. The little endian integer
-form of this string is 0x6C72F33D. Having a hight bit set in the magic string
+form of this string is 0x6C72F33D. Having a high bit set in the magic string
 makes it easy to detect when a Sereal document has been accidentally UTF-8
 encoded because the \xF3 is translated to \xC3\xB3.
 
@@ -95,8 +96,8 @@ Sereal protocol the document complies with.
 
 The currently defined protocol versions are 1 through 7. The low four bits
 contain the version number. The high four bits select the document encoding.
-Protocol version 6 reserves the high bit of this type field to indicate a
-keyed checksum envelope; the protected type is 8 plus the corresponding
+From protocol version 6 onward, the high bit of the type field indicates a
+keyed checksum envelope. The protected type is 8 plus the corresponding
 unprotected type (0 through 4).
 
 The unprotected base types are:
@@ -115,9 +116,9 @@ In Sereal protocol version 1, this used to be
 "Compressed Sereal format, using Google's Snappy compression internally."
 It has long been advised to prefer I<2>, "incremental-decoding-enabled
 compressed Sereal," wherever possible. The payload is a Snappy blob without
-a length prefix, extending to the end of the document. Protocol version 6
-accepts the keyed-checksum form of this type (type 9) because the checksum
-envelope supplies the missing length; see below.
+a length prefix, extending to the end of the document. Protocol version 6 and
+later accept the keyed-checksum form of this type (type 9) because the
+checksum envelope supplies the missing length.
 
 =item Z<>2
 
@@ -130,13 +131,15 @@ The format is:
   <Varint><Snappy Blob>
 
 where the varint signifies the length of the Snappy-compressed blob
-following it. See L</"NOTES ON IMPLEMENTATION"> below for a discussion on
+following it. This compression format is valid starting in protocol
+version 1. See L</"NOTES ON IMPLEMENTATION"> below for a discussion on
 how to implement this efficiently.
 
 =item Z<>3
 
-Compressed Sereal format, using zlib compression. This does similar framing
-as the incremental Snappy compression (2):
+Compressed Sereal format, using zlib compression (RFC 1950 zlib wrapper
+with header and Adler-32 trailer, not raw deflate or gzip). This does similar
+framing as the incremental Snappy compression (2):
 
   <Varint><Varint><Zlib Blob>
 
@@ -180,16 +183,15 @@ Reserved for future use. No document type 7 compression format is defined.
 
 =back
 
-For protocol version 6, types 8 through 12 are the keyed-checksum forms of
-base types 0 through 4, respectively. Their payload encoding and compression
-framing are identical to the corresponding base type.
-The protected form of base type 1 is valid in protocol version 6; its payload
-extent is delimited by the checksum envelope length.
+From protocol version 6 onward, types 8 through 12 are the keyed-checksum
+forms of base types 0 through 4, respectively. Each uses the payload encoding
+and compression framing of its base type. For protected type 9, the checksum
+envelope length delimits the legacy Snappy payload.
 
 Types 5 through 7 and 13 through 15 are reserved for future use. A decoder
 encountering a reserved type must reject the document.
 
-=head4 Keyed checksum envelope (protocol version 6)
+=head4 Keyed checksum envelope (protocol version 6 and later)
 
 The checksum type bit indicates that the following envelope occurs after the
 optional header suffix and before any compression-specific framing or body:
@@ -209,9 +211,10 @@ of compression rounds per message block and d is the number of rounds in
 each finalization stage. Thus 2-4 and 3-6 specify round counts, independently
 of the 64- or 128-bit tag size. See the authors'
 L<SipHash variant documentation|https://github.com/veorq/SipHash#variants>.
-All other checksum types are reserved. Implementations refer to the checksum
-type as the checksum I<version> in their option names (for example
-C<checksum_v2_key>); the numbering is the same.
+All other checksum types are reserved. Java and Go use the wire type number
+in their key option names. Perl's C<checksum_mode> values C<v1>, C<v2> and
+C<v3> select wire types 0, 1 and 2, respectively. Perl's decoder takes
+C<checksum_key> and selects the algorithm from the packet.
 
 The checksum length and payload length are unsigned varints. The checksum
 length is the number of bytes in the checksum field. Type 0 requires 8 bytes;
@@ -240,28 +243,37 @@ may provide a policy that instead rejects such packets, or explicitly ignores
 checksum authentication. Supplying a key does not require packets to be
 protected; unprotected packet types remain valid.
 
-The Perl, Go and Java implementations share the following policy names and
-semantics. They are not part of the wire format, but new implementations are
-encouraged to offer the same choices:
+Checksum policies are local decoder settings. In every policy name, a
+hyphen and an underscore are interchangeable at each separator. For
+example, C<verify-if-available>, C<verify_if_available> and
+C<verify-if_available> select the same policy. Erlang uses atoms. Go and
+Java can parse names to their typed policy values.
 
 =over 4
 
 =item verify-if-available
 
-The default. Verify when a key for the packet's checksum type is configured;
+Verify when a key for the packet's checksum type is configured;
 otherwise warn and decode without authentication. Unprotected packets are
 accepted.
 
-=item die
+=item die, allow_unsigned
 
 Verify, and reject a protected packet whose checksum type is unsupported,
 whose key is not configured, or whose tag does not match. Unprotected packets
 are accepted.
 
-=item require_key
+=item require_key, require, require_v1
 
-As C<die>, and additionally reject unprotected packets. A key must be
-configured when the decoder (or encoder) is created.
+As C<die>, and additionally reject unprotected packets. This policy
+requires a key.
+
+=item require_v2, require_v3
+
+As C<require_key>, with a minimum checksum mode of v2 or v3 respectively.
+Perl modes v1, v2 and v3 correspond to wire checksum types 0, 1 and 2.
+When an encoder accepts a C<require> policy, it requires a key and a
+checksum mode that meets the same minimum.
 
 =item ignore, ignore-warn
 
@@ -375,14 +387,14 @@ OPT-DATA section (in the case of SHORT_BINARY).
 
 This field may contain an arbitrary set of bytes, either determined
 implicitly by the tag (such as for FLOAT), explicitly in the tag (as in
-SHORT_BINARY) or in a varint following the tag (such as for STRING).
+SHORT_BINARY) or in a varint following the tag (such as for BINARY or STR_UTF8).
 
-When referring to an offset below, what's meant is a varint encoded
-absolute integer byte position in the document body.
-That is, an offset of 10 refers to the
-tenth byte in the Sereal document body (ie. excluding its header).
-Sereal version 1 used to mandate offsets from the start of the document
-header.
+When referring to an offset below, what's meant in protocol version 2 and later
+is a varint encoded 1-based integer byte position in the document body
+(an offset of 1 refers to the first byte of the body, excluding the header).
+Sereal protocol version 1 instead used 0-based offsets measured from the
+start of the document header (excluding any incremental-Snappy length varint
+in compressed v1 packets).
 
 =head3 Tags
 
@@ -407,7 +419,7 @@ header.
     POS_13            | "\r" |  13 | 0x0d | 0b00001101 |
     POS_14            |      |  14 | 0x0e | 0b00001110 |
     POS_15            |      |  15 | 0x0f | 0b00001111 | small positive integer - value in low 4 bits (identity)
-    NEG_16            |      |  16 | 0x10 | 0b00010000 | small negative integer - value in low 4 bits (k+32)
+    NEG_16            |      |  16 | 0x10 | 0b00010000 | small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32)
     NEG_15            |      |  17 | 0x11 | 0b00010001 |
     NEG_14            |      |  18 | 0x12 | 0b00010010 |
     NEG_13            |      |  19 | 0x13 | 0b00010011 |
@@ -422,7 +434,7 @@ header.
     NEG_4             |      |  28 | 0x1c | 0b00011100 |
     NEG_3             |      |  29 | 0x1d | 0b00011101 |
     NEG_2             |      |  30 | 0x1e | 0b00011110 |
-    NEG_1             |      |  31 | 0x1f | 0b00011111 | small negative integer - value in low 4 bits (k+32)
+    NEG_1             |      |  31 | 0x1f | 0b00011111 | small negative integer - value in low 4 bits (low 4 bits are k+16; tag byte is k+32)
     VARINT            | " "  |  32 | 0x20 | 0b00100000 | <VARINT> - Varint variable length integer
     ZIGZAG            | "!"  |  33 | 0x21 | 0b00100001 | <ZIGZAG-VARINT> - Zigzag variable length integer
     FLOAT             | "\"" |  34 | 0x22 | 0b00100010 | <IEEE-FLOAT>
@@ -438,13 +450,13 @@ header.
     OBJECT            | ","  |  44 | 0x2c | 0b00101100 | <STR-TAG> <ITEM-TAG> - class, object-item
     OBJECTV           | "-"  |  45 | 0x2d | 0b00101101 | <OFFSET-VARINT> <ITEM-TAG> - offset of previously used classname tag - object-item
     ALIAS             | "."  |  46 | 0x2e | 0b00101110 | <OFFSET-VARINT> - alias to item defined at offset
-    COPY              | "/"  |  47 | 0x2f | 0b00101111 | <OFFSET-VARINT> - copy of item defined at offset
+    COPY              | "/"  |  47 | 0x2f | 0b00101111 | <OFFSET-VARINT> - copy of string defined at offset
     WEAKEN            | "0"  |  48 | 0x30 | 0b00110000 | <REF-TAG> - Weaken the following reference
     REGEXP            | "1"  |  49 | 0x31 | 0b00110001 | <PATTERN-STR-TAG> <MODIFIERS-STR-TAG>
     OBJECT_FREEZE     | "2"  |  50 | 0x32 | 0b00110010 | <STR-TAG> <ITEM-TAG> - class, object-item. Need to call "THAW" method on class after decoding
     OBJECTV_FREEZE    | "3"  |  51 | 0x33 | 0b00110011 | <OFFSET-VARINT> <ITEM-TAG> - (OBJECTV_FREEZE is to OBJECT_FREEZE as OBJECTV is to OBJECT)
-    NO                | "4"  |  52 | 0x34 | 0b00110100 | SvIsBOOL() == PL_No,  5.36 and later only (json false)
-    YES               | "5"  |  53 | 0x35 | 0b00110101 | SvIsBOOL() == PL_Yes, 5.36 and later only (json true)
+    NO                | "4"  |  52 | 0x34 | 0b00110100 | Perl 5.36+ boolean false (SvIsBOOL(), json false)
+    YES               | "5"  |  53 | 0x35 | 0b00110101 | Perl 5.36+ boolean true (SvIsBOOL(), json true)
     RESERVED_0        | "6"  |  54 | 0x36 | 0b00110110 | reserved
     RESERVED_1        | "7"  |  55 | 0x37 | 0b00110111 | reserved
     FLOAT_128         | "8"  |  56 | 0x38 | 0b00111000 | IEEE binary128
@@ -530,9 +542,9 @@ as a varint. ZIGZAG carries a signed integer as a zigzag-encoded varint
 (C<<< (n << 1) ^ (n >> 63) >>> for a 64-bit value, with an arithmetic right
 shift) and is valid in every protocol version. NEG_VARINT, new in protocol
 version 6, carries a negative integer as a varint holding its absolute
-value; the magnitude must not be zero. Encoders producing protocol version 6
-use NEG_VARINT for integers below -16, and ZIGZAG for them in protocol
-version 5 and earlier. Decoders accept both in protocol version 6 documents.
+value. The magnitude must be nonzero. Encoders use NEG_VARINT for integers
+below -16 in protocol version 6 and later, and ZIGZAG in version 5 and
+earlier. Decoders accept both in documents of version 6 or later.
 
 The reference implementations represent integers as 64-bit values. A decoder
 may reject a varint, zigzag or magnitude that does not fit its native
@@ -656,8 +668,11 @@ L<Sereal::Decoder/FLOATING-POINT INTEROPERABILITY> for Perl configuration.
 FALSE and TRUE, present since protocol version 1, have no payload and
 represent Perl's immortal boolean values C<PL_sv_no> and C<PL_sv_yes>.
 NO and YES, new in protocol version 5, represent the distinct boolean type
-introduced in Perl 5.36 (values for which C<SvIsBOOL()> is true). In Perl
-both pairs decode to the same values, C<PL_sv_no> and C<PL_sv_yes>. Other
+introduced in Perl 5.36 (values for which C<SvIsBOOL()> is true). In Perl,
+bare TRUE/FALSE and NO/YES both read as C<PL_sv_yes> / C<PL_sv_no> in boolean
+contexts, while C<REFN TRUE> / C<REFN FALSE> decode to references to immortal
+C<PL_sv_yes> / C<PL_sv_no> and C<REFN NO> / C<REFN YES> decode to references
+to distinct mutable boolean scalars (such as C<\do { my $z = !0 }>). Other
 languages map all four tags to their native false and true. NO and YES are
 only valid in protocol version 5 and later documents.
 
@@ -704,12 +719,11 @@ will reuse it as needed.
 
 =head3 The COPY Tag
 
-Sometimes it is convenient to be able to reuse a previously emitted
-sequence in the packet to reduce duplication. For instance a data
-structure with many hashes with the same keys. The COPY tag is used for
-this. Its argument is a varint which is the offset of a previously
-emitted tag, and decoders are to behave as though the tag it references
-was inserted into the packet stream as a replacement for the COPY tag.
+COPY reuses an earlier string definition, such as a hash key that appears
+in several hashes. In every protocol version its offset MUST point directly
+to a previous SHORT_BINARY, BINARY or STR_UTF8 tag. Decoders MUST reject any
+other target tag, including COPY, ALIAS, REFP and aggregate tags. Decoding
+the COPY produces the same string as decoding the target tag in place.
 
 COPY does not require the referenced item to have its track flag set: the
 decoder can reread the tag from its location alone. The COPY tag itself may
@@ -722,11 +736,6 @@ ALIAS replaces a value slot in an array or hash. It cannot be used as the
 immediate referent of REFN. To create a new scalar referent with the contents
 of an earlier string, an encoder can use REFN followed by COPY; REFP instead
 creates a reference to an existing tracked value.
-
-COPY tags are forbidden from referring to another COPY tag, and are also
-forbidden from referring to anything containing a COPY tag, with the
-exception that a COPY tag used as a value may refer to an tag that uses
-a COPY tag for a classname or hash key.
 
 =head3 String Types
 
@@ -742,7 +751,7 @@ contents may be arbitrary binary data or text in the application's native
 encoding.
 
 SHORT_BINARY stores the length of the string in the tag itself and is used
-for strings of less than 32 characters long. Both BINARY and STR_UTF8
+for strings of less than 32 bytes long. Both BINARY and STR_UTF8
 use a varint to indicate the number of B<bytes> (octets) in the string.
 
 Note that the use of the term "BINARY" simply means that we do not know
@@ -750,9 +759,9 @@ what encoding the data uses, it does not imply that such data is B<not>
 text, nor does STR_UTF8 imply that the data B<is> text (although it is
 likely).
 
-What STR_UTF8 B<does> imply that the data is encoded using the
+What STR_UTF8 B<does> imply is that the data is encoded using the
 rules for encoding C<utf8>, which is similar but subtly distinct from
-true C<UTF-8>. The main distinction between the two is that Perls
+true C<UTF-8>. The main distinction between the two is that Perl's
 C<utf8> can be used to represent a wider range of codepoints than
 C<UTF-8>, including codepoints that are forbidden in C<UTF-8>, such as
 codepoints C<U+D800> through C<U+DFFF> inclusive (which are used ONLY in
@@ -773,6 +782,11 @@ Perl v-strings as extended tags. See L</"Protocol Version 6">.
 =head3 Regular Expressions
 
 REGEXP is followed by a pattern string tag and a SHORT_BINARY modifier string.
+Perl's encoder wraps C<qr//> objects in C<OBJECT "Regexp" REFN REGEXP> (or
+a subclass name when re-blessed), whereas other implementations may emit a bare
+C<REGEXP> tag. Perl's decoder accepts bare C<REGEXP>, C<REFN REGEXP>, and
+C<OBJECT ... REFN REGEXP>.
+
 Modifiers describe the compiled pattern, not match or substitution operators.
 Perl matching modifiers are C<m>, C<s>, C<i>, C<x>, C<xx>, C<p>, C<n>, and
 one character set mode: C<d>, C<l>, C<u>, C<a>, or C<aa>. An omitted character
@@ -783,10 +797,13 @@ and more than two C<a> characters are invalid.
 
 In Perl, C<m>, C<s>, C<i> and C<x> are available by 5.000; C<p> first shipped
 in 5.10; C<d>, C<l>, C<u>, C<a> and C<aa> in 5.14; C<n> in 5.22; and C<xx>
-in 5.26. A decoder unable to implement a modifier must reject it rather than
-silently change the pattern's meaning. These modifiers do not require a new
-Sereal protocol version. Regexp syntax, Unicode tables and locale behavior
-can still differ between implementations and versions.
+in 5.26. These modifiers do not require a new Sereal protocol version.
+
+Decoders can preserve the pattern and modifiers as data or compile them with
+the host language's regexp engine. A decoder that compiles a regexp should
+report an error when it detects a construct or modifier that it cannot safely
+translate. Document differences in syntax, Unicode and locale behavior where
+the host engine provides an approximation.
 
 =head3 Hash Keys
 
@@ -809,7 +826,7 @@ string definitions from aliasable values.
 =head3 Handling Objects
 
 Objects are serialized as a class name and a tag which represents the
-objects data. In Perl land this will always be a reference. Mapping Perl
+object's data. In Perl land this will always be a reference. Mapping Perl
 objects to other languages is left to the future, but the OBJECT_FREEZE
 and OBJECTV_FREEZE tags provide a basic method of doing that, see below.
 
@@ -831,9 +848,9 @@ the C<CBOR::XS> CBOR implementation). If there is no C<FREEZE> method
 available, then a normal OBJECT or OBJECTV tag is emitted, serializing
 the object content deeply. If invoked, the C<FREEZE> method must return
 a list of data structures that are serializable by Sereal. The encoder
-shall emit an OBJECT_FREEZE or OBJECTV_FREEZE tag followed by a reference
-(REFN) to an array (ARRAY) of the Sereal-encoded data structures that
-were returned from C<FREEZE>.
+shall emit an OBJECT_FREEZE or OBJECTV_FREEZE tag followed by an array
+reference (such as C<ARRAYREF> or C<REFN> followed by C<ARRAY>) of the
+Sereal-encoded data structures that were returned from C<FREEZE>.
 
 Upon decoding OBJECT_FREEZE or OBJECTV_FREEZE, a compliant decoder
 (unless explicitly instructed not to) will invoke the C<THAW>
@@ -842,9 +859,12 @@ throw a fatal error if no such method exists for a class referenced
 by OBJECT(V)_FREEZE.) Arguments to that method will be the string
 C<Sereal> as first argument, and then the decoded data structures
 that were returned from the C<FREEZE> call.
-The return value of that C<THAW> call needs
-to be included in the final output structure. See the documentation
-of the Perl Sereal implemenation for examples of FREEZE/THAW methods.
+C<THAW> calls are deferred until the packet is parsed and invoked in LIFO
+(last-in, first-out) order so inner frozen objects in an argument list
+are thawed before enclosing objects; the return value of that C<THAW>
+call replaces the frozen array reference in the final output structure.
+See the documentation of the Perl Sereal implementation for examples of
+FREEZE/THAW methods.
 
 =head3 Dealing with undefined values
 
@@ -957,9 +977,9 @@ preserves it.
 
 =head3 Keyed checksums
 
-Protocol version 6 also defines keyed checksum types 8 through 12, the
-checksum envelope and checksum types 0 through 2. See
-L</"Keyed checksum envelope (protocol version 6)"> for the envelope layout
+Protocol version 6 also defines protected document types 8 through 12,
+the checksum envelope, and checksum algorithms 0 through 2. See
+L</"Keyed checksum envelope (protocol version 6 and later)"> for the envelope layout
 and verification rules.
 
 =head2 Protocol Version 5
@@ -1009,11 +1029,12 @@ See L</"Dealing with undefined values"> for details.
 
 =head2 Protocol Version 2
 
-In Sereal protocol version 2, offsets were changed from being relative to
-the start of the document (including header) to being relative to the start
+In Sereal protocol version 2, offsets were changed from being 0-based
+relative to the start of the document (including header, excluding any
+incremental-Snappy length varint) to being 1-based relative to the start
 of the document body (ie. excluding the document header). This means that
 Sereal document bodies are now self-contained - relocatable within the document.
-Note that the offset is 1-based, which means that to point the first byte
+Note that the v2+ offset is 1-based, which means that to point to the first byte
 of the body its value must be 1.
 
 Additionally, protocol version 2 introduced the 8bit bit-field (8bit-BITFIELD)
@@ -1067,7 +1088,7 @@ implementation does), no extra, large memcpy operations.
 =head1 IMPLEMENTATIONS
 
 The implementations in the Sereal repository supported the following protocol
-versions when this revision of the specification was written (November 2026).
+versions when this revision of the specification was written (December 2026).
 This list is informative and will go out of date; the README of each
 implementation is authoritative.
 
@@ -1086,27 +1107,111 @@ Merger does not yet emit v7 documents.
 
 =item Go (C<Go/sereal>)
 
-Decodes protocol versions 1 through 6, including all checksum types and the
-v-string extended tags. Encodes protocol version 3 by default and version 6
-through C<NewEncoderV6()>. Does not decode LONG_DOUBLE; FLOAT_128 is carried
-as its raw bytes.
+Decodes protocol versions 1 through 7, including all checksum types and the
+v-string extended tags. Versioned encoder constructors write v2 through v7.
+C<NewEncoder()> writes v1 and a zero-value C<Encoder> writes v3. Use
+C<NewEncoderV7()> for portable v7 output. The writer wraps arrays and hashes
+in references in every version, including in header metadata. Use string
+map keys for output intended for Perl. The decoder carries FLOAT_128 as
+raw bytes and rejects native LONG_DOUBLE values. C<NewMergerV7()> writes
+v7 from unprotected input. Older input must use little-endian floats and
+encode arrays and hashes as references.
 
 =item Java (C<Java/>)
 
-Decodes protocol versions 1 through 6 in C<Decoder>, C<TokenDecoder> and the
+Decodes protocol versions 1 through 7 in C<Decoder>, C<TokenDecoder> and the
 jackson data format, including all checksum types and the v-string extended
-tags. Encodes protocol versions 1 through 6 (default 4). Does not decode
-LONG_DOUBLE; FLOAT_128 is carried as its raw bytes.
+tags. Encodes protocol versions 1 through 7, with version 4 as the default.
+Use C<EncoderOptions.protocolVersion(...)> to select a version. Reads and
+writes header metadata from v2 onward. The core decoder exposes frozen Perl
+objects as class names and argument arrays. Jackson exposes the argument
+array. The library carries FLOAT_128 as raw bytes and rejects native
+LONG_DOUBLE values.
 
-=item Python, Ruby, JavaScript, Objective-C, Erlang
+=item Python (C<Python/>)
 
-Older ports that predate protocol version 5. They handle the protocol
-version 1 to 4 feature set (the Python decoder accepts versions 3 and 4, the
-JavaScript decoder up to version 3, Ruby and Objective-C write version 2)
-and do not understand the NO, YES, FLOAT_128, NEG_VARINT and EXTEND tags or
-the checksum envelope.
+Encodes and decodes portable data in wire versions 1 through 7. Supports raw,
+Snappy, zlib and zstd where defined for the requested version and the Python
+compression backend is available. Supports all three keyed checksum types.
+Reads and writes header metadata. Opt-in mappings preserve scalar references,
+Perl objects and regexp modifiers. The decoder rejects native LONG_DOUBLE
+values.
+
+=item JavaScript (C<JavaScript/>)
+
+Encodes and decodes portable data in wire versions 1 through 7. Supports raw,
+Snappy and zlib documents and all three keyed checksum types. Reads and
+writes header metadata. Zstd is available when the Node.js runtime has a
+native Zstd backend. Wide integers use C<BigInt>. An opt-in mapping preserves
+binary values as byte arrays. The decoder rejects native LONG_DOUBLE values.
+
+=item Ruby (C<ruby/>)
+
+Decodes wire versions 1 through 7. Encodes v2 by default and can write v7
+explicitly. Reads raw and Snappy documents, plus zlib and zstd when built
+with the corresponding libraries. Reads all three keyed checksum types in
+v6 and v7 and writes them in v7. The reader rounds FLOAT_128 to a Ruby Float
+and rejects v7 native LONG_DOUBLE values.
+
+For compatibility with older Ruby writers, the reader also accepts legacy
+container COPY targets by default. Pass C<paranoid: true> to enforce the
+string-only rule. The writer emits COPY only for strings in every version.
+
+=item Erlang (C<Erlang/Sereal/>)
+
+Decodes portable values from wire versions 1 through 7. Reads raw, Snappy,
+zlib and Zstd documents and verifies all three keyed checksum types in v6
+and v7. Use C<sereal:prepare_checksum_key/1,2> to derive a key compatible
+with Perl and pass C<{checksum_key, Key}> to the decoder.
+C<{checksum_policy, require_key}> requires a verified checksum. Perl objects
+and regular expressions can be read as tagged Erlang tuples.
+
+Writes v3 by default. Pass C<{protocol, N}> to C<sereal:encode/2> to select
+v3 through v7. The writer supports raw, Snappy and zlib. For v4 and later,
+pass C<{zstd}> or C<{zstd, Level}> to write Zstd. For v6 and later, pass
+C<{checksum_key, Key}> with a 16-byte binary key to write a keyed checksum.
+C<{checksum_mode, Mode}> selects C<v1>, C<v2> or C<v3>, with C<v3> as the
+default. These modes select wire checksum types 0, 1 and 2, respectively.
+
+Elixir applications can use this library as a local Mix path dependency.
+Pass C<{utf8_binaries}> to encode valid UTF-8 binaries containing non-ASCII
+characters as C<STR_UTF8>.
+
+=item Objective-C (C<objC/>)
+
+Reads wire versions 1 through 7 with raw, Snappy and zlib bodies, and Zstd
+when built with libzstd. Reads header metadata from v2 onward and verifies
+all three keyed checksum types in v6 and v7. Writes protocol version 2 with
+raw or Snappy bodies. For Perl frozen objects, C<SrlObject> preserves the
+class name, arguments and frozen flag so Perl can call C<THAW> on the
+re-encoded object. The decoder represents a regexp as a C</pattern/modifiers>
+string inside its object wrapper when a class was supplied.
 
 =back
+
+=head2 Mapping values between languages
+
+A decoder can read a document even when its host language has no native
+representation for one of the values. Choose the mapping according to what
+the application will do with the result. A reader that will write the value
+back can carry the wire type and payload in a wrapper when the native type
+would lose information. An application that only needs the value can use
+the host's usual type and accept the documented conversion.
+
+In particular, BINARY and SHORT_BINARY carry bytes, and STR_UTF8 carries
+text. Two values can display the same characters and still encode
+differently. A decoder can expose distinct types for them, such as a byte
+array and a string. A decoder can likewise carry the 16 bytes of FLOAT_128
+when its native floating-point type has less precision. Pay attention to
+wide integers when the host uses floating-point numbers for ordinary
+arithmetic.
+
+For containers, REFP can map to multiple references to the same array or
+map. ALIAS can also share the variable slot that holds a value. A host
+without assignable aliases can expose that distinction through an explicit
+representation. A host can retain class names and serialized object data
+in a wrapper for later inspection or writing. Instantiating a class or
+running its callbacks depends on the application's object policy.
 
 =head1 AUTHOR
 
@@ -1126,13 +1231,60 @@ This protocol was originally developed for Booking.com. With approval
 from Booking.com, this document was generalized and published on github
 and CPAN, for which the authors would like to express their gratitude.
 
+=head1 PERMISSION TO IMPLEMENT THE FORMAT
+
+Permission is granted, without fee or royalty, to implement, use, and
+distribute independent implementations of the Sereal data format for any
+purpose, including commercial use, under a license of your choice, subject
+to the format-identity conditions in the specification license below.
+
+The animating principle of these terms is purely clarity and
+interoperability: anyone should be able to implement and explain Sereal,
+while readers can distinguish the authoritative specification from
+independent descriptions and incompatible formats.
+
+An independent implementation does not have to use or redistribute a
+Sereal reference implementation, and does not have to use the license of
+this specification or of any existing Sereal implementation. This
+permission places no license conditions on data stored or exchanged in
+the Sereal format.
+
+Copying or modifying the text of this specification is governed by the
+document license below. Copying implementation source code is governed
+by the license of that implementation. The permission to implement the
+format does not relicense existing implementation code.
+
 =head1 COPYRIGHT AND LICENSE
 
-Copyright (C) 2012, 2013, 2014 by Steffen Mueller
+Copyright (C) 2012-2016, 2026 by Steffen Mueller
 
-Copyright (C) 2012, 2013, 2014, 2026 by Yves Orton
+Copyright (C) 2012-2020, 2022-2026 by Yves Orton
 
-This library is free software; you can redistribute it and/or modify
-it under the same terms as Perl itself.
+This specification document is distributed under the Sereal
+Specification and Format License, Version 1.0, reproduced in
+L<LICENSE.specification|https://github.com/Sereal/Sereal/blob/main/LICENSE.specification>.
+This is a project-specific license, not the Apache License, Version 2.0.
+The full license defines its permissions, conditions, limited patent
+grant, and warranty and liability provisions.
+
+Implementation code and bundled dependencies retain their own licenses.
+Permissions previously granted for earlier published specification
+revisions under their existing licenses are not withdrawn.
+
+=head2 Independent documentation and interoperability
+
+Independent descriptions, translations, and modified versions of the
+specification are welcome without prior approval. The license requires
+prominent identification of modified or unofficial documents, a reference
+to the authoritative specification and the revision described, and a clear
+distinction between proposed departures and adopted Sereal requirements.
+Such documents must not claim project maintenance, approval, or
+endorsement that they have not received.
+
+An incompatible format must use a distinct format name and a different
+magic string. Supporting a documented subset of defined protocol versions
+or features does not by itself create an incompatible format. Conforming
+independent implementations may identify their supported format as Sereal
+and use the corresponding magic strings.
 
 =cut

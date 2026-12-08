@@ -304,4 +304,70 @@ for my $mode ( 1, 2, 3 ) {
     is( $enc1c->encode( \%tied_mix ), $enc1c->encode($plain_mix), 'sort_keys=1 tied non-PV keys match canonical plain hash bytes' );
 }
 
+# 9. Fresh anonymous hashes where FREEZE calls keys %$h (hv_auxinit Renews HvARRAY on Perl <= 5.34)
+{
+    package Local::SortKeysFreezeKeysIter;
+    our $TARGET;
+    our $MODE = 'none';
+    sub FREEZE {
+        my ($self) = @_;
+        if ($TARGET) {
+            my @k = keys %$TARGET;
+            if ( $MODE eq 'delete' ) {
+                my ($victim) = grep { $_ ne $self->{key} } sort @k;
+                delete $TARGET->{$victim};
+            } elsif ( $MODE eq 'replace' ) {
+                my ($victim) = grep { $_ ne $self->{key} } sort @k;
+                delete $TARGET->{$victim};
+                $TARGET->{'z_replacement'} = 99;
+            }
+        }
+        return $self->{key};
+    }
+    sub THAW {
+        my ( $class, undef, $key ) = @_;
+        return bless { key => $key }, $class;
+    }
+}
+{
+    my $thaw_dec = Sereal::Decoder->new();
+    for my $mode ( 1, 2, 3 ) {
+        my $enc = Sereal::Encoder->new( { sort_keys => $mode, freeze_callbacks => 1 } );
+
+        my $make_fresh = sub {
+            return {
+                map {
+                    my $k = sprintf 'k_%02d', $_;
+                    ( $k => bless { key => $k }, 'Local::SortKeysFreezeKeysIter' );
+                } 1 .. 12
+            };
+        };
+
+        {
+            my $fresh = $make_fresh->();
+            local $Local::SortKeysFreezeKeysIter::TARGET = $fresh;
+            local $Local::SortKeysFreezeKeysIter::MODE   = 'none';
+            my $pkt = eval { $enc->encode($fresh) };
+            is( $@, '', "sort_keys=$mode fresh anon hash calling keys %\$h in FREEZE encodes cleanly" );
+            is_deeply( $thaw_dec->decode($pkt), $fresh, "sort_keys=$mode fresh anon hash roundtrips after keys %\$h" );
+        }
+
+        {
+            my $fresh_del = $make_fresh->();
+            local $Local::SortKeysFreezeKeysIter::TARGET = $fresh_del;
+            local $Local::SortKeysFreezeKeysIter::MODE   = 'delete';
+            eval { $enc->encode($fresh_del); 1 };
+            like( $@, qr/modified during encoding/i, "sort_keys=$mode fresh anon hash detects delete after keys %\$h" );
+        }
+
+        {
+            my $fresh_rep = $make_fresh->();
+            local $Local::SortKeysFreezeKeysIter::TARGET = $fresh_rep;
+            local $Local::SortKeysFreezeKeysIter::MODE   = 'replace';
+            eval { $enc->encode($fresh_rep); 1 };
+            like( $@, qr/modified during encoding/i, "sort_keys=$mode fresh anon hash detects replace after keys %\$h" );
+        }
+    }
+}
+
 done_testing();

@@ -7,15 +7,22 @@
 -on_load(init/0).
 
 init() ->
-    PrivDir = case code:priv_dir(?MODULE) of
-        {error, _} ->
-            EbinDir = filename:dirname(code:which(?MODULE)),
-            AppPath = filename:dirname(EbinDir),
-            filename:join(AppPath, "encoder/priv");
-        Path ->
-            Path
+    erlang:load_nif(filename:join(priv_dir(), ?MODULE), 0).
+
+%% The sereal application's priv directory when the NIF was built there
+%% (Mix, rebar3), otherwise encoder/priv next to ebin (the rebar2 port_specs).
+priv_dir() ->
+    AppPriv = case code:priv_dir(sereal) of
+        {error, _} -> none;
+        Dir -> Dir
     end,
-    erlang:load_nif(filename:join(PrivDir, ?MODULE), 0).
+    case AppPriv =/= none andalso filelib:wildcard("encoder.*", AppPriv) =/= [] of
+        true ->
+            AppPriv;
+        false ->
+            EbinDir = filename:dirname(code:which(?MODULE)),
+            filename:join(filename:dirname(EbinDir), "encoder/priv")
+    end.
 
 serealize(Data, Opts) ->
     case srl_encoder_setup([Data], Opts) of

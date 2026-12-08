@@ -60,8 +60,8 @@ func TestEncodeNegVarint(t *testing.T) {
 	// reflection path: a named integer type
 	type myInt int
 	body, err := encodedBody(t, NewEncoderV6(), []myInt{-17})
-	if err != nil || hex.EncodeToString(body) != "2b013c11" {
-		t.Errorf("Marshal([]myInt{-17}) body = %x, %v, want 2b013c11", body, err)
+	if err != nil || hex.EncodeToString(body) != "282b013c11" {
+		t.Errorf("Marshal([]myInt{-17}) body = %x, %v, want 282b013c11", body, err)
 	}
 
 	// protocol 5 keeps using ZIGZAG

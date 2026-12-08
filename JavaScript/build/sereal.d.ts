@@ -1,3 +1,20 @@
+declare module Sereal.Checksum {
+    enum Policy {
+        Die = 0,
+        VerifyIfAvailable = 1,
+        Ignore = 2,
+        IgnoreWarn = 3,
+        RequireV1 = 4,
+        RequireV2 = 5,
+        RequireV3 = 6,
+    }
+    function parsePolicy(name: string): Policy;
+    function requiredMode(policy: Policy): number;
+    function tagLength(type: number): number;
+    function checkKey(key: Uint8Array): void;
+    function digest(key: Uint8Array, type: number, ...parts: Uint8Array[]): Uint8Array;
+    function prepareKey(secret?: Uint8Array, salt?: Uint8Array): Uint8Array;
+}
 declare module Sereal {
     class SerealDocument {
         user_metadata: any;
@@ -15,29 +32,35 @@ declare module Sereal {
         };
         body_compressed_length: number;
         body_uncompressed_length: number;
+        checksum_type: number;
     }
     class PerlReference {
         _value: any;
         constructor(_value: any);
         getValue(): any;
     }
-    class Latin1String {
-        _bytes: ArrayBuffer;
-        constructor(_bytes: ArrayBuffer);
-        _string: string;
-        valueOf(): string;
-        toString(): string;
-    }
     class PerlObject {
         name: string;
         obj: Object;
         constructor(name: string, obj: Object);
+    }
+    class Float128 {
+        wireBytes: Uint8Array;
+        constructor(wireBytes: Uint8Array);
+    }
+    class VString {
+        spelling: string;
+        value: string;
+        constructor(spelling: string, value: string);
+        static parse(spelling: string): VString;
     }
     class Alias {
         obj: Object;
         constructor(obj: Object);
     }
     class SerealException extends Error {
+        msg: string;
+        constructor(msg?: string);
     }
     class WeakReference {
         obj: Object;
@@ -55,16 +78,15 @@ declare module Sereal {
         }): number;
     }
     class Utils {
-        static ab2str(buf: ArrayBuffer): string;
-        static str2ab(str: string): ArrayBuffer;
-        static str2ab2(str: string): ArrayBuffer;
-        static ab2str2(buf: ArrayBuffer): string;
         static bytesToString(arr: Uint8Array): string;
         static stringToBytes(str: string): Uint8Array;
     }
     enum Consts {
         /** (0x6c) + (0x72 << 8) + (0x73 << 16) + (0x3d << 24) == 0x6c72733d */
         MAGIC = 1039364716,
+        /** (0x6c) + (0x72 << 8) + (0x73 << 16) + (0x3d << 24) == 0x6c72733d */
+        MAGIC_OLD = 1030976108,
+        MAX_SAFE_INTEGER = 9007199254740991,
         /** lower 5 bits */
         MASK_SHORT_BINARY_LEN = 31,
         /** 0 0x00 0b00000000 small positive integer - value in low 4 bits (identity) */
@@ -144,16 +166,20 @@ declare module Sereal {
         OBJECT_FREEZE = 50,
         OBJECTV_FREEZE = 51,
         RESERVED_0 = 52,
+        NO = 52,
         RESERVED_1 = 53,
+        YES = 53,
         RESERVED_2 = 54,
         RESERVED_3 = 55,
         RESERVED_4 = 56,
+        FLOAT_128 = 56,
         CANONICAL_UNDEF = 57,
         FALSE = 58,
         TRUE = 59,
         /** @deprecated Reserved; use RESERVED_5 for metadata. */
         MANY = 60,
         RESERVED_5 = 60,
+        NEG_VARINT = 60,
         PACKET_START = 61,
         EXTEND = 62,
         PAD = 63,
@@ -223,11 +249,23 @@ declare module Sereal {
         SHORT_BINARY_31 = 127,
     }
 }
-interface Number {
-    toHex(): string;
-    to8BitString(): string;
-}
 declare module Sereal {
+    class Compression {
+        static DEFAULT_MAX_SIZE: number;
+        private static native;
+        static checkSize(length: number, limit: number): void;
+        static deflate(data: Uint8Array): Uint8Array;
+        static inflate(data: Uint8Array, size: number, limit: number): Uint8Array;
+        static zstdCompress(data: Uint8Array): Uint8Array;
+        static zstdDecompress(data: Uint8Array, limit: number): Uint8Array;
+        private static zstdFrameSize(data, limit);
+    }
+}
+declare function BigInt(value: number | string): any;
+declare module Sereal {
+    /**
+     * A wrapper for DataView that also handles its own position index
+     */
     class DataReader {
         constructor(data: any);
         view: DataView;
@@ -237,10 +275,15 @@ declare module Sereal {
         readDouble(): number;
         readInt32(): number;
         asUint8Array(): Uint8Array;
+        /**
+         *  returns a new datareader from the current position until the rest of the data
+         */
+        toDataReader(): DataReader;
         readInt(): number;
         readBytesTo(buf: ArrayBuffer): ArrayBuffer;
         readByte(): number;
         readVarInt(): number;
+        readInteger(): any;
         readBytes(length?: number): Uint8Array;
         absPos: number;
         toHex(): string;
@@ -250,6 +293,14 @@ declare module Sereal {
     }
 }
 declare module Sereal {
+    interface DecoderOptions {
+        checksumKey?: Uint8Array;
+        checksumPolicy?: string;
+        requireChecksum?: boolean;
+        maxUncompressedSize?: number;
+        binaryAsUint8Array?: boolean;
+        maxDepth?: number;
+    }
     class Decoder {
         private perlStyleObjects;
         private prefer_latin1;
@@ -263,18 +314,34 @@ declare module Sereal {
         private debug;
         private maxDepth;
         private depth;
-        private inCopy;
+        private maxFrames;
+        private frames;
+        private version;
+        private offsetBase;
+        private valueStart;
+        private protectedPayload;
+        private maxUncompressedSize;
+        private binaryAsUint8Array;
+        private checksumKey;
+        private checksumPolicy;
+        private minChecksumMode;
         private tagReaders;
-        constructor();
+        constructor(options?: DecoderOptions);
         init(data: any): void;
         decodeDocument(data?: any): SerealDocument;
         private _decodeDocument(data?);
-        decodeDocumentBody(data: Uint8Array): any;
+        private readChecksum(start);
+        private checkPayloadEnd(reader);
+        decodeDocumentBody(data?: Uint8Array, headerLength?: number): any;
+        private decodePayload(body, isBody, offsetBase);
+        private readDeclaration();
+        private requireVersion(version, tag);
         read(): any;
         deflate(): Uint8Array;
         read_weaken(): any;
         read_alias(): any;
         read_object_v(): PerlObject;
+        private perlObject(className, structure);
         read_refp(): any;
         read_refn(): any;
         read_double(): number;
@@ -296,32 +363,39 @@ declare module Sereal {
         read_neg(tag: number): number;
         read_pad(): any;
         /** Read a short binary ISO-8859-1 (latin1) string, the lower bits of the tag hold the length */
-        read_short_binary(tag: number): string;
+        read_short_binary(tag: number): any;
+        private readBinaryBytes(length);
+        private readText(role);
         read_UTF8(): string;
-        read_zigzag(): number;
+        read_zigzag(): any;
+        read_neg_varint(): any;
+        read_extend(): any;
         read_regex(): RegExp;
+        static rewritePerlPattern(pattern: string, noCapture: boolean, asciiSpace: boolean): string;
         read_object(): Object;
         read_tracked_item(): Object;
         track(pos: number, val: Object): void;
         getTracked(pos: number): any;
-        /**
-        * From the spec:
-        * Sometimes it is convenient to be able to reuse a previously emitted sequence in the packet to reduce duplication. For instance a data structure with many
-        * hashes with the same keys. The COPY tag is used for this. Its argument is a varint which is the offset of a previously emitted tag, and decoders are to
-        * behave as though the tag it references was inserted into the packet stream as a replacement for the COPY tag.
-        *
-        * Note, that in this case the track flag is not set. It is assumed the decoder can jump back to reread the tag from its location alone.
-        *
-        * Copy tags are forbidden from referring to another COPY tag, and are also forbidden from referring to anything containing a COPY tag, with the exception
-        * that a COPY tag used as a value may refer to an tag that uses a COPY tag for a classname or hash key.
-        *
-        * @return
-        * @throws SerealException
-        */
         read_copy(): any;
         getClassByName(name: string): Function;
         bless(ctor: Function, obj: Object): Object;
         mapTagReaders(): void;
+    }
+}
+declare var WeakMap: any;
+declare module Sereal {
+    interface EncoderOptions {
+        checksumKey?: Uint8Array;
+        checksumPolicy?: string;
+        checksumType?: number;
+    }
+    class Encoder {
+        private protocolVersion;
+        private compression;
+        private checksumKey;
+        private checksumType;
+        constructor(protocolVersion?: number, compression?: string, options?: EncoderOptions);
+        encode(value: any, metadata?: any): Uint8Array;
     }
 }
 declare module Zlib {
@@ -330,6 +404,7 @@ declare module Zlib {
         compress(): Uint8Array;
     }
     class Inflate {
+        static decompressBounded(arr: Uint8Array, size: number): Uint8Array;
         constructor(arr: Uint8Array);
         decompress(): Uint8Array;
     }
@@ -342,28 +417,33 @@ declare module Zlib {
         decompress(): Uint8Array;
     }
 }
-declare class Q {
-    static stringifyFormatted(value: any): string;
-}
-interface ObjectConstructor {
-    values(obj: Object): string[];
-}
-interface Array<T> {
-    select<R>(selector: (item: T) => R): Array<R>;
-    forEachAsyncProgressive(action: (item: T, callback: () => void) => void, finalCallback: () => void): any;
-}
 interface Number {
     toHex(): string;
-}
-interface JQuery {
-    makeGraph(opts: any): JQuery;
-}
-interface ArrayConstructor {
-    generateNumbers(from: number, until: number): number[];
-}
-interface JQueryXHR extends JQueryPromise {
+    to8BitString(): string;
 }
 interface String {
     padLeft(totalLength: number, paddingChar: string): string;
     last(): string;
+}
+declare module Sereal {
+    /**
+     * Snappy block format (https://github.com/google/snappy/blob/main/format_description.txt):
+     * a varint holding the uncompressed length, then literal and copy elements.
+     * Sereal frames a block itself, so this has no stream framing or checksums.
+     */
+    class Snappy {
+        /** A block expands at most about 21 times (a 3 byte copy of 64 bytes); a
+         *  larger declared length is refused before anything is allocated. */
+        static MAX_EXPANSION: number;
+        static decompress(input: Uint8Array, limit?: number): Uint8Array;
+        static compress(input: Uint8Array): Uint8Array;
+        private static compressBlock(input, start, end, output);
+        private static emitLiteral(input, from, to, output);
+        private static emitCopy(offset, len, output);
+        private static emitCopy2(offset, len, output);
+        private static load32(input, i);
+        /** 32-bit multiplication without Math.imul, which ES5 lacks */
+        private static mul32(a, b);
+        static pushVarint(output: number[], value: number): void;
+    }
 }

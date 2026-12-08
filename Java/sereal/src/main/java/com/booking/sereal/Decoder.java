@@ -65,6 +65,7 @@ public class Decoder implements SerealHeader {
   private int protocolVersion = -1;
   private int encoding = -1;
   private int baseOffset = Integer.MAX_VALUE;
+  private int firstValuePosition;
   private long userHeaderPosition = -1;
   private long userHeaderSize = -1;
   // checksum envelope (protocol version 6): the body lives in [payloadStart, payloadEnd)
@@ -74,8 +75,6 @@ public class Decoder implements SerealHeader {
   private Inflater inflater;
 
   private int recursionDepth = 0;
-  // set while decoding the target of a COPY tag, which may not contain another COPY
-  private boolean inCopy;
 
   /** Create a new Decoder with default options. */
   public Decoder() {
@@ -117,13 +116,13 @@ public class Decoder implements SerealHeader {
   }
 
   static void checkChecksumOptions(byte[][] keys, SerealChecksum.Policy policy) {
-    if (policy == SerealChecksum.Policy.REQUIRE_KEY
+    if (policy.minimumType >= 0
         && keys[0] == null && keys[1] == null && keys[2] == null) {
-      throw new IllegalArgumentException("checksum policy REQUIRE_KEY requires at least one checksum key");
+      throw new IllegalArgumentException("checksum policy " + policy + " requires at least one checksum key");
     }
   }
 
-  private void checkHeader() throws SerealException {
+  private int checkHeader() throws SerealException {
 
     if ((end - position) < 4) {
       throw new SerealException("Invalid Sereal header: too few bytes");
@@ -139,6 +138,7 @@ public class Decoder implements SerealHeader {
       throw new SerealException(
           String.format("Invalid Sereal header (%08x): doesn't match magic", magic));
     }
+    return magic;
   }
 
   private void checkHeaderSuffix() throws SerealException {
@@ -170,7 +170,7 @@ public class Decoder implements SerealHeader {
     }
   }
 
-  private void checkProtoAndFlags() throws SerealException {
+  private void checkProtoAndFlags(int magic) throws SerealException {
 
     if ((end - position) < 1) {
       throw new SerealException("Invalid Sereal header: no protocol/version byte");
@@ -180,16 +180,20 @@ public class Decoder implements SerealHeader {
     protocolVersion = protoAndFlags & SRL_PROTOCOL_VERSION_MASK; // 4 bits for version
     hasChecksum = (protoAndFlags & SRL_ENCODING_CHECKSUM_FLAG & 0xff) != 0;
 
-    if (protocolVersion < 1 || protocolVersion > 6) {
+    if (protocolVersion < 1 || protocolVersion > MAX_PROTOCOL_VERSION) {
       throw new SerealException(
           String.format("Invalid Sereal header: unsupported protocol version %d", protocolVersion));
+    }
+    if (magic == MAGIC && protocolVersion > 2) {
+      throw new SerealException("Invalid Sereal header: magic v1 with protocol version " + protocolVersion);
+    }
+    if (magic == MAGIC_V3 && protocolVersion < 3) {
+      throw new SerealException("Invalid Sereal header: magic v3 with protocol version " + protocolVersion);
     }
     if (hasChecksum && protocolVersion < 6) {
       throw new SerealException("Checksummed Sereal documents require protocol version 6 or later");
     }
-    if (!hasChecksum && checksumPolicy == SerealChecksum.Policy.REQUIRE_KEY) {
-      throw new SerealException("checksum_policy 'require_key' requires a checksummed packet");
-    }
+    checksumPolicy.checkPresence(hasChecksum);
 
     encoding = (protoAndFlags >> 4) & SRL_ENCODING_BASE_MASK;
     if (encoding == 1 && protocolVersion >= 2 && !hasChecksum) {
@@ -197,6 +201,8 @@ public class Decoder implements SerealHeader {
       throw new SerealException("Non-incremental Snappy compression requires protocol version 1");
     } else if ((encoding == 1 || encoding == 2) && refuseSnappy) {
       throw new SerealException("Unsupported encoding: Snappy");
+    } else if (encoding == 3 && protocolVersion < 3) {
+      throw new SerealException("Zlib compression requires protocol version 3 or later");
     } else if (encoding == 3 && refuseZlib) {
       throw new SerealException("Unsupported encoding: Zlib");
     } else if (encoding == 4 && refuseZstd) {
@@ -246,32 +252,37 @@ public class Decoder implements SerealHeader {
     parseHeader();
 
     if (userHeaderSize <= 0) throw new SerealException("Sereal user header not present");
-    byte[] originalData = data;
+    byte[] savedData = data;
     int originalPosition = position, originalSize = end;
+    int originalBaseOffset = baseOffset, originalFirstValuePosition = firstValuePosition;
     recursionDepth = 0;
-    inCopy = false;
     try {
-      data = originalData;
+      data = originalData.array;
       end = (int) (userHeaderPosition + userHeaderSize);
       position = (int) userHeaderPosition;
+      baseOffset = position - 1;
+      firstValuePosition = position;
+      resetTracked();
 
       return readSingleValue();
     } catch (StackOverflowError error) {
       throw new SerealException("StackOverflowError: Reached recursion limit during deserialization");
     } finally {
-      data = originalData;
+      data = savedData;
       end = originalSize;
       position = originalPosition;
+      baseOffset = originalBaseOffset;
+      firstValuePosition = originalFirstValuePosition;
       resetTracked();
     }
   }
 
   private void parseHeader() throws SerealException {
     if (userHeaderSize >= 0) return;
+    if (originalData == null) throw new SerealException("No data set");
 
     try {
-      checkHeader();
-      checkProtoAndFlags();
+      checkProtoAndFlags(checkHeader());
       checkHeaderSuffix();
 
       if (hasChecksum) {
@@ -303,16 +314,13 @@ public class Decoder implements SerealHeader {
   public Object decode() throws SerealException {
 
     recursionDepth = 0;
-    inCopy = false;
-
-    if (data == null) {
-      throw new SerealException("No data set");
-    }
 
     parseHeader();
 
+    data = originalData.array;
     position = payloadStart;
     end = payloadEnd;
+    resetTracked();
     if (encoding != 0) {
       if (encoding == 1 || encoding == 2) uncompressSnappy();
       else if (encoding == 3) uncompressZlib();
@@ -320,20 +328,25 @@ public class Decoder implements SerealHeader {
       if (protocolVersion == 1) baseOffset = 0;
       else
         // because offsets start at 1
-        baseOffset = -1;
+        baseOffset = position - 1;
     } else {
-      if (protocolVersion == 1) baseOffset = 0;
+      if (protocolVersion == 1) baseOffset = originalData.start;
       else
         // because offsets start at 1
         baseOffset = position - 1;
     }
+    firstValuePosition = position;
     Object out;
     try {
+      if (protocolVersion >= 7) {
+        position = V7Declarations.rootPosition(data, position, end);
+        firstValuePosition = position;
+      }
       out = readSingleValue();
     } catch (StackOverflowError error) {
       throw new SerealException("StackOverflowError: Reached recursion limit during deserialization");
     }
-    if (hasChecksum && encoding == 0 && position != payloadEnd) {
+    if (hasChecksum && (encoding == 0 || protocolVersion >= 7) && position != end) {
       throw new SerealException(SerealChecksum.PAYLOAD_LENGTH_MISMATCH);
     }
 
@@ -380,7 +393,7 @@ public class Decoder implements SerealHeader {
     inflater.reset();
 
     long uncompressedLength = read_varint();
-    if (uncompressedLength > this.maxSize) {
+    if (uncompressedLength < 0 || uncompressedLength > this.maxSize) {
       throw new SerealException("The expected uncompressed size is larger than the allowed maximum size");
     }
 
@@ -393,16 +406,17 @@ public class Decoder implements SerealHeader {
     try (ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
       byte[] buffer = new byte[this.decodeBufferSize];
       while (!inflater.finished()) {
-        if (outputStream.size() > this.maxSize) {
-          throw new SerealException("The uncompressed size is larger than the allowed maximum size");
-        } else if (outputStream.size() > uncompressedLength) {
-          throw new SerealException("The uncompressed size is larger than the expected size");
-        }
         int count = inflater.inflate(buffer);
-        if (count == 0 ) {
+        if (count == 0) {
           break;
         }
+        if (count > uncompressedLength - outputStream.size()) {
+          throw new SerealException("The uncompressed size is larger than the expected size");
+        }
         outputStream.write(buffer, 0, count);
+      }
+      if (!inflater.finished() || outputStream.size() != uncompressedLength || inflater.getRemaining() != 0) {
+        throw new SerealException("Error in zlib-compressed data");
       }
       this.data = outputStream.toByteArray();
     } catch (DataFormatException | IOException e) {
@@ -711,6 +725,8 @@ public class Decoder implements SerealHeader {
           out = new Float128(Arrays.copyOfRange(data, position, position + 16));
           position += 16;
           break;
+        case SRL_HDR_LONG_DOUBLE:
+          throw new SerealException(V7Declarations.UNSUPPORTED_LONG_DOUBLE);
         case SRL_HDR_NEG_VARINT:
           checkMinVersion(6, "NEG_VARINT tag requires protocol version 6");
           out = readNegVarint();
@@ -765,26 +781,22 @@ public class Decoder implements SerealHeader {
           out = prev;
           break;
         case SRL_HDR_OBJECT:
-          if (refuseObjects)
-            throw new SerealException(
-                String.format(
-                    "Encountered object in input, but the 'refuseObject' option is in effect at offset %d of input",
-                    position));
-          depthIncrement();
-          Object obj = readObject();
-          depthDecrement();
-          out = obj;
-          break;
         case SRL_HDR_OBJECTV:
+        case SRL_HDR_OBJECT_FREEZE:
+        case SRL_HDR_OBJECTV_FREEZE:
           if (refuseObjects)
             throw new SerealException(
                 String.format(
                     "Encountered object in input, but the 'refuseObject' option is in effect at offset %d of input",
                     position));
-          // the class name offset may point at an OBJECT's class name, itself possibly a COPY
-          String className = readStringCopy(position - 1, true);
           depthIncrement();
-          out = readObject(className);
+          String className = tag == SRL_HDR_OBJECT || tag == SRL_HDR_OBJECT_FREEZE
+              ? readString() : readStringCopy(position - 1, true);
+          if (tag == SRL_HDR_OBJECT_FREEZE || tag == SRL_HDR_OBJECTV_FREEZE) {
+            checkFrozenArguments(protocolVersion, data, position, end);
+          }
+          Object structure = readSingleValue();
+          out = stripObjects ? structure : typeMapper.makeObject(className, structure);
           depthDecrement();
           break;
         case SRL_HDR_COPY:
@@ -887,6 +899,9 @@ public class Decoder implements SerealHeader {
     checkNoEOD();
     int id = data[position++] & 0xff;
     switch (id) {
+      case SRL_EXT_DECLARE:
+        checkMinVersion(7, "DECLARE tag requires protocol version 7");
+        throw new SerealException(V7Declarations.MISPLACED);
       case SRL_EXT_UNDEF_DEADLY:
         if ("die".equals(undefDeadlyPolicy)) {
           throw new SerealException("Encountered UNDEF_DEADLY extended tag");
@@ -943,38 +958,19 @@ public class Decoder implements SerealHeader {
     return buf;
   }
 
-  /**
-   * From the spec: Sometimes it is convenient to be able to reuse a previously emitted sequence in
-   * the packet to reduce duplication. For instance a data structure with many hashes with the same
-   * keys. The COPY tag is used for this. Its argument is a varint which is the offset of a
-   * previously emitted tag, and decoders are to behave as though the tag it references was inserted
-   * into the packet stream as a replacement for the COPY tag.
-   *
-   * <p>Note, that in this case the track flag is not set. It is assumed the decoder can jump back
-   * to reread the tag from its location alone.
-   *
-   * <p>Copy tags are forbidden from referring to another COPY tag, and are also forbidden from
-   * referring to anything containing a COPY tag, with the exception that a COPY tag used as a value
-   * may refer to an tag that uses a COPY tag for a classname or hash key.
-   */
   private Object read_copy() throws SerealException {
     int copyTag = position - 1;
-    int originalPosition = copyTarget(copyTag);
-    if (inCopy) {
-      throw new SerealException("Nested COPY at byte " + copyTag + " inside another COPY");
-    }
-    int currentPosition = position, currentEnd = end; // remember where we parked
+    int target = readCopyTarget(copyTag);
+    int currentPosition = position, currentEnd = end;
 
-    position = originalPosition;
-    // the copied value, including anything nested in it, must precede the COPY tag
+    position = target;
     end = copyTag;
-    inCopy = true;
-    Object copy = readSingleValue();
-    inCopy = false;
-    end = currentEnd;
-    position = currentPosition; // go back to where we were
-
-    return copy;
+    try {
+      return readSingleValue();
+    } finally {
+      end = currentEnd;
+      position = currentPosition;
+    }
   }
 
   /**
@@ -986,10 +982,7 @@ public class Decoder implements SerealHeader {
    *     target is an OBJECT's class name)
    */
   private String readStringCopy(int tag, boolean allowCopyTarget) throws SerealException {
-    int originalPosition = copyTarget(tag);
-    if (!allowCopyTarget && data[originalPosition] == SRL_HDR_COPY) {
-      throw new SerealException("COPY at byte " + tag + " refers to another COPY");
-    }
+    int originalPosition = allowCopyTarget ? readBackreference(tag) : readCopyTarget(tag);
     int currentPosition = position; // remember where we parked
 
     position = originalPosition;
@@ -1000,13 +993,26 @@ public class Decoder implements SerealHeader {
   }
 
   // read a backreference offset, which must point strictly before the tag at position tag
-  private int copyTarget(int tag) throws SerealException {
+  private int readBackreference(int tag) throws SerealException {
     long offset = read_varint();
     long target = baseOffset + offset;
-    if (offset < 1 || target < 0 || target >= tag) {
+    if (offset < 1 || target < firstValuePosition || target >= tag) {
       throw new SerealException("COPY target " + offset + " at byte " + tag + " must precede its own tag");
     }
     return (int) target;
+  }
+
+  private int readCopyTarget(int tag) throws SerealException {
+    int target = readBackreference(tag);
+    checkCopyTarget(data[target], tag);
+    return target;
+  }
+
+  static void checkCopyTarget(byte targetTag, int copyPosition) throws SerealException {
+    int tag = targetTag & ~SRL_HDR_TRACK_FLAG;
+    if (tag != SRL_HDR_BINARY && tag != SRL_HDR_STR_UTF8 && tag < SRL_HDR_SHORT_BINARY_LOW) {
+      throw new SerealException("COPY at byte " + copyPosition + " must refer to a string tag");
+    }
   }
 
   private String read_UTF8() throws SerealException {
@@ -1083,23 +1089,29 @@ public class Decoder implements SerealHeader {
     }
   }
 
-  private Object readObject() throws SerealException {
-    Object className = readString();
-
-    return readObject(className.toString());
-  }
-
-  private Object readObject(String className) throws SerealException {
-    Object structure = readSingleValue();
-    if (stripObjects) return structure;
-    Object object = typeMapper.makeObject(className, structure);
-    return object;
+  static void checkFrozenArguments(int version, byte[] data, int pos, int end) throws SerealException {
+    if (version < 2) {
+      throw new SerealException("Frozen objects require protocol version 2 or later");
+    }
+    // Perl accepts a compact ARRAYREF as well as the REFN + ARRAY form it writes.
+    int expected = SRL_HDR_REFN;
+    while (pos < end) {
+      int tag = data[pos++] & ~SRL_HDR_TRACK_FLAG;
+      if (tag == SRL_HDR_PAD) continue;
+      if (expected == SRL_HDR_REFN && tag >= SRL_HDR_ARRAYREF_LOW && tag <= SRL_HDR_ARRAYREF_HIGH) {
+        return;
+      }
+      if (tag != expected) break;
+      if (tag == SRL_HDR_ARRAY) return;
+      expected = SRL_HDR_ARRAY;
+    }
+    throw new SerealException("Expected an array reference for the arguments of a frozen object");
   }
 
   private String readString() throws SerealException {
     checkNoEOD();
 
-    byte tag = data[position++];
+    byte tag = (byte) (data[position++] & ~SRL_HDR_TRACK_FLAG);
 
     if ((tag & SRL_HDR_SHORT_BINARY_LOW) == SRL_HDR_SHORT_BINARY_LOW) {
       int length = tag & SRL_MASK_SHORT_BINARY_LEN;
@@ -1165,6 +1177,7 @@ public class Decoder implements SerealHeader {
     data = null;
     protocolVersion = encoding = -1;
     baseOffset = Integer.MAX_VALUE;
+    firstValuePosition = 0;
     userHeaderPosition = userHeaderSize = -1;
     hasChecksum = false;
     payloadStart = payloadEnd = -1;

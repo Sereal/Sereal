@@ -28,9 +28,10 @@ var (
 
 	// protocol version 6 checksum envelope
 	ErrChecksumVersion       = errors.New("sereal: checksummed documents require protocol version 6 or later")
-	ErrChecksumRequired      = errors.New("sereal: checksum policy require_key requires a checksummed document")
-	ErrChecksumKeyRequired   = errors.New("sereal: checksum policy require_key requires at least one checksum key")
+	ErrChecksumRequired      = errors.New("sereal: checksum policy requires a checksummed document")
+	ErrChecksumKeyRequired   = errors.New("sereal: checksum policy requires at least one checksum key")
 	ErrChecksumKeyMissing    = errors.New("sereal: checksummed document requires a key for its checksum type")
+	ErrChecksumTypeTooWeak   = errors.New("sereal: checksum type is below the policy minimum")
 	ErrChecksumUnknownType   = errors.New("sereal: unsupported checksum type")
 	ErrChecksumMismatch      = errors.New("sereal: checksum verification failed")
 	ErrChecksumPayloadLength = errors.New("sereal: checksummed payload length mismatch")
@@ -38,10 +39,13 @@ var (
 	ErrChecksumMultipleKeys  = errors.New("sereal: specify only one checksum key on the encoder")
 	ErrChecksumKeyVersion    = errors.New("sereal: checksum keys require protocol version 6 or later")
 
+	ErrFloat128Version = errors.New("sereal: FLOAT_128 requires protocol version 5 or later")
+
 	// protocol version 6 body tags
-	ErrVStringVersion = errors.New("sereal: v-strings require protocol version 6 or later")
-	ErrBadVString     = errors.New("sereal: invalid v-string spelling")
-	ErrUndefDeadlyTag = errors.New("sereal: encountered UNDEF_DEADLY extended tag")
+	ErrVStringVersion        = errors.New("sereal: v-strings require protocol version 6 or later")
+	ErrBadVString            = errors.New("sereal: invalid v-string spelling")
+	ErrUndefDeadlyTag        = errors.New("sereal: encountered UNDEF_DEADLY extended tag")
+	ErrUnsupportedLongDouble = errors.New("sereal: native LONG_DOUBLE is unsupported")
 )
 
 // ErrCorrupt is returned if the sereal document was corrupt
@@ -55,7 +59,7 @@ var (
 	errUntrackedOffsetREFP  = "untracked offset for REFP"
 	errBadHashSize          = "bad size for hash"
 	errUntrackedOffsetAlias = "untracked offset for alias"
-	errNestedCOPY           = "bad nested copy tag"
+	errCopyTarget           = "COPY target must be a string tag"
 	errBadVarint            = "bad varint"
 	errBadUncompressedSize  = "bad uncompressed size"
 	errFreezeNotRefnArray   = "OBJECT_FREEZE value not REFN+ARRAY"
@@ -70,6 +74,9 @@ var (
 	errUnknownExtend        = "unknown extended tag id"
 	errBadVString           = "bad v-string spelling"
 	errVStringEncoding      = "VSTRING extension id does not match the spelling"
+	errBadDeclaration       = "invalid LONG_DOUBLE declaration"
+	errMisplacedDeclaration = "declaration outside the document body prefix"
+	errBareAggregate        = "ARRAY or HASH outside REFN"
 )
 
 func (c ErrCorrupt) Error() string { return "sereal: corrupt document:" + c.Err }

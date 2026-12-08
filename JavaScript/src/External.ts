@@ -5,6 +5,7 @@ declare module Zlib {
         compress(): Uint8Array;
     }
     class Inflate {
+        static decompressBounded(arr: Uint8Array, size: number): Uint8Array;
         constructor(arr: Uint8Array);
         decompress(): Uint8Array;
     }

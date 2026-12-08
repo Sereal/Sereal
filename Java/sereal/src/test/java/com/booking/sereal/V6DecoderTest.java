@@ -234,7 +234,7 @@ public class V6DecoderTest {
   public void versionByteWithHighBit() throws SerealException {
     assertFails("Checksummed Sereal documents require protocol version 6 or later",
         () -> decode(keyed(), V6Vectors.CHECKSUM_ON_V5));
-    assertFails("unsupported protocol version 7", () -> decode(keyed(), V6Vectors.VERSION_7));
+    assertFails("unsupported protocol version 8", () -> decode(keyed(), V6Vectors.VERSION_8));
     assertFails("unsupported protocol version 0", () -> decode(keyed(), "3df3726c000007"));
     assertEquals(7L, decode(keyed(), V6Vectors.PLAIN_V6_7));
     assertEquals(7L, decode(keyed(), V6Vectors.PLAIN_V5_7));
@@ -336,5 +336,25 @@ public class V6DecoderTest {
       System.setErr(original);
     }
     assertTrue(captured.toString().startsWith("Sereal: Decoding checksummed"));
+  }
+
+  @Test
+  public void minimumChecksumType() throws SerealException {
+    String[] signed = {V6Vectors.RAW_V0KEY, V6Vectors.RAW_V1KEY, V6Vectors.RAW_V2KEY};
+    for (Policy policy : Arrays.asList(Policy.REQUIRE_V2, Policy.REQUIRE_V3)) {
+      DecoderOptions options = keyed().checksumPolicy(policy);
+      int minimum = policy == Policy.REQUIRE_V2 ? 1 : 2;
+      assertFails("requires a checksummed packet", () -> decode(options, V6Vectors.PLAIN_V6));
+      for (int type = 0; type < signed.length; type++) {
+        String packet = signed[type];
+        if (type < minimum) {
+          assertFails("requires checksum type " + minimum, () -> decode(options, packet));
+        } else {
+          assertEquals(normalize(decode(keyed(), packet)), normalize(decode(options, packet)));
+        }
+      }
+      assertFails("verification failed", () -> decode(
+          new DecoderOptions().checksumV2Key(new byte[16]).checksumPolicy(policy), V6Vectors.RAW_V2KEY_7));
+    }
   }
 }

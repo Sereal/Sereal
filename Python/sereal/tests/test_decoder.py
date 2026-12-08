@@ -192,7 +192,7 @@ class TestDecoderCompatibility(unittest.TestCase):
                 self.assertIn('exceeds limit', str(cm.exception))
 
     def test_snappy_incremental_missing_and_mocked(self):
-        packet = _wrap_packet(4, 2, _encode_varint(3) + b'xyz')
+        packet = _wrap_packet(4, 2, _encode_varint(3) + b'\x04xy')
         with mock.patch.object(decoder_mod, '_snappy', None):
             with self.assertRaises(SrlError) as cm:
                 SrlDecoder().decode(packet)
@@ -232,26 +232,79 @@ class TestDecoderCompatibility(unittest.TestCase):
             [{'class': 'Foo', 'object': 1}, {'class': 'Foo', 'object': 2}],
         )
 
-    def test_copy_does_not_overwrite_tracked_items_at_source(self):
-        # ARRAYREF_3 [
-        #   ARRAYREF_1 [tracked SHORT_BINARY_1 "a"],  (outer at 1, inner at 2 -> "a")
-        #   tracked COPY 1,                           (at offset 5, tracks its own result)
-        #   REFP 3                                    (offset 3 is "a", must still be "a")
-        # ]
-        # Wait: byte offsets (1-based):
-        # 1: 0x43 ARRAYREF_3
-        # 2: 0x41 ARRAYREF_1
-        # 3: 0xe1 (0x61 | 0x80) tracked SHORT_BINARY_1
-        # 4: 0x61 "a"
-        # 5: 0xaf (0x2f | 0x80) tracked COPY
-        # 6: 0x02 (target offset 2: ARRAYREF_1)
-        # 7: 0x29 REFP
-        # 8: 0x05 (target offset 5: the tracked COPY)
-        body = bytes.fromhex('4341e161af022905')
-        res = SrlDecoder().decode(_wrap_packet(4, 0, body))
-        self.assertEqual(res, [['a'], ['a'], ['a']])
-        self.assertIs(res[1], res[2])
-        self.assertIsNot(res[0], res[1])
+    def test_tracked_copy_of_tracked_string(self):
+        for source, expected in ((b'\xe3abc', b'abc'), (b'\xa6\x03abc', b'abc'),
+                                 (b'\xa7\x03abc', 'abc')):
+            with self.subTest(source=source):
+                copy_offset = 2 + len(source)
+                # The last two elements refer to the source and the COPY result.
+                body = b'\x44' + source + bytes([0xaf, 2, 0x29, 2, 0x29, copy_offset])
+                values = SrlDecoder(bin_mode_classic=False).decode(_wrap_packet(4, 0, body))
+                self.assertEqual(values, [expected] * 4)
+                self.assertIs(values[0], values[2])
+                self.assertIs(values[1], values[3])
+
+    def test_objectv_reuses_copied_class_name(self):
+        # ["Foo", OBJECT (COPY 2) 1, OBJECTV 7 2]
+        body = b'\x43\x63Foo\x2c\x2f\x02\x01\x2d\x07\x02'
+        self.assertEqual(SrlDecoder().decode(_wrap_packet(4, 0, body)),
+                         ['Foo', {'class': 'Foo', 'object': 1}, {'class': 'Foo', 'object': 2}])
+
+    def test_perl_regexp_decodes_to_a_pattern(self):
+        # Perl blesses every regexp into Regexp; the pattern says as much.
+        value = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578702831635e6124616d'))
+        self.assertIsInstance(value, re.Pattern)
+        self.assertEqual(value.pattern, '^a$')
+        self.assertTrue(value.flags & re.MULTILINE)
+        other = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578782831616160'))
+        self.assertEqual(other['class'], 'Regexx')
+
+    def test_perl_regexp_explicit_factory_sees_regexp(self):
+        seen = []
+        def factory(classname, data):
+            seen.append((classname, data))
+            return 'mapped'
+        packet = bytes.fromhex('3df3726c03002c665265676578702831635e6124616d')
+        self.assertEqual(SrlDecoder(object_factory=factory).decode(packet), 'mapped')
+        self.assertEqual(seen[0][0], 'Regexp')
+        self.assertIsInstance(seen[0][1], re.Pattern)
+
+    def test_perl_regexp_n_counts_groups_as_perl(self):
+        # qr/(a)(?P<x>b)\1/n from Perl: \1 is the named group, so Perl
+        # matches "abb" and not "aba".
+        n = SrlDecoder().decode(bytes.fromhex(
+            '3df3726c03002c6652656765787028316d286129283f503c783e62295c31616e'))
+        self.assertTrue(n.fullmatch('abb'))
+        self.assertIsNone(n.fullmatch('aba'))
+        self.assertEqual(n.groups, 1)
+
+    def test_perl_regexp_named_groups_use_python_spelling(self):
+        # qr/^(?<x>a)\k<x>$/ and qr/^(?'y'b)\k{y}\g{y}$/ from Perl
+        angle = SrlDecoder().decode(bytes.fromhex(
+            '3df3726c03002c6652656765787028316e5e283f3c783e61295c6b3c783e2460'))
+        self.assertEqual(angle.pattern, '^(?P<x>a)(?P=x)$')
+        self.assertTrue(angle.fullmatch('aa'))
+        quoted = SrlDecoder().decode(bytes.fromhex(
+            '3df3726c03002c665265676578702831735e283f27792762295c6b7b797d5c677b797d2460'))
+        self.assertTrue(quoted.fullmatch('bbb'))
+        self.assertEqual(quoted.groupindex, {'y': 1})
+
+    def test_perl_regexp_modifiers_without_python_flags(self):
+        # n leaves no unnamed captures; xx is nearest to VERBOSE.
+        n = SrlDecoder().decode(bytes.fromhex('3df3726c03002c66526567657870283163286129616e'))
+        self.assertEqual((n.pattern, n.flags & ~re.UNICODE), ('(?:a)', 0))
+        xx = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578702831655b6120625d627878'))
+        self.assertEqual(xx.pattern, '[a b]')
+        self.assertTrue(xx.flags & re.VERBOSE)
+
+    def test_perl_regexp_n_preserves_group_conditions(self):
+        # qr/^(?P<x>a)?(?(1)b|c)$/n from Perl.
+        packet = bytes.fromhex(
+            '3df3726c07002c665265676578702831745e283f503c783e61293f283f283129627c632924616e')
+        n = SrlDecoder().decode(packet)
+        self.assertTrue(n.fullmatch('ab'))
+        self.assertTrue(n.fullmatch('c'))
+        self.assertIsNone(n.fullmatch('ac'))
 
     def test_regexp_perl_preserve_flag(self):
         # REGEXP pattern "abc", flags "ip"

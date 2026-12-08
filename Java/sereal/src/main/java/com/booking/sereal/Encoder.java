@@ -110,6 +110,7 @@ public class Encoder {
     checksumKey = checksumType < 0 ? null : keys[checksumType].clone();
 
     switch (protocolVersion) {
+      case 7:
       case 6:
       case 5:
         // same body encodings as protocol version 4
@@ -164,8 +165,12 @@ public class Encoder {
     if (type >= 0 && protocolVersion < 6) {
       throw new IllegalArgumentException("Checksum keys require Sereal protocol version 6 or later");
     }
-    if (type < 0 && policy == SerealChecksum.Policy.REQUIRE_KEY) {
-      throw new IllegalArgumentException("checksum policy REQUIRE_KEY requires at least one checksum key");
+    if (type < 0 && policy.minimumType >= 0) {
+      throw new IllegalArgumentException("checksum policy " + policy + " requires at least one checksum key");
+    }
+    if (type < policy.minimumType) {
+      throw new IllegalArgumentException("Checksum policy " + policy + " requires checksum type "
+          + policy.minimumType + " or higher");
     }
     return type;
   }
@@ -210,6 +215,8 @@ public class Encoder {
 
     // be optimistic about encoded header size
     size += 2; // one for the size, one for 8bit bitfield
+    // The first user-data tag has offset 1, even if the suffix length grows.
+    headerOffset = (int) size - 1;
     encode(header);
 
     int suffixSize = (int) (size - originalSize - 1);

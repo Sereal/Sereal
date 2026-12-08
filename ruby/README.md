@@ -20,6 +20,96 @@ or you can build it from github which requires:
     $ gem build sereal.gemspec
     $ gem install sereal-0.0.?.gem
 
+## Wire versions
+
+`Sereal.encode` defaults to wire version 2. To write portable v7 packets,
+select `protocol: 7`. Compression defaults to `:raw`. Use `compression:
+:snappy` for incremental Snappy or select `:zlib` or `:zstd` when built
+with the corresponding libraries. The existing `Sereal::SNAPPY_INCR`
+flag also selects incremental Snappy.
+
+```ruby
+require 'sereal'
+
+packet = Sereal.encode({ 'answer' => 42 }, protocol: 7, compression: :snappy)
+value = Sereal.decode(packet)
+```
+
+The decoder reads versions 1 through 7. It supports raw data and Snappy,
+plus zlib and Zstd when the extension detects their development libraries
+at build time. Zstd requires libzstd 1.4.0 or later. Each compressed body
+has a 256 MiB uncompressed size limit by default. Pass
+`max_uncompressed_size: bytes` to `Sereal.decode` to set the limit.
+Zero rejects nonempty compressed bodies. Pass `max_uncompressed_size: nil`
+to allow the full 32-bit body size range. Raw packets are outside this limit.
+
+The decoder rounds `FLOAT_128` to a Ruby `Float`, treats `WEAKEN` as an
+ordinary reference, and rejects v7 native `LONG_DOUBLE`. Cycles through
+Perl scalar references or blessed scalar values can fail to decode.
+
+Perl regular expressions decode to plain Ruby `Regexp` objects using
+Ruby's matching rules. Perl `s` becomes Ruby `m`, and the encoder writes
+Ruby `m` as Perl `s`. Ruby's `^` and `$` always match at line breaks, so
+the encoder also writes Perl `m` on every regexp. Incoming Perl patterns
+without `m` still use Ruby's line anchors.
+
+The decoder uses inline `(?u)` or `(?a)` for Perl's character-class
+modes, with the same ASCII mode for both `a` and `aa`. Case folding can
+differ between engines. Perl `n` turns unnamed groups into `(?:...)`.
+Ruby rejects a numbered backreference in a pattern with named groups.
+Perl `l`, `d` and `p` use Ruby's defaults. Perl `xx` becomes Ruby `x`,
+so blanks inside a bracket class stay literal. Unknown modifiers raise
+`TypeError`, and patterns Ruby cannot compile raise `RegexpError`.
+
+Use the v7 writer for Perl interoperability. It writes little-endian floats
+and accepts string or symbol hash keys. Ruby binary strings (`ASCII-8BIT`,
+including `String#b`) encode as bytes. Other strings and symbols encode as
+UTF-8 text, including ASCII text. With `Sereal::REF`, shared arrays,
+hashes and cycles retain their identities. The legacy v2 writer keeps its
+older framing, including bare large arrays and hashes and the non-incremental
+`Sereal::SNAPPY` mode. Perl may reject those v2 packets.
+
+## Keyed checksums
+
+Ruby verifies all three checksum types in v6 and v7 packets. Pass the
+same 16-byte binary key on both sides. If the application shares a
+secret of a different length, `Sereal.prepare_checksum_key(secret, salt)`
+derives the same key as Perl. The salt is optional.
+
+```ruby
+key = Sereal.prepare_checksum_key(ENV.fetch('SEREAL_SECRET'))
+packet = Sereal.encode('hello', protocol: 7, checksum_key: key)
+value = Sereal.decode(packet, checksum_key: key, checksum_policy: :require_v3)
+```
+
+The v7 writer defaults to checksum type 2 (SipHash-3-6-128). Set
+`checksum_type: 0` for SipHash-2-4-64 or `checksum_type: 1` for
+SipHash-2-4-128. All supported compression modes work with a checksum.
+For a protected non-incremental Snappy packet (wire type 9), pass the
+`Sereal::SNAPPY` flag.
+
+Pass `checksum_policy` as a string or symbol. You can use a hyphen or
+an underscore at each separator, so `"verify-if_available"` and
+`:verify_if_available` select the same policy.
+
+| Decoder policy | Behavior |
+| --- | --- |
+| `die` or `allow_unsigned` (Ruby default) | Accept unsigned packets and verify every signed packet. |
+| `verify_if_available` | Accept unsigned packets. Verify signed packets when the key is available and the checksum type is supported. Otherwise warn and decode the signed packet without verification. |
+| `require`, `require_key`, or `require_v1` | Require a key and verify every packet, including packets read in a block. |
+| `require_v2` or `require_v3` | Require verification and reject a checksum mode below the named version. Modes v1, v2 and v3 correspond to checksum types 0, 1 and 2. |
+| `ignore` or `ignore_warn` | Skip verification. With `ignore_warn`, warn for each signed packet. |
+
+Ruby verifies packets before decompressing the body or invoking `THAW`.
+A checksum mismatch raises an error whenever verification is performed.
+The decoder option `require_checksum: true` sets a minimum of
+`require_v1`. You can combine it with a stronger policy. Combining it
+with `ignore` or `ignore_warn` raises an error.
+
+The encoder accepts the same names. The `require` policies require a
+key and enforce their minimum checksum mode. With the other policies,
+the encoder signs when you supply a key.
+
 ## serialize:
     require 'sereal'
     Sereal.encode(object)
@@ -92,41 +182,31 @@ the sereal gem.
 ---
 # Constants:
 
-COPY
-:   REF, but it instructs the decoder to create new item, by going back in
-    time as if the OFFSET of the COPY tag was beeing read right now it puts
-    every object as a key in a hash (instead of its  object_id)
+### COPY
 
-        object = [ { name => "john"} , { name => "john"} ]
-        Sereal.encode(name,Sereal::COPY|Sereal::SNAPPY_INCR)
+`Sereal::COPY` lets the encoder reuse a previous string with the same
+value. Each COPY decodes to a separate Ruby string; copies of one string
+share its buffer until one of them is changed. Combine COPY with
+`Sereal::REF` to preserve the identity of shared objects as well.
 
-    will produce:
+```ruby
+name = "bazinga"
+packet = Sereal.encode([name, name.dup, name], Sereal::COPY | Sereal::REF)
+a, b, c = Sereal.decode(packet, paranoid: true)
+a == b        # true
+a.equal?(b)   # false
+a.equal?(c)   # true
+```
 
-        000006/000001: 42  066 ARRAYREF(2)
-        000007/000002: 51  081   HASHREF(2)
-            KEY:
-        000008/000003: 64  100       SHORT_BINARY(4): 'name'
-            VALUE:
-        000013/000008: 64  100       SHORT_BINARY(4): 'john'
-        000018/000013: 2f  047   COPY(2)
+With `paranoid: true`, the decoder accepts COPY only when it points
+directly to SHORT_BINARY, BINARY or STR_UTF8. This rule applies to every
+wire version. By default the decoder also accepts COPY of arrays and
+hashes for compatibility with older Ruby writers. Such a COPY can name a
+container that itself holds COPYs. The decoder counts the values produced
+across these COPYs and starts again for each document. The limit starts at
+1,048,576 values and can grow to 16 times the bytes read in the current
+document before each outermost container COPY.
 
-    as you can see the hash is sent only once
-
-    COPY can be used with REF like:
-
-        object = "bazinga"
-
-        Sereal.encode([object,"bazinga",object],Sereal::REF|Sereal::COPY)
-
-    will produce:
-        000006/000001: 43  067 ARRAYREF(3)
-        000007/000002: 67* 231   SHORT_BINARY(7): 'bazinga'
-        000015/000010: 2f  047   COPY(2)
-        000017/000012: 29  041   REFP(2)
-
-    using Sereal::COPY also hurts performance because every encoding step the
-    encoder must look into a hash if the object exists in it so it can create
-    a COPY tag instead of encoding the object again
 DEBUG
 :   enable debug output
 
