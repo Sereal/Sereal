@@ -347,6 +347,11 @@ csnappy_decompress_noheader(
 		if (opcode & 0x3) {
 			opword = char_table[opcode];
 			extra_bytes = opword >> 11;
+			/* Python port fix, not yet upstream: a copy at the very end
+			 * of the input must not take its offset from stale bytes in
+			 * the scratch buffer. */
+			if (unlikely((uint32_t)(end_minus5 + 5 - src) < extra_bytes))
+				return CSNAPPY_E_DATA_MALFORMED;
 			trailer = get_unaligned_le(src, extra_bytes);
 			length = opword & 0xff;
 			src += extra_bytes;
