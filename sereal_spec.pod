@@ -1099,7 +1099,9 @@ Merger does not yet emit v7 documents.
 Decodes protocol versions 1 through 7, including all checksum types and the
 v-string extended tags. Versioned encoder constructors write v2 through v7.
 C<NewEncoder()> writes v1 and a zero-value C<Encoder> writes v3. Use
-C<NewEncoderV7()> for portable v7 output. The decoder carries FLOAT_128 as
+C<NewEncoderV7()> for portable v7 output. For v1 through v6 output
+intended for Perl, enable C<Encoder.PerlCompat> to wrap arrays and hashes
+in references, and use string map keys. The decoder carries FLOAT_128 as
 raw bytes and rejects native LONG_DOUBLE values. C<NewMergerV7()> writes
 v7 from unprotected input. Older input must use little-endian floats and
 encode arrays and hashes as references.
