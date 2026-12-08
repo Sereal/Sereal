@@ -32,49 +32,33 @@ deserealize(Data, Opts) when is_binary(Data), is_list(Opts) ->
             %% Warn only once the header and any checksum envelope have
             %% parsed, as Perl does, so a malformed document only errors.
             warn_unauthenticated(Data, Opts),
-            decode_start(Data, Init)
+            decode_step(Data, Init)
     end.
 
-decode_start(Data, Init) ->
-    case Init of
-        {partial, Decoder, Objs, Curr} ->
-            decode_loop(Data, Decoder, Objs, Curr);
+%% Refs maps the body offset of each tracked value to the value itself.
+%% It is passed back and forth like Objs and Curr so that the values stay
+%% on this process heap and a REFP can reuse the term without copying it.
+decode_loop(Data, Decoder, Objs, Curr, Refs) ->
+    decode_step(Data, nif_decoder_iterate(Data, Decoder, Objs, Curr, Refs)).
 
-	%% Special case: the iteration only decompressed the payload and
-	%% returns the new uncompressed data. Let's use this and re-iterate
-        {partial, Decoder, Objs, Curr, NewData} ->
-            decode_loop(NewData, Decoder, Objs, Curr);
-    
-    % when c_code ask to create module-based data structures, currently on for arrays module
-        {convert, NewDecoder, NewObjs, NewCurr} -> 
-            A = array:from_list(lists:reverse(NewCurr)),
-            [ Head | NewObjs2 ] = NewObjs,
-            NewCurr2 = [A | Head],
-            decode_loop(Data, NewDecoder, NewObjs2, NewCurr2);
-
-        ESereal ->
-            ESereal
-    end.
-
-decode_loop(Data, Decoder, Objs, Curr) ->
-    case nif_decoder_iterate(Data, Decoder, Objs, Curr) of
+decode_step(Data, Step) ->
+    case Step of
         {error, _} = Error ->
             throw(Error);
 
-        {partial, NewDecoder, NewObjs, NewCurr} ->
-            decode_loop(Data, NewDecoder, NewObjs, NewCurr);
+        {partial, Decoder, Objs, Curr, Refs} ->
+            decode_loop(Data, Decoder, Objs, Curr, Refs);
 
-	%% Special case: the iteration only decompressed the payload and
-	%% returns the new uncompressed data. Let's use this and re-iterate
-        {partial, NewDecoder, NewObjs, NewCurr, NewData} ->
-            decode_loop(NewData, NewDecoder, NewObjs, NewCurr);
-        
-    % when c_code asks to create module-based data structures, currently used only for arrays module
-        {convert, NewDecoder, NewObjs, NewCurr} -> 
-            A = array:from_list(lists:reverse(NewCurr)),
-            [ Head | NewObjs2 ] = NewObjs,
-            NewCurr2 = [A | Head],
-            decode_loop(Data, NewDecoder, NewObjs2, NewCurr2);
+        %% the iteration only decompressed the payload and returns the
+        %% uncompressed data to continue with
+        {partial, Decoder, Objs, Curr, Refs, NewData} ->
+            decode_loop(NewData, Decoder, Objs, Curr, Refs);
+
+        %% an array has closed: build it with the array module
+        {convert, Decoder, Objs, Curr, Refs} ->
+            A = array:from_list(lists:reverse(Curr)),
+            [Head | Objs2] = Objs,
+            decode_loop(Data, Decoder, Objs2, [A | Head], Refs);
 
         ESereal ->
             ESereal
@@ -117,5 +101,5 @@ nif_decoder_init(_, _) ->
 nif_prepare_checksum_key(_, _) ->
     ?NOT_LOADED.
 
-nif_decoder_iterate(_, _, _, _) ->
+nif_decoder_iterate(_, _, _, _, _) ->
     ?NOT_LOADED.
