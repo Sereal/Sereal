@@ -172,7 +172,8 @@ the sereal gem.
 ### COPY
 
 `Sereal::COPY` lets the encoder reuse a previous string with the same
-value. Each COPY decodes to a separate Ruby string. Combine COPY with
+value. Each COPY decodes to a separate Ruby string; copies of one string
+share its buffer until one of them is changed. Combine COPY with
 `Sereal::REF` to preserve the identity of shared objects as well.
 
 ```ruby

@@ -172,6 +172,19 @@ class TestSereal < Test::Unit::TestCase
     assert_operator(Time.now - started, :<, 5)
   end
 
+  def test_string_copies_share_until_changed
+    # [STR, COPY 4, COPY 4, ...]: the string tag sits at offset 4
+    big = 'x' * 100_000
+    body = "\x28\x2b".b + copy_varint(51) + "\x26".b + copy_varint(big.bytesize) + big
+    50.times { body << "\x2f\x04".b }
+    values = Sereal.decode("=\xF3rl\x07\x00".b + body)
+    assert_equal([big] * 51, values)
+    values[1] << '!'
+    assert_equal(big, values[2])
+    assert_equal(big + '!', values[1])
+    assert_not_same(values[2], values[3])
+  end
+
   def test_copy_of_integer
     packet = "=srl\x02\x00".b + [0x42, 1, 0x2f, 2].pack('C*')
     assert_raise_message(/invalid COPY target/) { Sereal.decode(packet) }
