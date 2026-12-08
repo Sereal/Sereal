@@ -77,7 +77,9 @@ New values:
 Starting with protocol version 2, `Decoder` reads `OBJECT_FREEZE` and
 `OBJECTV_FREEZE` as data. By default, `PerlObject.getName()` returns the
 class name and `getData()` returns the array of arguments produced by
-Perl's `FREEZE`. The usual object options and custom type mapper apply.
+Perl's `FREEZE`. The argument list can use either a compact `ARRAYREF`
+or `REFN` followed by `ARRAY`. The usual object options and custom
+type mapper apply.
 Java does not call `THAW`. `TokenDecoder` exposes the class name on
 `OBJECT_START` followed by the argument array and `OBJECT_END`. Jackson
 exposes the argument array, as it does for an ordinary array-backed object.
