@@ -1,4 +1,16 @@
 {
+  "0bfbef1c-ec03-11f1-a925-907b70ed0cde": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report configure output explicitly identifies the unsupported Perl version (5.10.1)."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-08",
+    "status": "external",
+    "version": "7.009"
+  },
   "0c55b212-eab5-11f1-8831-9c506e8775ea": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -76,6 +88,42 @@
     "reviewed_on": "2026-11-28",
     "status": "fixed",
     "version": "7.008"
+  },
+  "368a9a44-ede8-11f1-991a-a1cfa165ee6c": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report configure output explicitly identifies the unsupported Perl version (5.8.9)."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-08",
+    "status": "external",
+    "version": "7.009"
+  },
+  "3b4a3526-ede8-11f1-991a-a1cfa165ee6c": {
+    "distribution": "Sereal-Encoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report configure output explicitly identifies the unsupported Perl version (5.8.9)."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-08",
+    "status": "external",
+    "version": "7.009"
+  },
+  "3b8293b4-ed9b-11f1-8e7c-eddf516614bf": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report configure output explicitly identifies the unsupported Perl version (5.8.9)."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-08",
+    "status": "external",
+    "version": "7.009"
   },
   "46f71050-eb14-11f1-9b8d-8ff66d8775ea": {
     "distribution": "Sereal-Decoder",
@@ -167,6 +215,18 @@
     "status": "fixed",
     "version": "7.008"
   },
+  "61eb2280-ebfe-11f1-8a5b-ebe65015daf0": {
+    "distribution": "Sereal-Encoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report configure output explicitly identifies the unsupported Perl version (5.10.0)."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-08",
+    "status": "external",
+    "version": "7.009"
+  },
   "638b8990-eac3-11f1-a712-6b116e8775ea": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -178,6 +238,18 @@
     "reviewed_on": "2026-11-28",
     "status": "external",
     "version": "7.008"
+  },
+  "664f3104-ed98-11f1-8282-f7d42f5de9e4": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report configure output explicitly identifies the unsupported Perl version (5.12.5)."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-08",
+    "status": "external",
+    "version": "7.009"
   },
   "676581a6-eac3-11f1-a712-6b116e8775ea": {
     "distribution": "Sereal-Encoder",
@@ -203,6 +275,18 @@
     "reviewed_on": "2026-11-28",
     "status": "fixed",
     "version": "7.008"
+  },
+  "6cc38c1a-ed98-11f1-8282-f7d42f5de9e4": {
+    "distribution": "Sereal-Encoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report configure output explicitly identifies the unsupported Perl version (5.12.5)."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-08",
+    "status": "external",
+    "version": "7.009"
   },
   "6f606f94-eb1b-11f1-9347-e3b351fe6e7c": {
     "distribution": "Sereal-Decoder",
@@ -513,6 +597,18 @@
     "status": "external",
     "version": "7.008"
   },
+  "e427ac3c-eb6d-11f1-a4e0-2b4d6e8775ea": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report configure output explicitly identifies the unsupported Perl version (5.12.5)."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-08",
+    "status": "external",
+    "version": "7.009"
+  },
   "e9c3baee-eab1-11f1-8e76-3dc8d1400910": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -552,6 +648,18 @@
     "status": "fixed",
     "version": "7.008"
   },
+  "f0af56d0-ed98-11f1-9d5d-a2223c38d5d1": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report configure output explicitly identifies the unsupported Perl version (5.10.1)."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-08",
+    "status": "external",
+    "version": "7.009"
+  },
   "f164ca68-eb0b-11f1-b3dd-f0465d93494a": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -564,5 +672,29 @@
     "reviewed_on": "2026-11-28",
     "status": "fixed",
     "version": "7.008"
+  },
+  "f775bc66-ed98-11f1-9d5d-a2223c38d5d1": {
+    "distribution": "Sereal-Encoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report configure output explicitly identifies the unsupported Perl version (5.10.1)."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-08",
+    "status": "external",
+    "version": "7.009"
+  },
+  "fbe6ea0e-eb6d-11f1-a4e0-2b4d6e8775ea": {
+    "distribution": "Sereal-Encoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report configure output explicitly identifies the unsupported Perl version (5.12.5)."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-08",
+    "status": "external",
+    "version": "7.009"
   }
 }
