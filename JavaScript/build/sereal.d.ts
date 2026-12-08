@@ -338,6 +338,7 @@ declare module Sereal {
         read_weaken(): any;
         read_alias(): any;
         read_object_v(): PerlObject;
+        private perlObject(className, structure);
         read_refp(): any;
         read_refn(): any;
         read_double(): number;

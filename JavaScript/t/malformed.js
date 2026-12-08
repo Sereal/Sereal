@@ -342,5 +342,11 @@ if (hasZstd) {
     rejectsIn(native, function () { new native.Decoder().decodeDocument(sizelessDoc); },
         /frame content size/, "Zstd requires a frame content size");
 }
+// Perl blesses every regexp into Regexp; it decodes to a plain RegExp.
+function perlDoc(hex) { return new Sereal.Decoder().decodeDocument(Buffer.from(hex, "hex")).body; }
+var perlRe = perlDoc("3df3726c03002c665265676578702831635e6124616d");  // qr/^a$/m
+ok(Object.prototype.toString.call(perlRe) === "[object RegExp]" && perlRe.multiline && perlRe.source === "^a$", "Perl qr// decodes to a RegExp");
+var otherClass = perlDoc("3df3726c03002c665265676578782831616160");   // bless qr/a/, "Regexx"
+ok(otherClass instanceof Sereal.PerlObject && otherClass.name === "Regexx", "other classes keep PerlObject");
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");

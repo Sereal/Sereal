@@ -952,7 +952,13 @@ var Sereal;
             var className = this.read_tracked_item();
             if (typeof className !== "string")
                 throw new Sereal.SerealException("invalid OBJECTV class name");
-            return new Sereal.PerlObject(className, this.read());
+            return this.perlObject(className, this.read());
+        };
+        // Perl blesses every regexp into Regexp, which a RegExp already says.
+        Decoder.prototype.perlObject = function (className, structure) {
+            if (className === "Regexp" && structure instanceof RegExp)
+                return structure;
+            return new Sereal.PerlObject(className, structure);
         };
         Decoder.prototype.read_refp = function () {
             var offset_prev = this.read_varint();
@@ -1117,6 +1123,8 @@ var Sereal;
             var className = this.readText("OBJECT class name");
             this.track(position, className);
             var structure = this.read();
+            if (className === "Regexp" && structure instanceof RegExp)
+                return structure;
             if (!this.perlStyleObjects && structure !== null && typeof structure === "object") {
                 try {
                     return this.bless(this.getClassByName(className), structure);
