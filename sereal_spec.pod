@@ -131,13 +131,15 @@ The format is:
   <Varint><Snappy Blob>
 
 where the varint signifies the length of the Snappy-compressed blob
-following it. See L</"NOTES ON IMPLEMENTATION"> below for a discussion on
+following it. This compression format is valid starting in protocol
+version 1. See L</"NOTES ON IMPLEMENTATION"> below for a discussion on
 how to implement this efficiently.
 
 =item Z<>3
 
-Compressed Sereal format, using zlib compression. This does similar framing
-as the incremental Snappy compression (2):
+Compressed Sereal format, using zlib compression (RFC 1950 zlib wrapper
+with header and Adler-32 trailer, not raw deflate or gzip). This does similar
+framing as the incremental Snappy compression (2):
 
   <Varint><Varint><Zlib Blob>
 
