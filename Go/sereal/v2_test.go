@@ -74,3 +74,61 @@ func TestV2Compat(t *testing.T) {
 		t.Errorf("failed to decode body:\ngot   : %#v\nexpect: %#v\n", db, b)
 	}
 }
+
+func TestVersionedScalarTags(t *testing.T) {
+	for _, tc := range []struct {
+		value          interface{}
+		older          *Encoder
+		newer          *Encoder
+		oldTag, newTag byte
+	}{
+		{PerlCanonicalUndef(), NewEncoderV2(), NewEncoderV3(), typeUNDEF, typeCANONICAL_UNDEF},
+		{PerlNo{}, NewEncoderV4(), NewEncoderV5(), typeFALSE, typeNO},
+		{PerlYes{}, NewEncoderV4(), NewEncoderV5(), typeTRUE, typeYES},
+	} {
+		older, err := tc.older.Marshal(tc.value)
+		if err != nil || len(older) != 7 || older[6] != tc.oldTag {
+			t.Fatalf("v%d Marshal(%T) = %x, %v", tc.older.version, tc.value, older, err)
+		}
+		newer, err := tc.newer.Marshal(tc.value)
+		if err != nil || len(newer) != 7 || newer[6] != tc.newTag {
+			t.Fatalf("v%d Marshal(%T) = %x, %v", tc.newer.version, tc.value, newer, err)
+		}
+		older[6] = tc.newTag
+		var v interface{}
+		if err := Unmarshal(older, &v); err == nil {
+			t.Errorf("v%d accepted tag %#x", tc.older.version, tc.newTag)
+		}
+		var b bool
+		if err := Unmarshal(older, &b); err == nil {
+			t.Errorf("v%d accepted tag %#x into bool", tc.older.version, tc.newTag)
+		}
+		m := NewMergerV2()
+		if _, err := m.Append(newer); err != nil {
+			t.Fatal(err)
+		}
+		merged, err := m.Finish()
+		if err != nil || merged[len(merged)-1] != tc.oldTag {
+			t.Fatalf("v2 merge of %#x = %x, %v", tc.newTag, merged, err)
+		}
+	}
+
+	if _, err := NewEncoderV4().Marshal(Float128{}); err != ErrFloat128Version {
+		t.Errorf("v4 Marshal(Float128) = %v", err)
+	}
+	quad, err := NewEncoderV5().Marshal(Float128{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewMergerV3().Append(quad); err != ErrFloat128Version {
+		t.Errorf("v3 merge of FLOAT_128 = %v", err)
+	}
+	quad[4] = 4
+	var v interface{}
+	var f *Float128
+	for _, dst := range []interface{}{&v, &f} {
+		if err := Unmarshal(quad, dst); err != ErrFloat128Version {
+			t.Errorf("v4 Unmarshal FLOAT_128 into %T = %v", dst, err)
+		}
+	}
+}
