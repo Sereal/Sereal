@@ -86,6 +86,10 @@ class SrlEncoder(object):
         return bytes(prefix) + compressed
 
 
+def _varint_size(value):
+    return max(1, (value.bit_length() + 6) // 7)
+
+
 def _write_varint(data, value):
     while value >= 128:
         data.append((value & 127) | 128)
@@ -99,6 +103,7 @@ class _BodyEncoder(object):
         self.first_offset = first_offset
         self.data = bytearray()
         self.references = {}
+        self.keys = {}
 
     def write(self, value, depth):
         if depth >= const.SRL_MAX_RECURSION_DEPTH:
@@ -168,6 +173,22 @@ class _BodyEncoder(object):
             self.data.append(const.SRL_TYPE_BINARY)
         _write_varint(self.data, len(data))
         self.data.extend(data)
+
+    def write_key(self, key):
+        """Write a hash key, as a COPY of its first occurrence when that is
+        shorter, as Perl does. Repeated keys are the bulk of most documents."""
+        lookup = (type(key), key)
+        position = self.keys.get(lookup)
+        if position is not None:
+            offset = self.first_offset + position
+            length = len(key.encode('utf-8')) if isinstance(key, str) else len(key)
+            if _varint_size(offset) < length + (_varint_size(length) if isinstance(key, str) or length >= 32 else 0):
+                self.data.append(const.SRL_TYPE_COPY)
+                _write_varint(self.data, offset)
+                return
+        else:
+            self.keys[lookup] = len(self.data)
+        self.write_string(key)
 
     def write_vstring(self, value):
         if self.version < 6:
@@ -248,7 +269,7 @@ class _BodyEncoder(object):
             for key, item in value.items():
                 if not isinstance(key, (str, bytes)):
                     raise SrlError('hash keys must be strings or bytes')
-                self.write_string(key)
+                self.write_key(key)
                 self.write(item, depth + 1)
         else:
             for item in value:

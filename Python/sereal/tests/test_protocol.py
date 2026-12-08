@@ -30,6 +30,19 @@ class TestProtocol(unittest.TestCase):
         packet = bytes.fromhex('3d73726c01004261612f07')
         self.assertEqual(SrlDecoder().decode(packet), ['a', 'a'])
 
+    def test_repeated_hash_keys_use_copy(self):
+        rows = [{'id': n, 'name': 'x', b'raw': n} for n in range(3)]
+        for version in range(1, 8):
+            packet = SrlEncoder(protocol_version=version).encode(rows)
+            # Each key is written once; the later rows COPY it.
+            self.assertEqual(packet.count(b'name'), 1, version)
+            self.assertEqual(packet.count(b'raw'), 1, version)
+            self.assertEqual(SrlDecoder(bin_mode_classic=False).decode(packet), rows)
+        # A COPY is used only when it is shorter than the key itself: a
+        # one-byte binary key costs two bytes, as its COPY would.
+        packet = SrlEncoder().encode([{b'a': 1}, {b'a': 2}])
+        self.assertEqual(packet.count(b'\x61a'), 2)  # SHORT_BINARY_1 'a', twice
+
     def test_portable_v7_scalars(self):
         float128 = Float128(bytes(range(16)))
         vstring = VString('v65.955', 'Aλ')
