@@ -28,3 +28,12 @@ concurrent_test() ->
      end) || {N, V} <- Values],
     Results = [receive {N, Ok} -> Ok end || {N, _} <- Values],
     ?assert(lists:all(fun(X) -> X end, Results)).
+
+%% the encoder measured its timeslice by the whole document, so once the
+%% output passed bytes_per_iteration (4096) every call yielded before
+%% encoding anything and the encode never finished
+large_document_test_() ->
+    {timeout, 60,
+     [?_assertEqual({ok, [V]}, rt(V))
+      || V <- [lists:seq(1, 1500), lists:seq(1, 200000),
+               [binary:copy(<<"x">>, 100) || _ <- lists:seq(1, 5000)]]]}.

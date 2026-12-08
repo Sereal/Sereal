@@ -231,9 +231,8 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
     ERL_NIF_TERM input            = arguments[0];
     ERL_NIF_TERM encoder_resource = arguments[1];
 
-    int input_len = 0;
-    if ( !enif_get_list_length(env, input, &input_len) ) {
-        return make_error(sereal_constants, env, "Ill-formed input: failed to get the length");
+    if ( !enif_is_list(env, input) ) {
+        return make_error(sereal_constants, env, "Ill-formed input: expected a list");
     }
 
     EncoderData* encoder_data = NULL;
@@ -253,12 +252,23 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
     ErlNifUInt64 uint64Value;
 
     int previous_size = 0;
+    int reported = encoder_data->index;
 
-    while ( input_len-- ) {
+    /* Loop until the work list is empty. Recounting it after every item
+     * made encoding a list of n elements cost O(n^2). */
+    while ( !enif_is_empty_list(env, input) ) {
 
-        /* 1. Check whether to return to Erlang space */
-        int percent = encoder_data->index * 100 / encoder_data->bytes_per_iteration;
-        if ( enif_consume_timeslice(env, percent) ) {
+        /* 1. Check whether to return to Erlang space. Report only the
+         * output written since the last report: measuring the whole
+         * document made every call past bytes_per_iteration yield before
+         * encoding anything, so large documents never finished. */
+        int used = encoder_data->index - reported;
+        if ( used * 10 >= encoder_data->bytes_per_iteration ) {
+            reported = encoder_data->index;
+        } else {
+            used = 0;
+        }
+        if ( used && consume_timeslice(env, used, encoder_data->bytes_per_iteration) ) {
 
             debug_print("Yielding the process\n");
             return enif_make_tuple3(
@@ -269,13 +279,12 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                       );
         }
 
-        debug_print("%d items to decode\n", input_len + 1);
 
         ERL_NIF_TERM term;
 
         /* 2. Fetch next item to encode */
         if ( !enif_get_list_cell(env, input, &term, &input) ){
-            goto done;
+            return parse_error( sereal_constants, env, "Input is expected to be list", input );
         }
 
         /* 3. Encode */
@@ -582,13 +591,6 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
             default:
                return PARSE_ERROR( "Unknown type to encode" ); 
-        }
-        
-        if ( !enif_get_list_length(env, input, &input_len) ) {
-            return parse_error( sereal_constants, 
-                                env, 
-                                "Input is expected to be list",
-                                input );
         }
     }
 
