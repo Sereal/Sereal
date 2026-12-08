@@ -41,6 +41,8 @@ struct srl_decoder {
 
     U32 flags;                          /* flag-like options: See SRL_F_DECODER_* defines in srl_decoder.c */
     UV max_recursion_depth;             /* Configurable limit on the number of recursive calls we're willing to make */
+    UV default_recursion_depth;         /* default the limit derives from, 0 if set explicitly */
+    void *recursion_stack_bottom;       /* cached bottom of the stack, for the limit */
     UV max_num_hash_entries;            /* Configured maximum number of acceptable entries in a hash */
     UV max_num_array_entries;           /* Configured maximum number of acceptable entries in an array */
     UV max_string_length;               /* Configured maximum length of the string */

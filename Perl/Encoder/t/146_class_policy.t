@@ -90,9 +90,16 @@ like( $@, qr/misspelled_limit/, 'paranoid rejects unknown options' );
 my $deep = [];
 $deep = [$deep] for 1 .. 2050;
 eval { $encoder->encode($deep) };
-like(
-    $@, qr/maximum recursion depth \(2048\)/i,
-    'paranoid uses the 2048 recursion limit'
-);
+if ( $^O eq 'MSWin32' ) {
+    # Windows lowers the default to what the thread's stack can hold.
+    my ($limit) = $@ =~ /maximum recursion depth \((\d+)\)/i;
+    ok( $limit && $limit <= 2048, 'paranoid uses at most the 2048 recursion limit' );
+}
+else {
+    like(
+        $@, qr/maximum recursion depth \(2048\)/i,
+        'paranoid uses the 2048 recursion limit'
+    );
+}
 
 done_testing;

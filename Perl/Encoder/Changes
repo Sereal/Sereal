@@ -11,6 +11,10 @@ Revision history for Perl extension Sereal-Encoder
 ****************************************************************
 
 7.011
+    * On Windows, lower the default and paranoid recursion limits to
+      what the stack left at each call can hold, so a stock perl.exe
+      with a 1 MB stack reports the depth error instead of crashing. An
+      explicit max_recursion_depth is used as given.
     * Copyright notices name Yves Orton alongside Steffen Mueller, with the
       years each has worked on Sereal.
     * Fix Snappy compression in MSVC builds. The bundled Snappy took its

@@ -117,6 +117,14 @@ for my $mode ( 1, 2, 3 ) {
 # 5. Deeply nested sorted hashes (depth 4000 on POSIX, 1000 on small-stack OSes)
 {
     my $deep_depth = ( $^O eq 'cygwin' || $^O eq 'MSWin32' ) ? 1000 : 4000;
+    if ( $^O eq 'MSWin32' ) {
+        # The default limit follows the thread's stack: stay below it.
+        my $probe = {};
+        $probe = { next => $probe } for 1 .. 10_000;
+        eval { Sereal::Encoder->new( { sort_keys => 1 } )->encode($probe) };
+        my ($limit) = $@ =~ /maximum recursion depth \((\d+)\)/;
+        $deep_depth = $limit - 2 if $limit && $limit - 2 < $deep_depth;
+    }
     my $deep = { leaf => 42 };
     for my $i ( 1 .. $deep_depth ) {
         $deep = { a => $i, next => $deep, z => 'tail' };
