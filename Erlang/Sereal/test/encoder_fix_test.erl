@@ -103,3 +103,9 @@ utf8_key_test_() ->
      ?_assertEqual(<<"3DF3726C0300512704C383C2A901">>, H(#{AtomCA9 => 1}, U)),
      ?_assertEqual(<<"3DF3726C0300512702C3A901">>, H(#{AtomE9 => 1}, U)),
      ?_assertEqual(<<"3DF3726C03005162C3A901">>, H(#{AtomCA9 => 1}, []))].
+
+%% an empty option tuple was read past its end
+empty_option_test_() ->
+    Doc = sereal:encode(1),
+    [?_assertThrow({error, _, {}}, sereal:encode(1, [{}])),
+     ?_assertNotMatch({ok, _}, catch sereal:decode(Doc, [{}]))].

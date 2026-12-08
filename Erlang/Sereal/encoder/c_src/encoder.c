@@ -926,7 +926,8 @@ static ERL_NIF_TERM parse_options(ErlNifEnv *env, SerealConstants *sereal_consta
         int arity;
         const ERL_NIF_TERM *option;
 
-        if ( !enif_get_tuple(env, head, &arity, &option) ) {
+        /* an empty tuple has no name to read */
+        if ( !enif_get_tuple(env, head, &arity, &option) || arity < 1 ) {
             return parse_error( sereal_constants, 
                                 env,
                                 "Options should be in tuple format",

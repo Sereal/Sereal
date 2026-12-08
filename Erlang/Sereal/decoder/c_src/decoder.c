@@ -661,7 +661,8 @@ decoder_init(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     ERL_NIF_TERM option;
     while (enif_get_list_cell(env, opts, &option, &opts)) {
         
-        if(!enif_get_tuple(env, option, &arity, &tuple)) {
+        /* an empty tuple has no name to read */
+        if(!enif_get_tuple(env, option, &arity, &tuple) || arity < 1) {
             return parse_error( st, env, "Options should be tuple", option );
         }
 
