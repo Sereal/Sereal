@@ -36,7 +36,15 @@ public class SerealParserTest {
 
   @Test
   public void parseFrozenObjectsAsArgumentArrays() throws IOException {
-    byte[] packet = hex("3df3726c0700423265506f696e74282b0201023303282b0103");
+    assertFrozenArgumentArrays(hex("3df3726c0700423265506f696e74282b0201023303282b0103"));
+  }
+
+  @Test
+  public void parseFrozenObjectsWithCompactArgumentArrays() throws IOException {
+    assertFrozenArgumentArrays(hex("3df3726c0700423265506f696e7442010233034103"));
+  }
+
+  private void assertFrozenArgumentArrays(byte[] packet) throws IOException {
     try (JsonParser parser = FACTORY.createParser(packet)) {
       assertEquals(JsonToken.START_ARRAY, parser.nextToken());
       assertEquals(JsonToken.START_ARRAY, parser.nextToken());
