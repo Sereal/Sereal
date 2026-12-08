@@ -92,7 +92,7 @@ srl_encode_varint_uv(UV value, U8 *out)
  * payload. The MAC covers the packet header, checksum version, payload length,
  * and payload; only the tag bytes themselves are excluded. */
 SRL_STATIC_INLINE void
-srl_protect_packet(pTHX_ srl_encoder_t *enc)
+srl_protect_packet(pTHX_ srl_encoder_t *enc, const size_t sereal_header_len)
 {
     U8 checksum_len_bytes[SRL_MAX_VARINT_LENGTH];
     U8 payload_len_bytes[SRL_MAX_VARINT_LENGTH];
@@ -100,37 +100,20 @@ srl_protect_packet(pTHX_ srl_encoder_t *enc)
     size_t tag_len;
     size_t checksum_len_varint_size;
     size_t payload_len_varint_size;
-    size_t prefix_len;
+    size_t packet_len;
     size_t payload_len;
     size_t extra_len;
-    const U8 *p;
     U8 *envelope;
-    UV suffix_len = 0;
-    unsigned int shift = 0;
-    U8 byte;
     U8 *tag;
     U8 *payload_len_field;
-    U8 *payload;
     srl_u64 digest;
     srl_siphash_ctx sip;
 
-    p = (const U8 *)enc->buf.start + SRL_MAGIC_STRLEN + 1;
-    do {
-        if (p >= (const U8 *)enc->buf.pos)
-            croak("Internal error: missing Sereal header suffix length");
-        byte = *p++;
-        if (shift >= sizeof(UV) * 8 ||
-            (shift == sizeof(UV) * 8 - 1 && (byte & 0x7e)))
-            croak("Internal error: invalid Sereal header suffix length");
-        suffix_len |= ((UV)(byte & 0x7f)) << shift;
-        shift += 7;
-    } while (byte & 0x80);
+    packet_len = (size_t)BUF_POS_OFS(&enc->buf);
+    if (expect_false(sereal_header_len > packet_len))
+        croak("Internal error: invalid Sereal header length");
 
-    if (suffix_len > (UV)((const U8 *)enc->buf.pos - p))
-        croak("Internal error: Sereal header suffix exceeds packet");
-    p += (size_t)suffix_len;
-    prefix_len = (size_t)(p - (const U8 *)enc->buf.start);
-    payload_len = (size_t)((const U8 *)enc->buf.pos - p);
+    payload_len = packet_len - sereal_header_len;
     if ((size_t)(UV)payload_len != payload_len)
         croak("Sereal packet payload is too large for this platform's UV type");
 
@@ -142,17 +125,13 @@ srl_protect_packet(pTHX_ srl_encoder_t *enc)
     BUF_SIZE_ASSERT(&enc->buf, extra_len);
 
     /* BUF_SIZE_ASSERT may relocate the buffer. Recompute packet pointers. */
-    envelope = (U8 *)enc->buf.start + prefix_len;
-    p = envelope;
-    payload_len = (size_t)((const U8 *)enc->buf.pos - p);
-    memmove(envelope + extra_len, p, payload_len);
+    envelope = (U8 *)enc->buf.start + sereal_header_len;
+    Move(envelope, envelope + extra_len, payload_len, U8);
     envelope[0] = enc->siphash_version;
     Copy(checksum_len_bytes, envelope + 1, checksum_len_varint_size, U8);
     tag = envelope + 1 + checksum_len_varint_size;
-    Zero(tag, tag_len, U8);
     payload_len_field = tag + tag_len;
     Copy(payload_len_bytes, payload_len_field, payload_len_varint_size, U8);
-    payload = payload_len_field + payload_len_varint_size;
     enc->buf.pos += extra_len;
 
     /* The high bit of the document-type nibble marks the protected form. */
@@ -160,8 +139,7 @@ srl_protect_packet(pTHX_ srl_encoder_t *enc)
 
     srl_siphash_init(&sip, enc->checksum_key, enc->siphash_version);
     srl_siphash_update(&sip, (const U8 *)enc->buf.start, (size_t)(tag - (const U8 *)enc->buf.start));
-    srl_siphash_update(&sip, payload_len_field, payload_len_varint_size);
-    srl_siphash_update(&sip, payload, payload_len);
+    srl_siphash_update(&sip, payload_len_field, payload_len_varint_size + payload_len);
     if (tag_len == SRL_CHECKSUM_TAG_LENGTH_128) {
         srl_siphash_final128(&sip, tag_bytes);
         Copy(tag_bytes, tag, SRL_CHECKSUM_TAG_LENGTH_128, U8);
@@ -1944,6 +1922,7 @@ SRL_STATIC_INLINE srl_encoder_t *
 srl_dump_data_structure(pTHX_ srl_encoder_t *enc, SV *src, SV *user_header_src)
 {
     U32 compress_flags;
+    ptrdiff_t sereal_header_len;
 
     enc = srl_prepare_encoder(aTHX_ enc);
     enc->encoding_header = 0;
@@ -1956,7 +1935,6 @@ srl_dump_data_structure(pTHX_ srl_encoder_t *enc, SV *src, SV *user_header_src)
 
     if (expect_false(compress_flags))
     { /* Have some sort of compression */
-        ptrdiff_t sereal_header_len;
         STRLEN uncompressed_body_length;
 
         /* Alas, have to write entire packet first since the header length
@@ -1987,6 +1965,7 @@ srl_dump_data_structure(pTHX_ srl_encoder_t *enc, SV *src, SV *user_header_src)
     else
     {
         srl_write_header(aTHX_ enc, user_header_src, compress_flags);
+        sereal_header_len = BUF_POS_OFS(&enc->buf);
         SRL_ENC_UPDATE_BODY_POS(enc);
         srl_write_declarations(aTHX_ enc);
         srl_dump_sv(aTHX_ enc, src);
@@ -1994,7 +1973,7 @@ srl_dump_data_structure(pTHX_ srl_encoder_t *enc, SV *src, SV *user_header_src)
     }
 
     if (enc->checksum_key_set)
-        srl_protect_packet(aTHX_ enc);
+        srl_protect_packet(aTHX_ enc, (size_t)sereal_header_len);
 
     /* NOT doing a
      *   SRL_ENC_RESET_OPER_FLAG(enc, SRL_OF_ENCODER_DIRTY);
