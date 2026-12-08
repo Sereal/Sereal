@@ -15,8 +15,7 @@ import (
 
 // An Encoder encodes Go data structures into Sereal byte streams
 type Encoder struct {
-	// Enable PerlCompat for v1 through v6 output intended for Perl. It
-	// wraps arrays and hashes in references. Use maps with string keys.
+	// PerlCompat selects legacy map-key handling for protocols v1 through v6.
 	PerlCompat           bool
 	Compression          compressor // optionally compress the main payload of the document using SnappyCompressor or ZlibCompressor
 	CompressionThreshold int        // threshold in bytes above which compression is attempted: 1024 bytes by default
@@ -536,7 +535,7 @@ func (e *Encoder) encodeIntfArray(by []byte, arr []interface{}, isRefNext bool, 
 		return nil, ErrMaxRecursionLimit
 	}
 
-	if (e.PerlCompat || e.version >= 7) && !isRefNext {
+	if !isRefNext {
 		by = append(by, typeREFN)
 	}
 
@@ -562,7 +561,7 @@ func (e *Encoder) encodeStrMap(by []byte, m map[string]interface{}, isRefNext bo
 		return nil, ErrMaxRecursionLimit
 	}
 
-	if (e.PerlCompat || e.version >= 7) && !isRefNext {
+	if !isRefNext {
 		by = append(by, typeREFN)
 	}
 
@@ -658,7 +657,7 @@ func (e *Encoder) encodeArray(by []byte, arr reflect.Value, isRefNext bool, stat
 		return nil, ErrMaxRecursionLimit
 	}
 
-	if (e.PerlCompat || e.version >= 7) && !isRefNext {
+	if !isRefNext {
 		by = append(by, typeREFN)
 	}
 
@@ -682,7 +681,7 @@ func (e *Encoder) encodeMap(by []byte, m reflect.Value, isRefNext bool, state *m
 		return nil, ErrMaxRecursionLimit
 	}
 
-	if (e.PerlCompat || e.version >= 7) && !isRefNext {
+	if !isRefNext {
 		by = append(by, typeREFN)
 	}
 
@@ -729,11 +728,7 @@ func (e *Encoder) encodeStruct(by []byte, st reflect.Value, state *marshalState,
 	by = append(by, typeOBJECT)
 	by = e.encodeBytes(by, []byte(st.Type().Name()), true, state.strTable)
 
-	if e.PerlCompat || e.version >= 7 {
-		// must be a reference
-		by = append(by, typeREFN)
-	}
-
+	by = append(by, typeREFN)
 	by = append(by, typeHASH)
 	by = varint(by, uint(len(tags)))
 
