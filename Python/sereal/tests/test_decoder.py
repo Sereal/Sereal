@@ -256,10 +256,13 @@ class TestDecoderCompatibility(unittest.TestCase):
 
     def test_perl_regexp_decodes_to_a_pattern(self):
         # Perl blesses every regexp into Regexp; the pattern says as much.
-        value = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578702831635e6124616d'))
+        packet = bytes.fromhex('3df3726c03002c665265676578702831635e6124616d')
+        value = SrlDecoder().decode(packet)
         self.assertIsInstance(value, re.Pattern)
         self.assertEqual(value.pattern, '^a$')
         self.assertTrue(value.flags & re.MULTILINE)
+        preserved = SrlDecoder(bin_mode_classic=False, preserve_regexps=True).decode(packet)
+        self.assertEqual(preserved, decoder_mod.PerlRegexp(b'^a$', b'm'))
         other = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578782831616160'))
         self.assertEqual(other['class'], 'Regexx')
 

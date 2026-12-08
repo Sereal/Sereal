@@ -88,6 +88,8 @@ static PyObject *SrlError;
 static PyObject *PerlObjectType;
 static PyObject *PerlReferenceType;
 static PyObject *Float128Type;
+static PyObject *PatternType;
+static PyObject *PerlRegexpType;
 static PyObject *build_regexp;
 static PyObject *build_vstring;
 static PyObject *default_object_factory;
@@ -95,7 +97,7 @@ static PyObject *decoder_module;
 static PyObject *zlib_uncompress;
 static PyObject *zstd_uncompress;
 
-static PyObject *s_settings, *s_header, *s_object_factory,
+static PyObject *s_settings, *s_header, *s_object_factory, *s_unwrap_regexps,
     *s_preserve_regexps, *s_preserve_references, *s_checksum_policy,
     *s_checksum_key, *s_require_checksum, *s_bin_mode_classic,
     *s_max_uncompressed_size, *s_version, *s_type, *s_class, *s_object,
@@ -244,6 +246,7 @@ typedef struct {
     PyObject *max_uncompressed;     /* owned */
     int factory_mode;
     PyObject *object_factory;       /* borrowed */
+    int unwrap_regexps;
     int preserve_regexps;
     int preserve_references;
     int policy;
@@ -599,6 +602,15 @@ decode_copy(srl_dec *d)
     return result;
 }
 
+static int
+is_regexp_name(PyObject *name)
+{
+    if (PyUnicode_Check(name))
+        return PyUnicode_CompareWithASCIIString(name, "Regexp") == 0;
+    return PyBytes_Check(name) && PyBytes_GET_SIZE(name) == 6
+        && memcmp(PyBytes_AS_STRING(name), "Regexp", 6) == 0;
+}
+
 static PyObject *
 decode_object(srl_dec *d, unsigned int tag, int tracked, uint64_t track_pos,
               int frozen)
@@ -655,6 +667,12 @@ decode_object(srl_dec *d, unsigned int tag, int tracked, uint64_t track_pos,
     if (!data) {
         Py_DECREF(name);
         return NULL;
+    }
+    if (d->unwrap_regexps && is_regexp_name(name)
+            && (PyObject_TypeCheck(data, (PyTypeObject *)PatternType)
+                || PyObject_TypeCheck(data, (PyTypeObject *)PerlRegexpType))) {
+        Py_DECREF(name);
+        return data;
     }
     if (d->factory_mode == FACTORY_DEFAULT) {
         obj = PyDict_New();
@@ -1458,7 +1476,8 @@ load_options(srl_dec *d, PyObject *self, PyObject **settings,
     else
         d->factory_mode = FACTORY_CALLABLE;
 
-    if (read_flag(self, s_preserve_regexps, &d->preserve_regexps) < 0
+    if (read_flag(self, s_unwrap_regexps, &d->unwrap_regexps) < 0
+            || read_flag(self, s_preserve_regexps, &d->preserve_regexps) < 0
             || read_flag(self, s_preserve_references, &d->preserve_references) < 0
             || read_flag(self, s_require_checksum, require_checksum) < 0)
         return -1;
@@ -1560,10 +1579,11 @@ done:
 static PyObject *
 csereal_setup(PyObject *module, PyObject *args)
 {
-    PyObject *mod, *err, *pobj, *pref, *f128, *re_fn, *vs_fn, *factory,
+    PyObject *mod, *err, *pobj, *pref, *f128, *pattern, *perl_regex, *re_fn, *vs_fn, *factory,
         *zlib_fn, *zstd_fn;
-    if (!PyArg_ParseTuple(args, "OOOOOOOOOO:setup", &mod, &err, &pobj, &pref,
-                          &f128, &re_fn, &vs_fn, &factory, &zlib_fn, &zstd_fn))
+    if (!PyArg_ParseTuple(args, "OOOOO" "O!O!" "OOOOO:setup", &mod, &err, &pobj, &pref,
+                          &f128, &PyType_Type, &pattern, &PyType_Type, &perl_regex,
+                          &re_fn, &vs_fn, &factory, &zlib_fn, &zstd_fn))
         return NULL;
 #define SET_GLOBAL(g, v) do { Py_INCREF(v); Py_XSETREF(g, v); } while (0)
     SET_GLOBAL(decoder_module, mod);
@@ -1571,6 +1591,8 @@ csereal_setup(PyObject *module, PyObject *args)
     SET_GLOBAL(PerlObjectType, pobj);
     SET_GLOBAL(PerlReferenceType, pref);
     SET_GLOBAL(Float128Type, f128);
+    SET_GLOBAL(PatternType, pattern);
+    SET_GLOBAL(PerlRegexpType, perl_regex);
     SET_GLOBAL(build_regexp, re_fn);
     SET_GLOBAL(build_vstring, vs_fn);
     SET_GLOBAL(default_object_factory, factory);
@@ -1615,6 +1637,7 @@ PyInit__native(void)
     INTERN(s_settings, "settings");
     INTERN(s_header, "header");
     INTERN(s_object_factory, "object_factory");
+    INTERN(s_unwrap_regexps, "_unwrap_regexps");
     INTERN(s_preserve_regexps, "preserve_regexps");
     INTERN(s_preserve_references, "preserve_references");
     INTERN(s_checksum_policy, "checksum_policy");

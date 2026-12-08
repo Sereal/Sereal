@@ -793,5 +793,5 @@ class SrlDecoder(object):
 
 if _native is not None:
     _native.setup(sys.modules[__name__], exception.SrlError, PerlObject, PerlReference, Float128,
-                   _build_regexp, _build_vstring, SrlDecoder._default_object_factory,
+                   re.Pattern, PerlRegexp, _build_regexp, _build_vstring, SrlDecoder._default_object_factory,
                    _zlib_uncompress, _zstd_uncompress)
