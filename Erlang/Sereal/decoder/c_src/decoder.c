@@ -108,6 +108,7 @@ typedef struct {
     int          jump_depth;   /* COPY/OBJECTV jumps not yet returned from */
 
     int           checksum_policy;
+    int           checksum_min_mode;   /* require_v2/v3: weakest mode accepted, 1-3 */
     int           has_checksum_key;
     unsigned char checksum_key[16];
 
@@ -248,6 +249,9 @@ static const char *read_checksum_envelope(Decoder *d) {
     int have_key = expected && d->has_checksum_key;
     if (strict && !expected)
         return "Unsupported Sereal checksum type";
+    /* checksum type 0-2 is mode v1-v3 */
+    if (d->checksum_policy == CHECKSUM_REQUIRE_KEY && type + 1 < d->checksum_min_mode)
+        return "Sereal checksum mode is weaker than checksum_policy requires";
     if (strict && !have_key)
         return "Checksummed Sereal document requires a checksum_key";
     if (!have_key || d->checksum_policy == CHECKSUM_IGNORE)
@@ -438,6 +442,7 @@ decoder_new(ErlNifEnv* env)
     result->value_start = 0;
     result->jump_depth = 0;
     result->checksum_policy = CHECKSUM_VERIFY_IF_AVAILABLE;
+    result->checksum_min_mode = 1;
     result->has_checksum_key = 0;
     result->atoms = st;
 
@@ -699,11 +704,31 @@ decoder_init(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
             decoder->has_checksum_key = 1;
 
         } else if ( arity == 2 && enif_is_identical(tuple[0], enif_make_atom(env, "checksum_policy")) ) {
-            if      (enif_is_identical(tuple[1], enif_make_atom(env, "verify_if_available"))) decoder->checksum_policy = CHECKSUM_VERIFY_IF_AVAILABLE;
-            else if (enif_is_identical(tuple[1], enif_make_atom(env, "die")))                 decoder->checksum_policy = CHECKSUM_DIE;
-            else if (enif_is_identical(tuple[1], enif_make_atom(env, "require_key")))         decoder->checksum_policy = CHECKSUM_REQUIRE_KEY;
-            else if (  enif_is_identical(tuple[1], enif_make_atom(env, "ignore"))
-                    || enif_is_identical(tuple[1], enif_make_atom(env, "ignore_warn")))       decoder->checksum_policy = CHECKSUM_IGNORE;
+            /* Perl's names and aliases. Perl spells some with hyphens and
+             * some with underscores; here either works in every name. */
+            char p[32];
+            int i;
+            if (enif_get_atom(env, tuple[1], p, sizeof(p), ERL_NIF_LATIN1) <= 0)
+                p[0] = 0;
+            for (i = 0; p[i]; i++)
+                if (p[i] == '-') p[i] = '_';
+#define POLICY_IS(name) (strcmp(p, name) == 0)
+            decoder->checksum_min_mode = 1;
+            if      (POLICY_IS("verify_if_available"))
+                decoder->checksum_policy = CHECKSUM_VERIFY_IF_AVAILABLE;
+            else if (POLICY_IS("die") || POLICY_IS("allow_unsigned"))
+                decoder->checksum_policy = CHECKSUM_DIE;
+            else if (POLICY_IS("require_key") || POLICY_IS("require") || POLICY_IS("require_v1"))
+                decoder->checksum_policy = CHECKSUM_REQUIRE_KEY;
+            else if (POLICY_IS("require_v2")) {
+                decoder->checksum_policy = CHECKSUM_REQUIRE_KEY;
+                decoder->checksum_min_mode = 2;
+            } else if (POLICY_IS("require_v3")) {
+                decoder->checksum_policy = CHECKSUM_REQUIRE_KEY;
+                decoder->checksum_min_mode = 3;
+            } else if (POLICY_IS("ignore") || POLICY_IS("ignore_warn"))
+                decoder->checksum_policy = CHECKSUM_IGNORE;
+#undef POLICY_IS
             else {
                 return parse_error( st, env, "Unknown checksum_policy", option );
             }
@@ -715,7 +740,7 @@ decoder_init(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
 
     if (decoder->checksum_policy == CHECKSUM_REQUIRE_KEY && !decoder->has_checksum_key) {
-        return make_error(st, env, "checksum_policy require_key needs a checksum_key");
+        return make_error(st, env, "checksum_policy require_key, require_v2 or require_v3 needs a checksum_key");
     }
 
     return decoder_iterate( env
@@ -874,7 +899,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
             if (msg != NULL)
                 return dec_error(decoder, msg);
         } else if (decoder->checksum_policy == CHECKSUM_REQUIRE_KEY) {
-            return dec_error(decoder, "checksum_policy require_key refuses an unprotected document");
+            return dec_error(decoder, "checksum_policy requires a protected document");
         }
 
         /* v1 offsets are absolute: in a compressed v1 document they count as
