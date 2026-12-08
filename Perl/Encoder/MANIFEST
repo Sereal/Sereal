@@ -142,6 +142,7 @@ t/902_regr_scalar_fastpath.t
 t/903_regr_str_dedupe.t
 t/904_regr_buffer_growth.t
 t/905_regr_protect_packet.t
+t/906_regr_sort_keys_opt.t
 t/data/corpus
 t/data/packet_corpus/corpus.pack
 t/lib/Sereal/BulkTest.pm
