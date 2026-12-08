@@ -96,13 +96,16 @@ or `ignore-warn` raises `ValueError`.
   to represent ordinary array and hash references.
 - The decoder normally compiles patterns with Python's `re` module, and
   a Perl regexp, which Perl always blesses into `Regexp`, decodes to the
-  compiled pattern itself. Perl's `n`, `d` and `p` do not change what
-  matches and are ignored, and `xx` becomes `re.VERBOSE`, so blanks
-  inside a bracket class stay literal. For exact Perl syntax and
-  modifiers, pass `preserve_regexps=True` to read a
+  compiled pattern itself; an explicit `object_factory` still receives
+  it as `Regexp`. Perl's `n` turns unnamed groups into `(?:...)`, so
+  numbered groups and backreferences count as in Perl. `d` and `p` do
+  not change what matches and are ignored, and `xx` becomes
+  `re.VERBOSE`, so blanks inside a bracket class stay literal. For exact
+  Perl syntax and modifiers, pass `preserve_regexps=True` to read a
   `PerlRegexp(pattern, modifiers)` that the encoder can write back. Use
   `bin_mode_classic=False` to preserve byte patterns. Python and Perl
-  have different regexp syntax.
+  have different regexp syntax; Perl's `(?<name>...)`, for example, has
+  to be written `(?P<name>...)` for Python.
 - Perl compatibility notes:
   - `BINARY` / `SHORT_BINARY` strings with non-UTF-8 bytes (such as raw bytes or Latin-1 Perl strings) require `bin_mode_classic=False`
   - `OBJECT` / `OBJECTV` / `OBJECT_FREEZE` / `OBJECTV_FREEZE` invoke `object_factory(classname, data)`

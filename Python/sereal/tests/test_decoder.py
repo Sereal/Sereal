@@ -259,10 +259,29 @@ class TestDecoderCompatibility(unittest.TestCase):
         other = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578782831616160'))
         self.assertEqual(other['class'], 'Regexx')
 
+    def test_perl_regexp_explicit_factory_sees_regexp(self):
+        seen = []
+        def factory(classname, data):
+            seen.append((classname, data))
+            return 'mapped'
+        packet = bytes.fromhex('3df3726c03002c665265676578702831635e6124616d')
+        self.assertEqual(SrlDecoder(object_factory=factory).decode(packet), 'mapped')
+        self.assertEqual(seen[0][0], 'Regexp')
+        self.assertIsInstance(seen[0][1], re.Pattern)
+
+    def test_perl_regexp_n_counts_groups_as_perl(self):
+        # qr/(a)(?P<x>b)\1/n from Perl: \1 is the named group, so Perl
+        # matches "abb" and not "aba".
+        n = SrlDecoder().decode(bytes.fromhex(
+            '3df3726c03002c6652656765787028316d286129283f503c783e62295c31616e'))
+        self.assertTrue(n.fullmatch('abb'))
+        self.assertIsNone(n.fullmatch('aba'))
+        self.assertEqual(n.groups, 1)
+
     def test_perl_regexp_modifiers_without_python_flags(self):
-        # n (no captures) matches the same strings; xx is nearest to VERBOSE.
+        # n leaves no unnamed captures; xx is nearest to VERBOSE.
         n = SrlDecoder().decode(bytes.fromhex('3df3726c03002c66526567657870283163286129616e'))
-        self.assertEqual((n.pattern, n.flags & ~re.UNICODE), ('(a)', 0))
+        self.assertEqual((n.pattern, n.flags & ~re.UNICODE), ('(?:a)', 0))
         xx = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578702831655b6120625d627878'))
         self.assertEqual(xx.pattern, '[a b]')
         self.assertTrue(xx.flags & re.VERBOSE)
