@@ -566,5 +566,49 @@ rejects("42636126052f04", /^byte length exceeds remaining input$/, "COPY whose B
 rejects("426261262f04", /^RangeError: Offset is outside the bounds of the DataView$/, "COPY whose BINARY length is the COPY tag");
 rejects("4264612680802f04", /^RangeError: Offset is outside the bounds of the DataView$/, "COPY whose BINARY length runs into the COPY tag");
 rejects("42642702ce412f03", /^URIError: URI malformed$/, "COPY of malformed STR_UTF8");
+
+// Hash keys: SHORT_BINARY, STR_UTF8, COPY of either, and everything that
+// takes the general path, including the limits that path enforces.
+(function () {
+    function sb(text) { return (0x60 + text.length).toString(16) + Buffer.from(text, "latin1").toString("hex"); }
+    function u8(text) { var b = Buffer.from(text, "utf8"); return "27" + (b.length < 128 ? ("0" + b.length.toString(16)).slice(-2) : "") + b.toString("hex"); }
+    decodes("52" + sb("") + "01" + sb("a") + "02", { "": 1, a: 2 }, "empty and one-byte keys");
+    var k16 = "abcdefghijklmnop", k17 = k16 + "q";
+    decodes("52" + sb(k16) + "01" + sb(k17) + "02", { abcdefghijklmnop: 1, abcdefghijklmnopq: 2 }, "16- and 17-byte keys");
+    // the same two bytes as a Latin-1 and as a UTF-8 key, twice over
+    var both = "54" + sb("Ã©") + "01" + u8("é") + "02" + sb("Ã©") + "03" + u8("é") + "04";
+    decodes(both, { "Ã©": 3, "é": 4 }, "Latin-1 and UTF-8 keys with the same bytes stay apart");
+    decodes(both, { "Ã©": 3, "é": 4 }, "Latin-1 and UTF-8 keys with the same bytes stay apart again");
+    var many = [], expected = {};
+    for (var i = 0; i < 6000; i++) { many.push(sb("k" + i) + "01"); expected["k" + i] = 1; }
+    var big = decode("2af02e" + many.join(""));  // HASH with a count of 6000
+    ok(JSON.stringify(big) === JSON.stringify(expected), "6000 distinct keys", Object.keys(big || {}).length);
+    // HASHREF_2 {"name": 1, COPY "name" ...}: Perl repeats keys as COPY
+    decodes("42" + "51" + sb("name") + "01" + "51" + "2f03" + "02", [{ name: 1 }, { name: 2 }], "COPY of a SHORT_BINARY key");
+    decodes("42" + "51" + u8("λ") + "01" + "51" + "2f03" + "02", [{ "λ": 1 }, { "λ": 2 }], "COPY of a STR_UTF8 key");
+    decodes("42" + "26026b6b" + "51" + "2f02" + "01", ["kk", { kk: 1 }], "COPY of a BINARY key");
+    decodes("42" + "e26b6b" + "51" + "2f02" + "01", ["kk", { kk: 1 }], "COPY of a tracked key");
+    rejects("42" + "01" + "51" + "2f02" + "01", /^COPY target 2 is not a string$/, "COPY key of a number");
+    rejects("51" + "2f05" + "01", /^COPY offset 5 is not before the COPY tag$/, "COPY key forward");
+    rejects("42" + "6265" + "51" + "2f03" + "01", /^byte length exceeds remaining input$/, "COPY key running past its tag");
+    rejects("42" + "632702ce41" + "51" + "2f03" + "01", /^URIError: URI malformed$/, "COPY key of malformed UTF-8");
+    rejects("51" + "65616263", /^byte length exceeds remaining input$/, "SHORT_BINARY key past the end");
+    rejects("51" + "2705616263", /^byte length exceeds remaining input$/, "STR_UTF8 key past the end");
+    rejects("52" + sb("a") + "01" + "27", /^RangeError: Offset is outside the bounds of the DataView$/, "STR_UTF8 key without a length");
+    rejects("52" + sb("abc") + "01", /^RangeError: Offset is outside the bounds of the DataView$/, "hash without its second key");
+    rejects("51" + "01" + "01", /^hash key is not a string$/, "number as a hash key");
+    decodes("51" + "3f" + sb("p") + "01", { p: 1 }, "PAD before a key");
+    var tracked = decode("42" + "51" + "e26b6b" + "01" + "2e03");
+    ok(tracked && tracked[1] instanceof Sereal.Alias && tracked[1].obj === "kk", "tracked key can be aliased");
+    var bin = new Sereal.Decoder({ binaryAsUint8Array: true }).decodeDocument(new CtxUint8Array(Buffer.from(HEADER +
+        "52" + sb("ab") + "01" + "2602cdef" + "02", "hex"))).body;
+    ok(JSON.stringify(Object.keys(bin)) === '["ab","Íï"]', "binaryAsUint8Array keys stay strings", JSON.stringify(bin));
+    // frames: n REFNs, then the hash, its key and its value
+    function refsToHash(n, rest) { return repeat("28", n) + "51" + rest; }
+    ok(JSON.stringify(decode(refsToHash(3014, sb("k") + "01"))) === '{"k":1}', "key at the frame limit");
+    rejects(refsToHash(3015, sb("k") + "01"), /^nesting deeper than 1000$/, "key past the frame limit");
+    rejects(refsToHash(3015, sb("k")), /^nesting deeper than 1000$/, "key past the frame limit before a missing value");
+    rejects(refsToHash(3015, "2f01"), /^nesting deeper than 1000$/, "COPY key past the frame limit");
+})();
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");

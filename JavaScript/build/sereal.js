@@ -1030,7 +1030,7 @@ var Sereal;
             if (this.debug)
                 this.log.debug("Reading ", num_keys, " hash elements");
             for (var i = 0; i < num_keys; i++) {
-                var key = this.readText("hash key");
+                var key = this.readHashKey();
                 var val = this.read();
                 // Assignment to a key the prototype chain has would set
                 // __proto__, call a setter or fail on a frozen prototype, so
@@ -1041,6 +1041,75 @@ var Sereal;
                     Object.defineProperty(hash, key, { value: val, enumerable: true, writable: true, configurable: true });
             }
             return hash;
+        }
+        // Reads a SHORT_BINARY or STR_UTF8 key, or a COPY of one, without
+        // the general read(), which would accept it the same way; anything
+        // else goes through read().
+        readHashKey() {
+            var reader = this.reader, bytes = reader.bytes, pos = reader.pos;
+            if (pos < bytes.length && this.frames < this.maxFrames && !this.debug) {
+                var tag = bytes[pos];
+                if ((tag >= Sereal.Consts.SHORT_BINARY_LOW && tag <= Sereal.Consts.SHORT_BINARY_HIGH) || tag === Sereal.Tags.STR_UTF8) {
+                    reader.pos = pos + 1;
+                    return this.readKeyString(tag);
+                }
+                if (tag === Sereal.Tags.COPY) {
+                    reader.pos = pos + 1;
+                    var copyPos = this.copyPosition(pos);
+                    var target = bytes[copyPos] & ~Sereal.Consts.TRACK_FLAG;
+                    if ((target >= Sereal.Consts.SHORT_BINARY_LOW || target === Sereal.Tags.STR_UTF8) &&
+                        Decoder.copyFits(bytes, copyPos + 1, target, pos)) {
+                        var resume = reader.pos;
+                        reader.pos = copyPos + 1;
+                        var key = this.readKeyString(target);
+                        reader.pos = resume;
+                        return key;
+                    }
+                    reader.pos = pos;
+                }
+            }
+            return this.readText("hash key");
+        }
+        // Reads the body of a SHORT_BINARY or STR_UTF8 tag at reader.pos.
+        readKeyString(tag) {
+            var reader = this.reader, utf8 = tag === Sereal.Tags.STR_UTF8;
+            var length = utf8 ? reader.readVarInt() : tag & Sereal.Consts.MASK_SHORT_BINARY_LEN;
+            if (length > reader.remaining())
+                reader.readBytes(length); // throws
+            var start = reader.pos;
+            reader.pos = start + length;
+            return Decoder.keyString(reader.bytes, start, length, utf8);
+        }
+        static keyString(bytes, start, length, utf8) {
+            if (length > 16)
+                return Decoder.makeKey(bytes, start, length, utf8);
+            var h = utf8 ? 0x9e3779b9 : 0x811c9dc5;
+            for (var i = 0; i < length; i++)
+                h = Math.imul(h ^ bytes[start + i], 0x01000193);
+            var slot = (h ^ (h >>> 13)) & 4095;
+            var entry = Decoder.keyCache[slot];
+            if (entry !== undefined && entry.utf8 === utf8 && entry.bytes.length === length) {
+                var cached = entry.bytes;
+                for (var i = 0; i < length; i++)
+                    if (cached[i] !== bytes[start + i])
+                        break;
+                if (i === length)
+                    return entry.key;
+            }
+            var key = Decoder.makeKey(bytes, start, length, utf8);
+            Decoder.keyCache[slot] = { bytes: bytes.slice(start, start + length), utf8: utf8, key: key };
+            return key;
+        }
+        static makeKey(bytes, start, length, utf8) {
+            if (utf8)
+                return Decoder.decodeUTF8(bytes.subarray(start, start + length));
+            if (length < 12) {
+                var s = "";
+                for (var i = 0; i < length; i++)
+                    s += String.fromCharCode(bytes[start + i]);
+                return s;
+            }
+            return Sereal.Utils.bytesToString(bytes.subarray(start, start + length));
         }
         read_varint() {
             var x = this.reader.readVarInt();
@@ -1259,12 +1328,18 @@ var Sereal;
             var val = this.tracked[pos];
             return val;
         }
-        read_copy() {
-            var tagPos = this.reader.pos - 1;
+        // Reads the offset after the COPY tag at tagPos and returns the
+        // position of the earlier tag it names.
+        copyPosition(tagPos) {
             var offset = this.read_varint();
             var copyPos = offset - this.offsetBase - 1;
             if (copyPos < this.valueStart || copyPos >= tagPos)
                 throw new Sereal.SerealException("COPY offset " + offset + " is not before the COPY tag");
+            return copyPos;
+        }
+        read_copy() {
+            var tagPos = this.reader.pos - 1;
+            var copyPos = this.copyPosition(tagPos);
             var original = this.reader;
             var tag = original.view.getUint8(copyPos) & ~Sereal.Consts.TRACK_FLAG;
             var readString;
@@ -1275,7 +1350,7 @@ var Sereal;
             else if (tag === Sereal.Tags.STR_UTF8)
                 readString = this.read_UTF8;
             else
-                throw new Sereal.SerealException("COPY target " + offset + " is not a string");
+                throw new Sereal.SerealException("COPY target " + (copyPos + this.offsetBase + 1) + " is not a string");
             // A COPY reads only the earlier string, leaving tracking to the COPY tag itself.
             // When the string ends before the COPY tag, read it in place.
             if (Decoder.copyFits(original.bytes, copyPos + 1, tag, tagPos)) {
@@ -1447,6 +1522,9 @@ var Sereal;
             this.tagReaders[Sereal.Tags.SHORT_BINARY_31] = this.read_short_binary;
         }
     }
+    // Recently seen short keys, by their bytes. Handing V8 the same
+    // string again lets it skip building and interning a new one.
+    Decoder.keyCache = new Array(4096);
     // Fatal TextDecoder accepts exactly the UTF-8 that decodeURIComponent
     // does; ignoreBOM keeps a leading U+FEFF in the string.
     Decoder.utf8Decoder = (function () {
