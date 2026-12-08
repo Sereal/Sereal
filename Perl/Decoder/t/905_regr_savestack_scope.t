@@ -31,7 +31,7 @@ use strict;
 use warnings;
 
 use Test::More;
-use Test::Warn;
+use Test2::Tools::Warnings qw(warnings);
 use File::Spec;
 use lib File::Spec->catdir(qw(t lib));
 
@@ -205,7 +205,7 @@ for my $opt (qw(set_readonly set_readonly_scalars)) {
 
 my $want = { c => "plain", b => "nofreeze" };
 
-warnings_are {
+is_deeply( warnings {
     {   # anonymous temporary, functional
         is_deeply( sereal_decode_with_object( Sereal::Decoder->new, $body_only ),
             $want, 'temporary invocant, functional' );
@@ -261,8 +261,20 @@ warnings_are {
         is_deeply( $d->decode($body_only), $want,
             'control: named lexical, OO' );
     }
+},
+[], 'no warnings from any of the release-before-scope-exit forms' );
+
+# A decode of empty input has an empty buffer while it runs. Cleanup used to
+# key on that and skip, so the decoder stayed marked in use for good and every
+# later decode ran on a copy.
+for my $form (qw(OO functional)) {
+    my $d = Sereal::Decoder->new;
+    if ($form eq 'OO') { eval { $d->decode("") } }
+    else               { eval { sereal_decode_with_object( $d, "" ) } }
+    ok( $@, "$form decode of empty input fails" );
+    is_deeply( [ $d->flag_names_volatile ], [],
+        "$form decode of empty input leaves the decoder clean" );
 }
-[], 'no warnings from any of the release-before-scope-exit forms';
 
 pass("Alive");
 done_testing();
