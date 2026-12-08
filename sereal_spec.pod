@@ -717,6 +717,13 @@ that tag. At a later point in the packet there may be an ALIAS or REFP
 instruction which will refer to the item by its offset, and the decoder
 will reuse it as needed.
 
+An encoder may rewrite a previously emitted prefix tag into a C<PAD>
+byte in place (for instance, when removing a weakref wrapper or
+rewriting an unsupported type) while keeping the track bit set as
+C<PAD | TRACK_FLAG> (byte C<0xbf>). When a decoder encounters one or
+more tracked C<PAD> bytes preceding a value, it must record each tracked
+C<PAD> offset as referring to the immediately following decoded value.
+
 =head3 The COPY Tag
 
 COPY reuses an earlier string definition, such as a hash key that appears
