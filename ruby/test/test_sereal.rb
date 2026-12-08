@@ -172,6 +172,20 @@ class TestSereal < Test::Unit::TestCase
     assert_operator(Time.now - started, :<, 5)
   end
 
+  def test_copy_and_ref_survive_gc_stress
+    name = 'bazinga' * 10
+    packet = Sereal.encode([name, name.dup, name], Sereal::COPY | Sereal::REF)
+    GC.stress = true
+    begin
+      a, b, c = Sereal.decode(packet, Sereal::REF)
+    ensure
+      GC.stress = false
+    end
+    assert_equal([name] * 3, [a, b, c])
+    assert_same(a, c)
+    assert_not_same(a, b)
+  end
+
   def test_string_copies_share_until_changed
     # [STR, COPY 4, COPY 4, ...]: the string tag sits at offset 4
     big = 'x' * 100_000

@@ -14,8 +14,10 @@ static inline void s_free_data_if_not_mine(sereal_t *s) {
 static inline void s_init_tracker(sereal_t *s) {
     if (s->tracked == Qnil) {
         SD(s,"initializing tracker");
-        s->tracked = rb_hash_new();
+        /* register the slot while it holds nil: registering can allocate
+         * and so collect a hash that only this native struct refers to */
         rb_gc_register_address(&s->tracked);
+        s->tracked = rb_hash_new();
     }
 }
 
