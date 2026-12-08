@@ -241,9 +241,9 @@ may provide a policy that instead rejects such packets, or explicitly ignores
 checksum authentication. Supplying a key does not require packets to be
 protected; unprotected packet types remain valid.
 
-The Perl, Go and Java implementations share the following policy names and
-semantics. They are not part of the wire format, but new implementations are
-encouraged to offer the same choices:
+The Perl, Go, Java and Erlang decoders offer the following policy choices.
+The labels below are Perl option values. Go and Java use named constants,
+and Erlang uses atoms such as C<verify_if_available> and C<ignore_warn>.
 
 =over 4
 
@@ -261,8 +261,8 @@ are accepted.
 
 =item require_key
 
-As C<die>, and additionally reject unprotected packets. A key must be
-configured when the decoder (or encoder) is created.
+As C<die>, and additionally reject unprotected packets. This policy
+requires a key.
 
 =item ignore, ignore-warn
 
@@ -1138,10 +1138,15 @@ C<{checksum_policy, require_key}> requires a verified checksum. Perl objects
 and regular expressions can be read as tagged Erlang tuples.
 
 Writes v3 by default. Pass C<{protocol, N}> to C<sereal:encode/2> to select
-v3 through v7. The writer supports raw, Snappy and zlib output. Zstd and keyed
-checksums are available only when decoding. Elixir applications can use this
-library as a local Mix path dependency. Pass C<{utf8_binaries}> to encode
-valid UTF-8 binaries containing non-ASCII characters as C<STR_UTF8>.
+v3 through v7. The writer supports raw, Snappy and zlib. For v4 and later,
+pass C<{zstd}> or C<{zstd, Level}> to write Zstd. For v6 and later, pass
+C<{checksum_key, Key}> with a 16-byte binary key to write a keyed checksum.
+C<{checksum_mode, Mode}> selects C<v1>, C<v2> or C<v3>, with C<v3> as the
+default. These modes select wire checksum types 0, 1 and 2, respectively.
+
+Elixir applications can use this library as a local Mix path dependency.
+Pass C<{utf8_binaries}> to encode valid UTF-8 binaries containing non-ASCII
+characters as C<STR_UTF8>.
 
 =item Objective-C (C<objC/>)
 
