@@ -124,6 +124,23 @@ err(Doc, Opts) ->
 cyclic_refp_test_() ->
     %% [ X ] where X is a tracked ARRAYREF_1 holding REFP X
     Doc = v3(<<16#28, 16#2b, 1, 16#c1, 16#29, 4>>),
+    [?_assertEqual('cyclic references cannot be decoded in Erlang', err(Doc, Opts)) || Opts <- ?MODES].
+
+%% What Perl writes for $h = {a => 1}; $h->{self} = $h (canonical, v3)
+perl_self_hash_test_() ->
+    Doc = v3(<<16#28, 16#aa, 16#02, 16#61, 16#61, 16#01, 16#64, 16#73, 16#65,
+               16#6c, 16#66, 16#29, 16#02>>),
+    [?_assertEqual('cyclic references cannot be decoded in Erlang', err(Doc, Opts)) || Opts <- ?MODES].
+
+%% $a = [1, {up => $a}]: the REFP is two containers below its target
+perl_nested_cycle_test_() ->
+    Doc = v3(<<16#28, 16#ab, 16#02, 16#01, 16#28, 16#2a, 16#01, 16#62, 16#75,
+               16#70, 16#29, 16#02>>),
+    [?_assertEqual('cyclic references cannot be decoded in Erlang', err(Doc, Opts)) || Opts <- ?MODES].
+
+%% [REFP 6, tracked 1]: a forward REFP is a missing target, not a cycle
+refp_forward_test_() ->
+    Doc = v3(<<16#28, 16#2b, 2, 16#29, 6, 16#81>>),
     [?_assertEqual('failed to find ref', err(Doc, Opts)) || Opts <- ?MODES].
 
 refp_before_first_value_test_() ->
