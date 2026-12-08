@@ -66,7 +66,7 @@ derives the same key as Perl. The salt is optional.
 ```ruby
 key = Sereal.prepare_checksum_key(ENV.fetch('SEREAL_SECRET'))
 packet = Sereal.encode('hello', protocol: 7, checksum_key: key)
-value = Sereal.decode(packet, checksum_key: key, require_checksum: true)
+value = Sereal.decode(packet, checksum_key: key, checksum_policy: :require_v3)
 ```
 
 The v7 writer defaults to checksum type 2 (SipHash-3-6-128). Set
@@ -75,10 +75,27 @@ SipHash-2-4-128. All supported compression modes work with a checksum.
 For a protected non-incremental Snappy packet (wire type 9), pass the
 `Sereal::SNAPPY` flag.
 
-A protected packet requires a matching key. Ruby verifies the envelope
-before decompressing the body or invoking `THAW`. Supplying a key also
-accepts plain packets by default. Set `require_checksum: true` to
-require verification for every packet, including packets read in a block.
+Pass `checksum_policy` as a string or symbol. You can use a hyphen or
+an underscore at each separator, so `"verify-if_available"` and
+`:verify_if_available` select the same policy.
+
+| Decoder policy | Behavior |
+| --- | --- |
+| `die` or `allow_unsigned` (Ruby default) | Accept unsigned packets and verify every signed packet. |
+| `verify_if_available` | Accept unsigned packets. Verify signed packets when the key is available and the checksum type is supported. Otherwise warn and decode the signed packet without verification. |
+| `require`, `require_key`, or `require_v1` | Require a key and verify every packet, including packets read in a block. |
+| `require_v2` or `require_v3` | Require verification and reject a checksum mode below the named version. Modes v1, v2 and v3 correspond to checksum types 0, 1 and 2. |
+| `ignore` or `ignore_warn` | Skip verification. With `ignore_warn`, warn for each signed packet. |
+
+Ruby verifies packets before decompressing the body or invoking `THAW`.
+A checksum mismatch raises an error whenever verification is performed.
+The decoder option `require_checksum: true` sets a minimum of
+`require_v1`. You can combine it with a stronger policy. Combining it
+with `ignore` or `ignore_warn` raises an error.
+
+The encoder accepts the same names. The `require` policies require a
+key and enforce their minimum checksum mode. With the other policies,
+the encoder signs when you supply a key.
 
 ## serialize:
     require 'sereal'

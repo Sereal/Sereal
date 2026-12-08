@@ -1,6 +1,7 @@
 require 'test/unit'
 require 'tempfile'
 require 'open3'
+require 'stringio'
 require 'sereal'
 
 class TestSerealChecksum < Test::Unit::TestCase
@@ -43,6 +44,98 @@ class TestSerealChecksum < Test::Unit::TestCase
     plain = Sereal.encode(1)
     assert_equal(1, Sereal.decode(plain, checksum_key: KEY))
     assert_raise_message(/checksum is required/) { Sereal.decode(plain, checksum_key: KEY, require_checksum: true) }
+  end
+
+  def test_optional_checksum_policies
+    plain = Sereal.encode('test')
+    signed = Sereal.encode('test', protocol: 7, checksum_key: KEY)
+    wrong = 'x' * 16
+    [:die, :allow_unsigned, 'allow-unsigned'].each do |policy|
+      assert_equal(plain, Sereal.encode('test', checksum_policy: policy))
+      assert_equal('test', Sereal.decode(plain, checksum_policy: policy))
+      assert_raise_message(/requires a checksum_key/) { Sereal.decode(signed, checksum_policy: policy) }
+    end
+    [:verify_if_available, 'verify-if-available', 'verify-if_available', 'verify_if-available'].each do |policy|
+      options = {checksum_policy: policy, checksum_key: KEY}
+      assert_equal(signed, Sereal.encode('test', protocol: 7, **options))
+      assert_equal('test', Sereal.decode(signed, **options))
+      assert_raise_message(/verification failed/) { Sereal.decode(signed, checksum_policy: policy, checksum_key: wrong) }
+      warnings = capture_warnings { assert_equal('test', Sereal.decode(signed, checksum_policy: policy)) }
+      assert_match(/no checksum_key/, warnings)
+    end
+    [:ignore, :ignore_warn, 'ignore-warn'].each do |policy|
+      assert_equal(signed, Sereal.encode('test', protocol: 7, checksum_key: KEY, checksum_policy: policy))
+      warnings = capture_warnings do
+        assert_equal('test', Sereal.decode(signed, checksum_policy: policy, checksum_key: wrong))
+      end
+      if policy == :ignore
+        assert_empty(warnings)
+      else
+        assert_match(/ignoring Sereal checksum/, warnings)
+      end
+    end
+    [:verifyavailable, "require_v3\0", 'Require-v2', 1].each do |policy|
+      assert_raise(ArgumentError) { Sereal.decode(plain, checksum_policy: policy) }
+      assert_raise(ArgumentError) { Sereal.encode('test', checksum_policy: policy) }
+    end
+  end
+
+  def test_unknown_checksum_type
+    packet = Sereal.encode('test', protocol: 7, checksum_key: KEY)
+    packet.setbyte(6, 3)
+    warnings = capture_warnings do
+      assert_equal('test', Sereal.decode(packet, checksum_key: KEY, checksum_policy: :verify_if_available))
+    end
+    assert_match(/unsupported checksum type/, warnings)
+    assert_equal('test', Sereal.decode(packet, checksum_policy: :ignore))
+    [:die, :require_v3].each do |policy|
+      assert_raise_message(/unsupported checksum type/) { Sereal.decode(packet, checksum_key: KEY, checksum_policy: policy) }
+    end
+  end
+
+  def test_ignore_checks_envelope_lengths
+    signed = Sereal.encode('test', protocol: 7, checksum_key: KEY)
+    assert_raise(RangeError) { Sereal.decode(signed.chop, checksum_policy: :ignore) }
+    signed.setbyte(7, 8)
+    assert_raise_message(/invalid checksum length/) { Sereal.decode(signed, checksum_policy: :ignore) }
+  end
+
+  def test_required_checksum_modes
+    plain = Sereal.encode(42)
+    signed = (0..2).map { |type| Sereal.encode(42, protocol: 7, checksum_key: KEY, checksum_type: type) }
+    names = [[:require, :require_key, 'require-key', :require_v1, 'require-v1'],
+             [:require_v2, 'require-v2'], [:require_v3, 'require-v3']]
+    names.each_with_index do |aliases, minimum_type|
+      aliases.each do |policy|
+        options = {checksum_policy: policy, checksum_key: KEY}
+        assert_raise(ArgumentError) { Sereal.encode(42, protocol: 7, checksum_policy: policy) }
+        assert_raise(ArgumentError) { Sereal.decode(signed.last, checksum_policy: policy) }
+        assert_raise_message(/checksum is required/) { Sereal.decode(plain, **options) }
+        signed.each_with_index do |packet, type|
+          if type < minimum_type
+            assert_raise_message(/requires checksum mode/) { Sereal.decode(packet, **options) }
+            assert_raise(ArgumentError) { Sereal.encode(42, protocol: 7, checksum_type: type, **options) }
+          else
+            assert_equal(42, Sereal.decode(packet, **options))
+            assert_equal(packet, Sereal.encode(42, protocol: 7, checksum_type: type, **options))
+          end
+        end
+      end
+    end
+  end
+
+  def test_require_checksum_with_policy
+    plain = Sereal.encode(42)
+    weak = Sereal.encode(42, protocol: 7, checksum_type: 0, checksum_key: KEY)
+    options = {require_checksum: true, checksum_key: KEY}
+    [:die, :verify_if_available].each do |policy|
+      assert_raise_message(/checksum is required/) { Sereal.decode(plain, checksum_policy: policy, **options) }
+      assert_equal(42, Sereal.decode(weak, checksum_policy: policy, **options))
+    end
+    assert_raise_message(/requires checksum mode v3/) { Sereal.decode(weak, checksum_policy: :require_v3, **options) }
+    [:ignore, 'ignore-warn'].each do |policy|
+      assert_raise(ArgumentError) { Sereal.decode(weak, checksum_policy: policy, **options) }
+    end
   end
 
   def test_packet_boundaries_and_streams
@@ -101,6 +194,15 @@ class TestSerealChecksum < Test::Unit::TestCase
   end
 
   private
+
+  def capture_warnings
+    original = $stderr
+    $stderr = StringIO.new
+    yield
+    $stderr.string
+  ensure
+    $stderr = original
+  end
 
   def packet(codec, checksum_type, value)
     options = {protocol: 7, checksum_key: KEY, checksum_type: checksum_type}

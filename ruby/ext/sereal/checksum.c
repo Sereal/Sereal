@@ -10,6 +10,52 @@ typedef uint8_t U8;
 #define SRL_CHECKSUM_VERSION_SIPHASH_3_6_128 2
 #include "srl_siphash.h"
 
+s_checksum_policy s_parse_checksum_policy(VALUE value) {
+    static const struct {
+        const char *name;
+        s_checksum_policy policy;
+    } names[] = {
+        {"die", S_POLICY_DIE},
+        {"allow_unsigned", S_POLICY_DIE},
+        {"verify_if_available", S_POLICY_VERIFY_IF_AVAILABLE},
+        {"ignore", S_POLICY_IGNORE},
+        {"ignore_warn", S_POLICY_IGNORE_WARN},
+        {"require", S_POLICY_REQUIRE_V1},
+        {"require_key", S_POLICY_REQUIRE_V1},
+        {"require_v1", S_POLICY_REQUIRE_V1},
+        {"require_v2", S_POLICY_REQUIRE_V2},
+        {"require_v3", S_POLICY_REQUIRE_V3}
+    };
+    if (value == Qundef || NIL_P(value))
+        return S_POLICY_DIE;
+    if (SYMBOL_P(value))
+        value = rb_sym_to_s(value);
+    if (TYPE(value) != T_STRING)
+        rb_raise(rb_eArgError,"checksum_policy must be a string or symbol");
+    const char *input = RSTRING_PTR(value);
+    size_t len = RSTRING_LEN(value);
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) {
+        const char *name = names[i].name;
+        if (len != strlen(name))
+            continue;
+        size_t j = 0;
+        while (j < len && (input[j] == '-' ? '_' : input[j]) == name[j])
+            j++;
+        if (j == len)
+            return names[i].policy;
+    }
+    rb_raise(rb_eArgError,"unknown checksum_policy");
+}
+
+unsigned int s_required_checksum_mode(s_checksum_policy policy) {
+    switch (policy) {
+        case S_POLICY_REQUIRE_V1: return 1;
+        case S_POLICY_REQUIRE_V2: return 2;
+        case S_POLICY_REQUIRE_V3: return 3;
+        default: return 0;
+    }
+}
+
 int s_copy_checksum_key(VALUE key, u8 out[16]) {
     if (key == Qundef || NIL_P(key))
         return 0;

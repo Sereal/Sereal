@@ -585,14 +585,20 @@ VALUE method_sereal_encode(VALUE self, VALUE args) {
         compression = rb_hash_lookup2(last,ID2SYM(rb_intern("compression")),Qundef);
         VALUE key = rb_hash_lookup2(last,ID2SYM(rb_intern("checksum_key")),Qundef);
         VALUE type = rb_hash_lookup2(last,ID2SYM(rb_intern("checksum_type")),Qundef);
+        VALUE policy = rb_hash_lookup2(last,ID2SYM(rb_intern("checksum_policy")),Qundef);
+        unsigned int minimum = s_required_checksum_mode(s_parse_checksum_policy(policy));
         a.use_checksum = s_copy_checksum_key(key,a.checksum_key);
+        if (minimum && !a.use_checksum)
+            rb_raise(rb_eArgError,"checksum_policy requires a checksum_key");
         if (type != Qundef) {
             if (!a.use_checksum || TYPE(type) != T_FIXNUM || FIX2LONG(type) < 0 || FIX2LONG(type) > 2)
                 rb_raise(rb_eArgError,"checksum_type requires a checksum_key and must be 0, 1 or 2");
             a.checksum_type = (u8) FIX2LONG(type);
         }
+        if (a.checksum_type + 1U < minimum)
+            rb_raise(rb_eArgError,"checksum_policy requires checksum mode v%u or higher",minimum);
         if (RHASH_SIZE(last) != (size_t) ((protocol != Qundef) + (compression != Qundef) +
-                                          (key != Qundef) + (type != Qundef)))
+                                          (key != Qundef) + (type != Qundef) + (policy != Qundef)))
             rb_raise(rb_eArgError,"unknown Sereal encoder option");
         if (protocol != Qundef) {
             if (protocol != INT2FIX(2) && protocol != INT2FIX(7))
