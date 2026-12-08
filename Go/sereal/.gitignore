@@ -1,1 +1,3 @@
 test_dir
+# written by "make compat" for test-compat.pl; never commit them
+/test_freeze/
