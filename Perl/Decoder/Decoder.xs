@@ -119,6 +119,7 @@ THX_pp1_sereal_decode(pTHX_ U8 opopt)
     SV *body_into, *header_into;
     srl_decoder_t *decoder;
     char *stash_name;
+    SV *retvalue = NULL;
     dSP;
 
     header_into = expect_false(opopt & OPOPT_OUTARG_HEADER)
@@ -172,24 +173,29 @@ THX_pp1_sereal_decode(pTHX_ U8 opopt)
     } else {
         srl_decode_header_into(aTHX_ decoder, src_sv, header_into, offset);
     }
-    LEAVE;
 
+    /* Take our own references to the outputs before LEAVE. The decode holds
+     * caller-supplied outputs on the savestack, and a THAW callback may have
+     * dropped their other owner, so LEAVE can release their last reference.
+     * The return value must not depend on it. */
     if (expect_true(need_retvalue)) {
-        SV *retvalue;
         if (expect_true(opopt & OPOPT_DO_BODY)) {
             if (opopt & OPOPT_DO_HEADER) {
                 AV *retav = newAV();
-                retvalue = newRV_noinc((SV*)retav);
-                sv_2mortal(retvalue);
+                retvalue = sv_2mortal(newRV_noinc((SV*)retav));
                 av_extend(retav, 1);
                 av_store(retav, 0, SvREFCNT_inc(header_into));
                 av_store(retav, 1, SvREFCNT_inc(body_into));
             } else {
-                retvalue = body_into;
+                retvalue = sv_2mortal(SvREFCNT_inc_simple_NN(body_into));
             }
         } else {
-            retvalue = header_into;
+            retvalue = sv_2mortal(SvREFCNT_inc_simple_NN(header_into));
         }
+    }
+    LEAVE;
+
+    if (expect_true(need_retvalue)) {
         SPAGAIN;
         XPUSHs(retvalue);
         PUTBACK;
