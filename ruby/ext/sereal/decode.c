@@ -418,6 +418,14 @@ static VALUE s_read_ref(sereal_t *s, u8 tag) {
 static VALUE s_read_copy(sereal_t *s, u8 tag) {
     u32 stored_pos = 0;
     TRAVEL(s,stored_pos);
+    u8 target = s_get_u8(s) & ~SRL_HDR_TRACK_FLAG;
+    if (!IS_STRING(target)) {
+        /* Older Ruby writers used COPY for equal arrays and hashes. */
+        int container = IS_ARRAYREF(target) || IS_HASHREF(target)
+                     || target == SRL_HDR_ARRAY || target == SRL_HDR_HASH;
+        if (s->paranoid || !container)
+            s_raise(s,rb_eTypeError,"invalid COPY target tag %u",target);
+    }
     VALUE object = sereal_to_rb_object(s);
     BACK(s,stored_pos);
     return object;
@@ -612,8 +620,13 @@ static VALUE s_decode(VALUE v_args) {
         VALUE policy_value = rb_hash_lookup2(options,ID2SYM(rb_intern("checksum_policy")),Qundef);
         VALUE required = rb_hash_lookup2(options,ID2SYM(rb_intern("require_checksum")),Qundef);
         VALUE limit = rb_hash_lookup2(options,ID2SYM(rb_intern("max_uncompressed_size")),Qundef);
-        if (RHASH_SIZE(options) != (size_t) ((key != Qundef) + (required != Qundef) + (limit != Qundef) + (policy_value != Qundef)))
+        VALUE paranoid = rb_hash_lookup2(options,ID2SYM(rb_intern("paranoid")),Qundef);
+        if (RHASH_SIZE(options) != (size_t) ((key != Qundef) + (required != Qundef) + (limit != Qundef)
+                                             + (policy_value != Qundef) + (paranoid != Qundef)))
             rb_raise(rb_eArgError,"unknown Sereal decoder option");
+        if (paranoid != Qundef && paranoid != Qtrue && paranoid != Qfalse)
+            rb_raise(rb_eArgError,"paranoid must be true or false");
+        s->paranoid = paranoid == Qtrue;
         if (limit == Qnil) {
             max_uncompressed_size = UINT32_MAX;
         } else if (limit != Qundef) {

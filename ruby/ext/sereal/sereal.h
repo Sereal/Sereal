@@ -75,6 +75,7 @@ struct _sereal {
     u32 level;
     u8 flags;
     u8 expect;
+    u8 paranoid;
     u8 version;     /* protocol version being read or written */
     u32 body_start; /* first offset after the v7 declaration prefix */
     int64_t offset_base;

@@ -169,41 +169,26 @@ the sereal gem.
 ---
 # Constants:
 
-COPY
-:   REF, but it instructs the decoder to create new item, by going back in
-    time as if the OFFSET of the COPY tag was beeing read right now it puts
-    every object as a key in a hash (instead of its  object_id)
+### COPY
 
-        object = [ { name => "john"} , { name => "john"} ]
-        Sereal.encode(name,Sereal::COPY|Sereal::SNAPPY_INCR)
+`Sereal::COPY` lets the encoder reuse a previous string with the same
+value. Each COPY decodes to a separate Ruby string. Combine COPY with
+`Sereal::REF` to preserve the identity of shared objects as well.
 
-    will produce:
+```ruby
+name = "bazinga"
+packet = Sereal.encode([name, name.dup, name], Sereal::COPY | Sereal::REF)
+a, b, c = Sereal.decode(packet, paranoid: true)
+a == b        # true
+a.equal?(b)   # false
+a.equal?(c)   # true
+```
 
-        000006/000001: 42  066 ARRAYREF(2)
-        000007/000002: 51  081   HASHREF(2)
-            KEY:
-        000008/000003: 64  100       SHORT_BINARY(4): 'name'
-            VALUE:
-        000013/000008: 64  100       SHORT_BINARY(4): 'john'
-        000018/000013: 2f  047   COPY(2)
+With `paranoid: true`, the decoder accepts COPY only when it points
+directly to SHORT_BINARY, BINARY or STR_UTF8. This rule applies to every
+wire version. By default the decoder also accepts COPY of arrays and
+hashes for compatibility with older Ruby writers.
 
-    as you can see the hash is sent only once
-
-    COPY can be used with REF like:
-
-        object = "bazinga"
-
-        Sereal.encode([object,"bazinga",object],Sereal::REF|Sereal::COPY)
-
-    will produce:
-        000006/000001: 43  067 ARRAYREF(3)
-        000007/000002: 67* 231   SHORT_BINARY(7): 'bazinga'
-        000015/000010: 2f  047   COPY(2)
-        000017/000012: 29  041   REFP(2)
-
-    using Sereal::COPY also hurts performance because every encoding step the
-    encoder must look into a hash if the object exists in it so it can create
-    a COPY tag instead of encoding the object again
 DEBUG
 :   enable debug output
 

@@ -360,7 +360,7 @@ static void rb_object_to_sereal(sereal_t *s, VALUE object) {
             }
             rb_hash_aset(s->tracked,id,UINT2NUM(pos + (s->version >= 7 && aggregate)));
         }
-        if (s->version < 7 || string) {
+        if (string) {
             stored = s_copy_or_keep_in_mind(s,object,0);
             if (stored != Qnil) {
                 s_append_copy(s,SRL_HDR_COPY,stored);
