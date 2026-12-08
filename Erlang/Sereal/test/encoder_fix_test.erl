@@ -55,3 +55,17 @@ string_keys_test_() ->
      ?_assertThrow({error, 'Wrongly formatted key-value pair', _},
                    sereal:encode({[{1, 2, 3}]}))].
 
+%% a failed encode used to keep its 4 KB output buffer forever
+failed_encode_leak_test_() ->
+    {timeout, 60, fun() ->
+        Bad = [binary:copy(<<"x">>, 3000), self()],
+        Fail = fun() -> try sereal:encode(Bad) catch _:_ -> ok end end,
+        Fail(),
+        erlang:garbage_collect(),
+        Before = erlang:memory(binary),
+        [Fail() || _ <- lists:seq(1, 20000)],
+        [try sereal:encode(1, [{bogus}]) catch _:_ -> ok end || _ <- lists:seq(1, 20000)],
+        erlang:garbage_collect(),
+        Grown = erlang:memory(binary) - Before,
+        ?assert(Grown < 8 * 1024 * 1024)
+    end}.

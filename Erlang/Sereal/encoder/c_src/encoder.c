@@ -26,6 +26,7 @@
                                      
 typedef struct {
     ErlNifBinary buffer;
+    int          owns_buffer; /* until the result binary takes it over */
     unsigned int index;
 
     int options;
@@ -200,11 +201,14 @@ ERL_NIF_TERM srl_encoder_setup(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
     }
 
     ERL_NIF_TERM error = 0;
+    encoder_data->owns_buffer = 0;
     if ( !init_encoder_data(encoder_data) ) {
+        enif_release_resource(encoder_data);
         return make_error(sereal_constants, env, "Initialization for EncoderData failed");
     }
 
     if ( error = parse_options(env, sereal_constants, encoder_data, arguments[1]) ) {
+        enif_release_resource(encoder_data);
         return error;
     }
 
@@ -698,6 +702,7 @@ static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEn
     }
 
     ERL_NIF_TERM binary = enif_make_binary(env, &encoder_data->buffer);
+    encoder_data->owns_buffer = 0;
     ERL_NIF_TERM result = enif_make_sub_binary(env, binary, 0, encoder_data->index);
 
     return result;
@@ -997,7 +1002,14 @@ static void write_header(ErlNifEnv* env, EncoderData* encoder_data) {
     prepend(encoder_data, buffer, HEADER_SIZE);
 }
 
+/* The buffer goes to the result on success; a failed or abandoned encode
+ * still holds it when the garbage collector frees the resource. */
 void encoder_destroy(ErlNifEnv* env, void* obj) {
+    EncoderData *encoder_data = (EncoderData *)obj;
+    if (encoder_data->owns_buffer) {
+        enif_release_binary(&encoder_data->buffer);
+        encoder_data->owns_buffer = 0;
+    }
 }
 
 static void encode_varint(ErlNifUInt64 intValue) {
@@ -1154,6 +1166,7 @@ static int init_encoder_data(EncoderData* encoder_data){
     if ( !enif_alloc_binary(BUF_SIZE, &encoder_data->buffer) ) {
         return 0;
     }
+    encoder_data->owns_buffer = 1;
 
     encoder_data->index   = 0;
     encoder_data->options = 0;
