@@ -11,6 +11,11 @@ Revision history for Perl extension Sereal-Encoder
 ****************************************************************
 
 7.011
+    * Accept hyphens and underscores interchangeably in checksum policy
+      names.
+    * Reduce checksum packet assembly and improve sorted hash encoding
+      (PR #357). With sort_keys set to 2 or 3, repeated keys can now use
+      COPY tags, which changes packet bytes while preserving their values.
     * Use the configured archiver for bundled Zstd, including configure-time
       AR settings and recursive make command-line overrides (PR #288).
     * Preserve shared build overrides during nested MakeMaker
