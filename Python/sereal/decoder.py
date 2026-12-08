@@ -25,6 +25,18 @@ try:
 except ImportError:
     _snappy = None
 
+# The native decoder is optional: SrlDecoder falls back to the pure Python
+# implementation below when it is not built, when SEREAL_PURE_PYTHON is set
+# to a non-empty value other than 0, or when a decoder is constructed with
+# pure_python=True.
+if os.environ.get('SEREAL_PURE_PYTHON', '') not in ('', '0'):
+    _csereal = None
+else:
+    try:
+        from sereal import _csereal
+    except ImportError:
+        _csereal = None
+
 
 Float128 = namedtuple('Float128', 'wire_bytes')
 VString = namedtuple('VString', 'spelling value')
@@ -67,9 +79,39 @@ def _vstring_components(spelling):
     return components
 
 
+def _build_vstring(utf8, spelling):
+    components = _vstring_components(spelling)
+    if utf8 != any(value > 127 for value in components):
+        raise exception.SrlError('bad v-string encoding')
+    try:
+        return VString(spelling, ''.join(chr(value) for value in components))
+    except (ValueError, OverflowError) as e:
+        raise exception.SrlError('v-string component cannot be represented in Python: {}'.format(e))
+
+
+def _build_regexp(pattern, modifiers, preserve_regexps):
+    _validate_modifiers(modifiers)
+    if preserve_regexps:
+        return PerlRegexp(pattern, modifiers)
+    flags = modifiers.decode('latin-1')
+    supported = {'i': re.I, 'm': re.M, 's': re.S, 'x': re.X, 'a': re.A, 'u': re.U, 'l': re.L, 'p': 0}
+    if flags.count('x') > 1:
+        raise exception.SrlError('bad regexp: /xx requires preserve_regexps=True')
+    python_flags = 0
+    for f in flags:
+        if f not in supported:
+            raise exception.SrlError('bad regexp: unsupported flag {!r}'.format(f))
+        python_flags |= supported[f]
+    try:
+        return re.compile(pattern, python_flags)
+    except (re.error, TypeError, ValueError) as e:
+        raise exception.SrlError('bad regexp: {}'.format(e))
+
+
 class SrlDecoder(object):
     def __init__(self, object_factory=None, *, preserve_regexps=False, preserve_references=False,
-                 checksum_key=None, require_checksum=False, checksum_policy='die', **settings):
+                 checksum_key=None, require_checksum=False, checksum_policy='die', pure_python=False,
+                 **settings):
         super(SrlDecoder, self).__init__()
 
         # default decode behaviour settings
@@ -103,12 +145,28 @@ class SrlDecoder(object):
         self.checksum_key = checksum_key
         self.require_checksum = self.checksum_policy in checksum.REQUIRED_MODE
         self.protected = False
+        self._native = None if pure_python or _csereal is None else _csereal.decode
+
+    @property
+    def uses_native(self):
+        """True when this decoder uses the C extension."""
+        return self._native is not None
 
     def decode(self, byte_str):
+        if self._native is not None:
+            try:
+                return self._native(self, byte_str, False)
+            except _csereal.Fallback:
+                pass
         self._start_document(byte_str, read_metadata=False)
         return self._decode_body()
 
     def decode_with_header(self, byte_str):
+        if self._native is not None:
+            try:
+                return self._native(self, byte_str, True)
+            except _csereal.Fallback:
+                pass
         metadata = self._start_document(byte_str, read_metadata=True)
         return metadata, self._decode_body()
 
@@ -596,13 +654,7 @@ class SrlDecoder(object):
         if tag not in (const.SRL_EXT_VSTRING_BINARY, const.SRL_EXT_VSTRING_UTF8):
             raise exception.SrlError('bad EXTEND: unsupported extended tag {}'.format(tag))
         spelling = self.reader.read_str(self.reader.read_varint(), 'ascii')
-        components = _vstring_components(spelling)
-        if (tag == const.SRL_EXT_VSTRING_UTF8) != any(value > 127 for value in components):
-            raise exception.SrlError('bad v-string encoding')
-        try:
-            return VString(spelling, ''.join(chr(value) for value in components))
-        except (ValueError, OverflowError) as e:
-            raise exception.SrlError('v-string component cannot be represented in Python: {}'.format(e))
+        return _build_vstring(tag == const.SRL_EXT_VSTRING_UTF8, spelling)
 
     def _decode_str_utf8(self):
         ln = self.reader.read_varint()
@@ -614,22 +666,7 @@ class SrlDecoder(object):
         if not isinstance(pattern, (str, bytes)) or not const.SRL_TYPE_SHORT_BINARY_0 <= flag_tag < const.SRL_TRACK_BIT:
             raise exception.SrlError('bad regexp: expected a pattern and short binary modifiers')
         modifiers = self.reader.read_bin(flag_tag - const.SRL_TYPE_SHORT_BINARY_0)
-        _validate_modifiers(modifiers)
-        if self.preserve_regexps:
-            return PerlRegexp(pattern, modifiers)
-        flags = modifiers.decode('latin-1')
-        supported = {'i': re.I, 'm': re.M, 's': re.S, 'x': re.X, 'a': re.A, 'u': re.U, 'l': re.L, 'p': 0}
-        if flags.count('x') > 1:
-            raise exception.SrlError('bad regexp: /xx requires preserve_regexps=True')
-        python_flags = 0
-        for f in flags:
-            if f not in supported:
-                raise exception.SrlError('bad regexp: unsupported flag {!r}'.format(f))
-            python_flags |= supported[f]
-        try:
-            return re.compile(pattern, python_flags)
-        except (re.error, TypeError, ValueError) as e:
-            raise exception.SrlError('bad regexp: {}'.format(e))
+        return _build_regexp(pattern, modifiers, self.preserve_regexps)
 
     def _decode_binary(self):
         return self._read_binary_payload(self.reader.read_varint())
@@ -660,3 +697,8 @@ class SrlDecoder(object):
         if not alias and key in self.scalar_references:
             return self.scalar_references[key]
         return self._get_tracked_item(key)
+
+
+if _csereal is not None:
+    _csereal.setup(exception.SrlError, PerlObject, PerlReference, Float128,
+                   _build_regexp, _build_vstring, SrlDecoder._default_object_factory)
