@@ -32,7 +32,7 @@ use strict;
 use warnings;
 
 use Test::More;
-use Test::Warn;
+use Test2::Tools::Warnings qw(warnings);
 use File::Spec;
 use lib File::Spec->catdir(qw(t lib));
 
@@ -138,7 +138,7 @@ my $shared = [ $inner, $inner, "repeated string value", { deep => [ 1 .. 20 ] } 
 my $dedupe = { dedupe_strings => 1 };
 my $expect = Sereal::Encoder->new($dedupe)->encode($shared);
 
-warnings_are {
+is_deeply( warnings {
     {   # anonymous temporary, functional
         is( sereal_encode_with_object( Sereal::Encoder->new($dedupe), $shared ),
             $expect, 'temporary invocant, functional' );
@@ -187,8 +187,8 @@ warnings_are {
             'control: named lexical, functional' );
         is( $e->encode($shared), $expect, 'control: named lexical, OO' );
     }
-}
-[], 'no warnings from any of the release-before-scope-exit forms';
+},
+[], 'no warnings from any of the release-before-scope-exit forms' );
 
 pass("Alive");
 done_testing();

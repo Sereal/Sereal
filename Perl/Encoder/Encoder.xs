@@ -497,4 +497,23 @@ test()
       printf("%sok %u - iter %u\n", check[i], (unsigned int)(21+i), (unsigned int)(i+1));
     }
     PTABLE_iter_free(iter);
+    for (i = 0; i < (UV)n; ++i)
+      PTABLE_delete(tbl, INT2PTR(void *, (1000+i)));
+    printf("%sok 41 - delete empties the table\n",
+           tbl->tbl_items == 0 ? noop : fail);
+    /* Use the table as a long-lived set: keep 512 keys live while storing
+     * and deleting many distinct ones. Live entries collide, so a count
+     * that never drops on delete would keep doubling the bucket array. */
+    {
+      const UV max_before = tbl->tbl_max;
+      for (i = 0; i < 100000; ++i) {
+        PTABLE_store(tbl, INT2PTR(void *, (5000+i)), INT2PTR(void *, 1));
+        if (i >= 512)
+          PTABLE_delete(tbl, INT2PTR(void *, (5000+i-512)));
+      }
+      printf("%sok 42 - store/delete churn keeps the item count\n",
+             tbl->tbl_items == 512 ? noop : fail);
+      printf("%sok 43 - store/delete churn does not grow the table\n",
+             tbl->tbl_max == max_before ? noop : fail);
+    }
     PTABLE_free(tbl);

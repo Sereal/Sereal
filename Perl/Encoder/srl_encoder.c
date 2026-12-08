@@ -3279,7 +3279,8 @@ srl_dump_sv(pTHX_ srl_encoder_t *enc, SV *src)
     SSize_t ref_rewrite_pos= 0;      /* preserved between loops - note SSize_t is a perl define */
     assert(src);
 
-    if (expect_false( ++enc->recursion_depth == enc->max_recursion_depth )) {
+    /* >= rather than ==, so a limit of 0 still stops at the first level */
+    if (expect_false( ++enc->recursion_depth >= enc->max_recursion_depth )) {
         croak("Hit maximum recursion depth (%"UVuf"), aborting serialization",
               (UV)enc->max_recursion_depth);
     }

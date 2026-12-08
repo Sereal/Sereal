@@ -270,6 +270,7 @@ PTABLE_delete(PTABLE_t *tbl, void *key)
                     tbl->tbl_ary[hash & tbl->tbl_max] = tblent->next;
                 }
                 Safefree(tblent);
+                tbl->tbl_items--;
                 break;
             }
         }

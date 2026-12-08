@@ -13,6 +13,15 @@ BEGIN {
         print("1..0 # SKIP Sereal not thread safe on Perls before 5.8.7\n");
         exit(0);
     }
+    elsif ( grep { /unbreak-locale-initialization/ } eval { Config::local_patches() } ) {
+        # Debian and Ubuntu builds of perl revert upstream commit 7af2d20373
+        # ("locale.c: Do uselocale() earlier in init process", Debian bug
+        # 1060679). With that revert, perl crashes in freelocale() during
+        # perl_destruct once Test::More, threads and Thread::Semaphore are
+        # loaded and a thread has run, with or without Sereal.
+        print("1..0 # SKIP perl crashes at exit with threads; Debian locale patch\n");
+        exit(0);
+    }
 }
 
 plan tests => 5;
