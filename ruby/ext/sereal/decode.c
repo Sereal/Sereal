@@ -545,12 +545,21 @@ struct s_decode_args {
     VALUE args;
 };
 
-static u32 s_verify_checksum(sereal_t *s, const u8 key[16]) {
+static u32 s_read_checksum(sereal_t *s, const u8 *key, s_checksum_policy policy) {
     u8 type = s_get_u8_bang(s);
-    size_t tag_len = s_checksum_length(type);
-    if (!tag_len)
-        s_raise(s,rb_eTypeError,"unsupported checksum type %u",type);
-    if (s_get_varint_bang(s) != tag_len)
+    size_t expected_len = s_checksum_length(type);
+    unsigned int minimum = s_required_checksum_mode(policy);
+    if (minimum || policy == S_POLICY_DIE) {
+        if (!expected_len)
+            s_raise(s,rb_eTypeError,"unsupported checksum type %u",type);
+        if (type + 1U < minimum)
+            s_raise(s,rb_eTypeError,"checksum_policy requires checksum mode v%u or higher",minimum);
+        if (!key)
+            s_raise(s,rb_eTypeError,"keyed checksum document requires a checksum_key");
+    }
+
+    u64 tag_len = s_get_varint_bang(s);
+    if (expected_len && tag_len != expected_len)
         s_raise(s,rb_eTypeError,"invalid checksum length");
     u32 tag_start = s->pos;
     s_get_p_at_pos_bang(s,s->pos,tag_len);
@@ -559,10 +568,18 @@ static u32 s_verify_checksum(sereal_t *s, const u8 key[16]) {
         s_raise(s,rb_eRangeError,"invalid checksummed payload length");
     s_get_p_req_inclusive(s,payload_len);
     u32 packet_end = s->pos + (u32) payload_len;
+    if (policy == S_POLICY_IGNORE_WARN)
+        rb_warn("ignoring Sereal checksum authentication by request");
+    if (policy == S_POLICY_IGNORE || policy == S_POLICY_IGNORE_WARN)
+        return packet_end;
+    if (policy == S_POLICY_VERIFY_IF_AVAILABLE && (!key || !expected_len)) {
+        rb_warn("decoding without authentication: %s",key ? "unsupported checksum type" : "no checksum_key");
+        return packet_end;
+    }
     u8 tag[16];
     s_checksum(key,type,s->data,packet_end,tag_start,tag);
     volatile u8 difference = 0;
-    for (size_t i = 0; i < tag_len; i++)
+    for (size_t i = 0; i < expected_len; i++)
         difference |= tag[i] ^ s->data[tag_start + i];
     if (difference)
         s_raise(s,rb_eTypeError,"checksum verification failed");
@@ -586,14 +603,16 @@ static VALUE s_decode(VALUE v_args) {
     u8 have_block = rb_block_given_p();
     u8 checksum_key[16];
     int have_key = 0;
+    s_checksum_policy policy = S_POLICY_DIE;
     int require_checksum = 0;
     u32 max_uncompressed_size = 256U * 1024 * 1024;
     VALUE options = rb_ary_entry(args,argc - 1);
     if (argc > 1 && TYPE(options) == T_HASH) {
         VALUE key = rb_hash_lookup2(options,ID2SYM(rb_intern("checksum_key")),Qundef);
+        VALUE policy_value = rb_hash_lookup2(options,ID2SYM(rb_intern("checksum_policy")),Qundef);
         VALUE required = rb_hash_lookup2(options,ID2SYM(rb_intern("require_checksum")),Qundef);
         VALUE limit = rb_hash_lookup2(options,ID2SYM(rb_intern("max_uncompressed_size")),Qundef);
-        if (RHASH_SIZE(options) != (size_t) ((key != Qundef) + (required != Qundef) + (limit != Qundef)))
+        if (RHASH_SIZE(options) != (size_t) ((key != Qundef) + (required != Qundef) + (limit != Qundef) + (policy_value != Qundef)))
             rb_raise(rb_eArgError,"unknown Sereal decoder option");
         if (limit == Qnil) {
             max_uncompressed_size = UINT32_MAX;
@@ -608,9 +627,16 @@ static VALUE s_decode(VALUE v_args) {
         have_key = s_copy_checksum_key(key,checksum_key);
         if (required != Qundef && required != Qtrue && required != Qfalse)
             rb_raise(rb_eArgError,"require_checksum must be true or false");
-        require_checksum = required == Qtrue;
+        policy = s_parse_checksum_policy(policy_value);
+        if (required == Qtrue) {
+            if (policy == S_POLICY_IGNORE || policy == S_POLICY_IGNORE_WARN)
+                rb_raise(rb_eArgError,"require_checksum conflicts with a policy that ignores checksums");
+            if (!s_required_checksum_mode(policy))
+                policy = S_POLICY_REQUIRE_V1;
+        }
+        require_checksum = s_required_checksum_mode(policy) != 0;
         if (require_checksum && !have_key)
-            rb_raise(rb_eArgError,"require_checksum needs a checksum_key");
+            rb_raise(rb_eArgError,"%s needs a checksum_key",required == Qtrue ? "require_checksum" : "checksum_policy");
         argc--;
     }
     if (argc > 2)
@@ -697,8 +723,6 @@ again:
     if (protected_packet) {
         if (version < 6)
             s_raise(s,rb_eTypeError,"unsupported document type %d in protocol version %d",version_type >> SRL_PROTOCOL_VERSION_BITS,version);
-        if (!have_key)
-            s_raise(s,rb_eTypeError,"keyed checksum document requires a checksum_key");
     } else if (require_checksum) {
         s_raise(s,rb_eTypeError,"a keyed checksum is required");
     }
@@ -734,7 +758,7 @@ again:
     s_get_p_at_pos_bang(s,s->pos,suffix);
     u32 header_size = s->pos;
     if (protected_packet) {
-        u32 end = s_verify_checksum(s,checksum_key);
+        u32 end = s_read_checksum(s,have_key ? checksum_key : NULL,policy);
         if (!have_block && end != s->size)
             s_raise(s,rb_eTypeError,"data follows the checksummed packet");
         /* The body reader may only see the bytes covered by this tag. */
