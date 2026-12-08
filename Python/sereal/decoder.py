@@ -572,6 +572,9 @@ class SrlDecoder(object):
             obj.data = self._decode_bytes(perl_object=obj)
             return obj
         data = self._decode_bytes()
+        # Perl blesses every regexp into Regexp, which a pattern already says.
+        if name in ('Regexp', b'Regexp') and isinstance(data, (re.Pattern, PerlRegexp)):
+            return data
         return self.object_factory(classname=name, data=data)
 
     @staticmethod

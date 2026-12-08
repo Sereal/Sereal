@@ -250,6 +250,15 @@ class TestDecoderCompatibility(unittest.TestCase):
         self.assertEqual(SrlDecoder().decode(_wrap_packet(4, 0, body)),
                          ['Foo', {'class': 'Foo', 'object': 1}, {'class': 'Foo', 'object': 2}])
 
+    def test_perl_regexp_decodes_to_a_pattern(self):
+        # Perl blesses every regexp into Regexp; the pattern says as much.
+        value = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578702831635e6124616d'))
+        self.assertIsInstance(value, re.Pattern)
+        self.assertEqual(value.pattern, '^a$')
+        self.assertTrue(value.flags & re.MULTILINE)
+        other = SrlDecoder().decode(bytes.fromhex('3df3726c03002c665265676578782831616160'))
+        self.assertEqual(other['class'], 'Regexx')
+
     def test_regexp_perl_preserve_flag(self):
         # REGEXP pattern "abc", flags "ip"
         body = bytes.fromhex('3163616263626970')
