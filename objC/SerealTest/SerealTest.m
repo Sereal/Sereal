@@ -132,6 +132,9 @@ static char encoded_test[] = {
     ASSERT_REJECTS("=srl\x22\x00\x07\xf0\xff\xff\xff\x0f\x04" "a", @"a snappy stream with a huge declared length");
     // malformed snappy length header
     ASSERT_REJECTS("=srl\x22\x00\x06\xff\xff\xff\xff\xff\xff", @"a malformed snappy header");
+    // literal "\x64\x00", then a copy with one of its two offset bytes; the
+    // missing byte must not come from csnappy's scratch buffer
+    ASSERT_REJECTS("=srl\x22\x00\x06\x05\x04\x64\x00\x0a\x01", @"a snappy copy with a truncated offset");
 }
 
 - (void)testHugeCounts

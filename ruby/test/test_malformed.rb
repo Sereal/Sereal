@@ -45,6 +45,14 @@ class TestSerealMalformed < Test::Unit::TestCase
     assert_raise(TypeError) { Sereal.decode(srl('3df3726c1300 80200826fd1f')) }
   end
 
+  def test_snappy_copy_with_truncated_offset
+    # SNAPPY_INCR stream: literal "\x64\x00", then a 2-byte-offset copy with
+    # only its first offset byte. The missing byte must not come from the
+    # decompressor's scratch buffer, which still holds the literal's 0x00
+    # and would make this the valid body "\0\0\0\0".
+    assert_raise(TypeError) { Sereal.decode(srl('3df3726c2300 06 050464000a01')) }
+  end
+
   def rss_kb
     if File.readable?('/proc/self/status')
       File.read('/proc/self/status')[/^VmRSS:\s+(\d+)/, 1].to_i
