@@ -79,7 +79,7 @@ my $hdr = Header(6);
         0xffffffff,
     );
     if ( $Config{uvsize} >= 8 ) {
-        no warnings 'portable';
+        no warnings qw(portable overflow);
         push @multi,
             ( 1 << 35 ) + 123,
             ( 1 << 49 ) + 456,

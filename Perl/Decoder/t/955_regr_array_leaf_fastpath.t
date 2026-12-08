@@ -63,7 +63,7 @@ sub pack_double_be {
     my @neg_tags    = map { chr( SRL_HDR_NEG_LOW + $_ ) } 0 .. 15;    # -16..-1
     my @varint_vals = ( 0, 15, 16, 127, 128, 16384, 0x7fffffff );
     if ( $Config{uvsize} >= 8 ) {
-        no warnings 'portable';
+        no warnings qw(portable overflow);
         push @varint_vals, 0x7fffffffffffffff, 0x8000000000000000, ~0;
     }
     else {
@@ -109,7 +109,7 @@ sub pack_double_be {
 
     # Check UV > IV_MAX bit-exactness on 64-bit
     if ( $Config{uvsize} >= 8 ) {
-        no warnings 'portable';
+        no warnings qw(portable overflow);
         my $uv_idx = 16 + 16 + @varint_vals - 2;    # 0x8000000000000000
         is(
             sprintf( '%u', $got->[$uv_idx] ), '9223372036854775808',
@@ -227,7 +227,7 @@ sub pack_double_be {
 {
     my @uv_item = ( $Config{uvsize} >= 8 )
         ? (
-        do { no warnings 'portable'; chr(SRL_HDR_VARINT) . varint(0x8000000000000001) }
+        do { no warnings qw(portable overflow); chr(SRL_HDR_VARINT) . varint(0x8000000000000001) }
         )
         : ( chr(SRL_HDR_VARINT) . varint(0x80000001) );
 
