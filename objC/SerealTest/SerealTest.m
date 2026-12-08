@@ -12,8 +12,43 @@
 #import "SrlEncoder.h"
 #import "SrlDecoder.h"
 #import <Foundation/Foundation.h>
+#import "SrlFixtures.h"
 
 static Sereal *sereal = nil;
+
+static NSData *fixture(NSString *name)
+{
+    for (size_t i = 0; i < sizeof(srl_fixtures) / sizeof(srl_fixtures[0]); i++) {
+        if ([name isEqualToString:[NSString stringWithUTF8String:srl_fixtures[i].name]])
+            return [NSData dataWithBytes:srl_fixtures[i].bytes length:srl_fixtures[i].length];
+    }
+    return nil;
+}
+
+// the structure make_fixtures.pl encodes, as a decoder with binaryStrings set returns it
+static NSDictionary *fixture_value(int version)
+{
+    NSString *dup = @"CIAO CIAO CIAO CIAO";
+    NSMutableString *lng = [NSMutableString string];
+    for (int i = 0; i < 16; i++)
+        [lng appendString:@"abcd"];
+    return @{
+        @"int": @1,
+        @"neg": @-70000,
+        @"str": @"hello",
+        @"utf8": @"caf\u00e9 \u263a",
+        @"arr": @[@1, @2, @3],
+        @"float": @1.5,
+        @"undef": [NSNull null],
+        @"dup": @[dup, dup],
+        // Perl writes booleans as YES and NO from version 5; before that as 1 and ""
+        @"yes": version >= 5 ? @YES : @1,
+        @"no": version >= 5 ? @NO : @"",
+        // the v-string v1.2.3; versions before 6 write only its value
+        @"v": [NSString stringWithFormat:@"%C%C%C", (unichar)1, (unichar)2, (unichar)3],
+        @"long": lng,
+    };
+}
 
 /* encoded buffer generated from perl running:
  ---
@@ -139,6 +174,71 @@ static char encoded_test[] = {
     // ARRAY / HASH declaring 2^32-1 elements in a 13-byte packet
     ASSERT_REJECTS("=srl\x02\x00\x2b\xff\xff\xff\xff\x0f\x01", @"an ARRAY count past the end");
     ASSERT_REJECTS("=srl\x02\x00\x2a\xff\xff\xff\xff\x0f\x01", @"a HASH count past the end");
+}
+
+// decodes the Perl fixture packet called name and compares it to the value make_fixtures.pl encoded
+- (void)assertFixture:(NSString *)name version:(int)version decoder:(SrlDecoder *)decoder
+{
+    NSData *data = fixture(name);
+    STAssertNotNil(data, @"no fixture %@", name);
+    if (!data)
+        return;
+    decoder.binaryStrings = YES;
+    NSError *err = nil;
+    id header = nil;
+    id obj = [decoder decode:data header:&header error:&err];
+    STAssertNil(err, @"%@: %@", name, err);
+    STAssertEqualObjects(obj, fixture_value(version), @"%@ decoded to the wrong value", name);
+    if ([name rangeOfString:@"header"].location != NSNotFound)
+        STAssertEqualObjects(header, (@{@"route": @"objc", @"n": @7}), @"%@ has the wrong header", name);
+    else
+        STAssertNil(header, @"%@ should have no header", name);
+}
+
+- (void)assertFixture:(NSString *)name version:(int)version
+{
+    [self assertFixture:name version:version decoder:[[SrlDecoder alloc] init]];
+}
+
+- (void)testPerlRawFixtures
+{
+    for (int v = 1; v <= 4; v++)
+        [self assertFixture:[NSString stringWithFormat:@"raw_v%d", v] version:v];
+    for (int v = 2; v <= 4; v++)
+        [self assertFixture:[NSString stringWithFormat:@"header_v%d", v] version:v];
+}
+
+- (void)testPerlSnappyFixtures
+{
+    [self assertFixture:@"snappy_incr_v1" version:1];
+    for (int v = 2; v <= 4; v++)
+        [self assertFixture:[NSString stringWithFormat:@"snappy_v%d", v] version:v];
+}
+
+- (void)testVersions
+{
+    // the magic has to match the version: "=srl" for 1 and 2, "=\xF3rl" from 3 on
+    ASSERT_REJECTS("=srl\x03\x00\x01", @"version 3 with the old magic");
+    ASSERT_REJECTS("=\xF3rl\x02\x00\x01", @"version 2 with the new magic");
+    ASSERT_REJECTS("=\xC3\xB3rl\x03\x00\x01", @"a UTF-8 encoded magic");
+    ASSERT_REJECTS("=\xF3rl\x08\x00\x01", @"version 8");
+    ASSERT_REJECTS("=srl\x00\x00\x01", @"version 0");
+    // document types 5 to 7 are reserved
+    ASSERT_REJECTS("=\xF3rl\x57\x00\x01", @"document type 5");
+    ASSERT_REJECTS("=\xF3rl\x77\x00\x01", @"document type 7");
+
+    SrlDecoder *decoder = [[SrlDecoder alloc] init];
+    NSError *err = nil;
+    NSData *v3 = [NSData dataWithBytes:"=\xF3rl\x03\x00\x05" length:7];
+    STAssertEqualObjects([decoder decode:v3 error:&err], @5, @"a version 3 document should decode: %@", err);
+    // header user data is decoded only on request, and only from version 2
+    id header = @"unset";
+    NSData *v2 = [NSData dataWithBytes:"=srl\x02\x02\x01\x07\x05" length:9];
+    STAssertEqualObjects([decoder decode:v2 header:&header error:&err], @5, @"no body with header data: %@", err);
+    STAssertEqualObjects(header, @7, @"wrong header data");
+    NSData *v1 = [NSData dataWithBytes:"=srl\x01\x02\x01\x07\x05" length:9];
+    STAssertEqualObjects([decoder decode:v1 header:&header error:&err], @5, @"no version 1 body: %@", err);
+    STAssertNil(header, @"version 1 header suffix is opaque");
 }
 
 - (void)setUp

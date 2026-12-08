@@ -143,8 +143,11 @@
 #define SRL_MAGIC_STRING                "=srl"          /* Magic string for header. Every packet starts with this */
 #define SRL_MAGIC_STRLEN                4               /* Length of SRL_MAGIC_STRING */
 #define SRL_MAGIC_STRING_UINT_LE     0x6c72733d      /* SRL_MAGIC_STRING as a little endian integer */
+#define SRL_MAGIC_STRING_HIGHBIT_UINT_LE 0x6c72f33d   /* "=\xF3rl", the magic of protocol version 3 and later */
+#define SRL_MAGIC_STRING_HIGHBIT_UTF8_UINT_LE 0x72b3c33d /* "=\xC3\xB3r", the v3 magic after accidental UTF-8 encoding */
 
-#define SRL_PROTOCOL_VERSION            ( 2 )
+#define SRL_PROTOCOL_VERSION            ( 2 )           /* the version the encoder writes */
+#define SRL_PROTOCOL_MAX_VERSION        ( 7 )           /* the highest version the decoder reads */
 #define SRL_PROTOCOL_VERSION_BITS       ( 4 )           /* how many bits we use for the version, the rest go to the encoding */
 #define SRL_PROTOCOL_VERSION_MASK       ( ( 1 << SRL_PROTOCOL_VERSION_BITS ) - 1 )
 
@@ -152,6 +155,9 @@
 #define SRL_PROTOCOL_ENCODING_RAW       ( 0 << SRL_PROTOCOL_VERSION_BITS )
 #define SRL_PROTOCOL_ENCODING_SNAPPY    ( 1 << SRL_PROTOCOL_VERSION_BITS )
 #define SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL    ( 2 << SRL_PROTOCOL_VERSION_BITS )
+#define SRL_PROTOCOL_ENCODING_ZLIB      ( 3 << SRL_PROTOCOL_VERSION_BITS ) /* protocol version 3 and later */
+#define SRL_PROTOCOL_ENCODING_ZSTD      ( 4 << SRL_PROTOCOL_VERSION_BITS ) /* protocol version 4 and later */
+#define SRL_PROTOCOL_ENCODING_CHECKSUM  ( 8 << SRL_PROTOCOL_VERSION_BITS ) /* keyed checksum envelope, version 6 and later */
 
 /* Bits in the header bitfield */
 #define SRL_PROTOCOL_HDR_USER_DATA      ( 1 )

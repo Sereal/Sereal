@@ -12,6 +12,9 @@
 
 - (id)decode:(NSData *)someData;
 - (id)decode:(NSData *)someData error:(NSError **)err;
+// also decodes the user data in the header suffix (protocol version 2 and later) into *header,
+// which is nil when the document has none; Perl's decode_with_header
+- (id)decode:(NSData *)someData header:(id *)header error:(NSError **)err;
 
 @property (nonatomic, readonly) NSError *error;
 

@@ -17,8 +17,10 @@ typedef struct __srl_decoder_t {
     ssize_t  len;
     ssize_t *ofx;
     ssize_t  bdy;
+    ssize_t  vst; // first position a back-reference may point to
     BOOL     cpy;
     BOOL     b2s;
+    unsigned char ver; // protocol version
     void *td; // tracking dictionary, owned through ARC bridging
     NSUInteger depth;
     NSUInteger maxdepth;
@@ -108,7 +110,8 @@ static id srl_decode(srl_decoder_t *dec)
 static ssize_t read_backref_offset(srl_decoder_t *dec, ssize_t tag)
 {
     unsigned long long ofs = read_varint(dec);
-    if (ofs == 0 || ofs >= (unsigned long long)(tag - dec->bdy))
+    if (ofs == 0 || ofs >= (unsigned long long)(tag - dec->bdy)
+        || dec->bdy + (ssize_t)ofs < dec->vst)
         @throw [NSException exceptionWithName:@"BadOffset"
                                        reason:[NSString stringWithFormat:@"Offset %llu to copied data does not precede its tag", ofs]
                                      userInfo:nil];
@@ -122,8 +125,10 @@ static ssize_t read_backref_offset(srl_decoder_t *dec, ssize_t tag)
     .len = __tag,\
     .ofx = &__ofx,\
     .bdy = __src->bdy,\
+    .vst = __src->vst,\
     .cpy = YES,\
     .b2s = __src->b2s,\
+    .ver = __src->ver,\
     .depth = __src->depth,\
     .maxdepth = __src->maxdepth\
 }\
@@ -439,6 +444,46 @@ static NSError *decode_error(NSString *errorMessage)
                                                                 forKey:NSLocalizedDescriptionKey]];
 }
 
+#define DOCUMENT_ERROR(...) \
+    @throw [NSException exceptionWithName:@"DecodeError" reason:[NSString stringWithFormat:__VA_ARGS__] userInfo:nil]
+
+typedef struct {
+    BOOL b2s;
+    NSUInteger maxdepth;
+} srl_options_t;
+
+// decodes the single value that starts at buf[start]; body offsets count from buf[bdy + 1]
+// (version 2 and later) or from buf[0] (version 1); with must_end the value has to end at buf[end - 1]
+static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize_t end, ssize_t bdy,
+                       unsigned char version, BOOL must_end)
+{
+    ssize_t index = start - 1;
+    srl_decoder_t dec = {
+        .hdr = buf,
+        .len = end,
+        .ofx = &index,
+        .bdy = bdy,
+        .vst = start,
+        .cpy = NO,
+        .b2s = opt->b2s,
+        .ver = version,
+        .maxdepth = opt->maxdepth,
+        .td  = (__bridge_retained void *)[[NSMutableDictionary alloc] init]
+    };
+    id object = nil;
+    @try {
+        if (start >= end)
+            DOCUMENT_ERROR(@"Document body is empty");
+        object = srl_decode(&dec);
+        if (must_end && index != end - 1)
+            DOCUMENT_ERROR(@"%zd trailing bytes after the document body", end - 1 - index);
+    }
+    @finally {
+        (void)(__bridge_transfer id)dec.td;
+    }
+    return object;
+}
+
 @implementation SrlDecoder
 
 @synthesize error;
@@ -459,108 +504,116 @@ static NSError *decode_error(NSString *errorMessage)
 
 - (id)decode:(NSData *)someData error:(NSError **)err
 {
-    id obj = [self decode:someData];
-    if (err)
-        *err = self.error;
-    return obj;
+    return [self decode:someData header:NULL error:err];
 }
 
 - (id)decode:(NSData *)someData
 {
-    ssize_t index = 0;
-    char *bytes = (char *)[someData bytes];
-    
-    error = nil;
-    if (someData.length < 5) {
-        NSLog(@"Buffer too short");
-        error = decode_error(@"Buffer too short");
-        return nil;
-    }
-    uint32_t magic;
-    memcpy(&magic, bytes, sizeof magic); /* bytes need not be aligned */
-    if (magic != SRL_MAGIC_STRING_UINT_LE) {
-        NSLog(@"Bad SRL Magic, skipping packet");
-        error = decode_error(@"Bad SRL Magic");
-        return nil;
-    }
-    
-    index +=4;
-    char vtype = bytes[index];
-    
-    char version = vtype&0x0f;
-    
-    char type = (vtype&0xf0) >> 4;
-    if (type != 0 && type != 2) {
-        NSLog(@"Compression type %d not supported, only 0 and 2 are supported in this implementation", type);
-        error = decode_error([NSString stringWithFormat:@"Compression type %d not supported", type]);
-        return nil;
-    }
-    
-    srl_decoder_t dec = {
-        .hdr = bytes,
-        .len = someData.length,
-        .ofx = &index,
-        .bdy = 0,
-        .cpy = NO,
-        .b2s = self.binaryStrings,
-        .maxdepth = self.maxRecursionDepth,
-        .td  = (__bridge_retained void *)[[NSMutableDictionary alloc] init]
-    };
-    
+    return [self decode:someData header:NULL error:NULL];
+}
+
+- (id)decode:(NSData *)someData header:(id *)header error:(NSError **)err
+{
     id object = nil;
     char *uncompressed = NULL;
+
+    error = nil;
+    if (header)
+        *header = nil;
     @try {
-        // header suffix
-        long long suffixSize = read_varint(&dec);
-        CHECK_REMAINING((&dec), suffixSize);
-
-        // skip the optional suffix for now;
-        index += suffixSize;
-        if (type == 2) {
-            ssize_t blen = read_varint(&dec);
-            CHECK_REMAINING((&dec), blen);
-            if (blen && blen <= UINT32_MAX) {
-                uint32_t ulen = 0;
-                index++;
-                int hlen = csnappy_get_uncompressed_length(bytes+index, (uint32_t)blen, &ulen);
-                if (hlen < 0)
-                    @throw [NSException exceptionWithName:@"SnappyError" reason:@"Malformed csnappy header" userInfo:nil];
-                uncompressed = malloc(ulen ? ulen : 1);
-                if (!uncompressed)
-                    @throw [NSException exceptionWithName:@"SnappyError"
-                                                   reason:[NSString stringWithFormat:@"Can't allocate %u bytes for the uncompressed buffer", ulen]
-                                                 userInfo:nil];
-
-                uint32_t olen = ulen;
-                int ret = csnappy_decompress_noheader(bytes+index+hlen, (uint32_t)blen-hlen, uncompressed, &olen);
-
-                if (ret != CSNAPPY_E_OK || olen != ulen)
-                    @throw [NSException exceptionWithName:@"SnappyError"
-                                                   reason:[NSString stringWithFormat:@"csnappy_decompress returned %d after %u of %u bytes", ret, olen, ulen]
-                                                 userInfo:nil];
-
-                dec.hdr = uncompressed;
-                dec.len = ulen;
-                index = -1;
-            } else {
-                @throw [NSException exceptionWithName:@"SnappyError" reason:@"Can't read the length for the compressed buffer" userInfo:nil];
-            }
-        }
-
-        if (version > 1)
-            dec.bdy = index;
-
-        // from here bytes points to the uncompressed body
-        object = srl_decode(&dec);
+        object = [self decodeDocument:someData header:header buffer:&uncompressed];
     }
     @catch (NSException *exception) {
+        object = nil;
+        if (header)
+            *header = nil;
         error = decode_error([NSString stringWithFormat:@"Can't decode: %@", exception]);
     }
     @finally {
-        (void)(__bridge_transfer id)dec.td;
         free(uncompressed);
     }
+    if (err)
+        *err = error;
     return object;
+}
+
+// throws on malformed input; a decompressed body is left in *uncompressed for the caller to free
+- (id)decodeDocument:(NSData *)someData header:(id *)header buffer:(char **)uncompressed
+{
+    srl_options_t opt = { .b2s = self.binaryStrings, .maxdepth = self.maxRecursionDepth };
+    char *bytes = (char *)[someData bytes];
+    ssize_t total = someData.length;
+    ssize_t index = 0;
+    srl_decoder_t hdr = { .hdr = bytes, .len = total, .ofx = &index };
+
+    if (total < SRL_MAGIC_STRLEN + 2)
+        DOCUMENT_ERROR(@"Buffer too short");
+    uint32_t magic;
+    memcpy(&magic, bytes, sizeof magic); /* bytes need not be aligned */
+    magic = NSSwapLittleIntToHost(magic);
+    if (magic == SRL_MAGIC_STRING_HIGHBIT_UTF8_UINT_LE)
+        DOCUMENT_ERROR(@"Bad Sereal header: the document seems to have been accidentally UTF-8 encoded");
+    if (magic != SRL_MAGIC_STRING_UINT_LE && magic != SRL_MAGIC_STRING_HIGHBIT_UINT_LE)
+        DOCUMENT_ERROR(@"Bad SRL Magic");
+
+    index = SRL_MAGIC_STRLEN;
+    unsigned char vtype = (unsigned char)bytes[index];
+    unsigned char version = vtype & SRL_PROTOCOL_VERSION_MASK;
+    unsigned char type = vtype & SRL_PROTOCOL_ENCODING_MASK;
+    if (version < 1 || version > SRL_PROTOCOL_MAX_VERSION)
+        DOCUMENT_ERROR(@"Unsupported Sereal protocol version %u", version);
+    if ((version < 3) != (magic == SRL_MAGIC_STRING_UINT_LE))
+        DOCUMENT_ERROR(@"Bad SRL Magic for protocol version %u", version);
+
+    switch (type) {
+        case SRL_PROTOCOL_ENCODING_RAW:
+        case SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL:
+            break;
+        default:
+            DOCUMENT_ERROR(@"Sereal document type %u is not supported for protocol version %u",
+                           type >> SRL_PROTOCOL_VERSION_BITS, version);
+    }
+
+    // header suffix: opaque in version 1, an 8 bit field and optional user data after that
+    ssize_t suffixSize = (ssize_t)read_varint(&hdr);
+    CHECK_REMAINING((&hdr), suffixSize);
+    ssize_t suffixStart = index + 1;
+    index += suffixSize;
+    // the protected payload, or the rest of the document
+    ssize_t end = total;
+
+    if (header && version >= 2 && suffixSize > 0 && (bytes[suffixStart] & SRL_PROTOCOL_HDR_USER_DATA))
+        *header = decode_value(&opt, bytes, suffixStart + 1, suffixStart + suffixSize, suffixStart, version, NO);
+
+    // version 1 offsets count from the start of the document, as if a decompressed body directly
+    // followed the header; the header bytes are left zeroed, nothing reads them
+    ssize_t headerLength = index + 1;
+    char *body = bytes;
+    ssize_t bodyStart = headerLength;
+    ssize_t bodyEnd = end;
+    if (type == SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL) {
+        ssize_t blen = (ssize_t)read_varint(&hdr);
+        CHECK_REMAINING((&hdr), blen);
+        if (!blen || blen > UINT32_MAX)
+            DOCUMENT_ERROR(@"Can't read the length for the compressed buffer");
+        uint32_t ulen = 0;
+        index++;
+        int hlen = csnappy_get_uncompressed_length(bytes + index, (uint32_t)blen, &ulen);
+        if (hlen < 0)
+            DOCUMENT_ERROR(@"Malformed csnappy header");
+        body = *uncompressed = malloc(headerLength + ulen);
+        if (!body)
+            DOCUMENT_ERROR(@"Can't allocate %u bytes for the uncompressed buffer", ulen);
+        memset(body, 0, headerLength);
+
+        uint32_t olen = ulen;
+        int ret = csnappy_decompress_noheader(bytes + index + hlen, (uint32_t)blen - hlen, body + headerLength, &olen);
+        if (ret != CSNAPPY_E_OK || olen != ulen)
+            DOCUMENT_ERROR(@"csnappy_decompress returned %d after %u of %u bytes", ret, olen, ulen);
+        bodyEnd = headerLength + ulen;
+    }
+
+    return decode_value(&opt, body, bodyStart, bodyEnd, version >= 2 ? bodyStart - 1 : 0, version, NO);
 }
 
 @end
