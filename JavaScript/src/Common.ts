@@ -1,5 +1,5 @@
 "use strict";
-module Sereal {
+namespace Sereal {
 
     export class SerealDocument {
         user_metadata: any;

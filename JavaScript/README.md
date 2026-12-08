@@ -11,6 +11,9 @@ const document = new Sereal.Decoder().decodeDocument(bytes);
 console.log(document.body.answer);  // 42
 ```
 
+The bundle is compiled for ES2020. It needs Node.js 14 or later, or a
+browser at least as new as Chrome 80, Edge 80, Firefox 74 or Safari 14.
+
 Pass a second argument to `encode` to store header metadata in v2 and
 later. The decoder returns it as `document.user_metadata`. Metadata and
 the body each have their own reference offsets.
@@ -108,9 +111,20 @@ conflicts with `ignore` and `ignore-warn`.
 
 ## Development
 
-Regenerate the checked-in bundle and declarations with TypeScript 1.8.10
-using `tsc --declaration -p JavaScript` from the repository root. Run
-`node JavaScript/t/malformed.js` and `node JavaScript/t/snappy.js` to
-test the bundle. `JavaScript/t/perl_interop.js` checks both directions
-against Perl when `SEREAL_PERL` names a Perl command that can load Sereal
-7.011 or later. Run it with a Zstd-capable Node to include that codec.
+The checked-in `build/sereal.js` and `build/sereal.d.ts` are generated
+from `src/` by TypeScript 5.9.3, the exact version `package.json` pins.
+To regenerate them, run these commands in the `JavaScript` directory:
+
+```sh
+npm ci
+npm run build
+```
+
+The build script runs `tsc -p .`, and the compiler options live in
+`tsconfig.json`. Regenerating with the pinned compiler gives
+byte-identical output.
+
+Run `node t/malformed.js` and `node t/snappy.js` to test the bundle.
+`t/perl_interop.js` checks both directions against Perl when
+`SEREAL_PERL` names a Perl command that can load Sereal 7.011 or later.
+Run it with a Zstd-capable Node to include that codec.
