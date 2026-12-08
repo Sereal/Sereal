@@ -57,7 +57,46 @@ policy_test_() ->
      ?_assertMatch({error, {_, 'Checksummed Sereal document requires a checksum_key'}},
                    dec(doc(Raw), [{checksum_policy, die}])),
      ?_assertEqual({ok, ?VALUE}, dec(doc(Raw), [{checksum_policy, ignore}])),
-     ?_assertMatch({error, {_, 'checksum_policy require_key refuses an unprotected document'}},
+     ?_assertMatch({error, {_, 'checksum_policy requires a protected document'}},
                    dec(Plain, [{checksum_key, key()}, {checksum_policy, require_key}])),
      ?_assertEqual({ok, [[1]]}, dec(Plain, [{checksum_key, key()}, {checksum_policy, die}])),
      ?_assertEqual(error, element(1, dec(doc(Raw), [{checksum_key, <<"short">>}])))].
+
+doc_named(Name) ->
+    {_, Hex} = lists:keyfind(Name, 1, ?DOCS),
+    doc(Hex).
+
+%% require_v2 and require_v3 also set the weakest checksum mode accepted;
+%% require and require_v1 are aliases of require_key
+require_mode_test_() ->
+    Weaker = 'Sereal checksum mode is weaker than checksum_policy requires',
+    [{lists:flatten(io_lib:format("~s with ~p", [Doc, Policy])),
+      case Accepted of
+          true  -> ?_assertEqual({ok, ?VALUE}, dec(doc_named(Doc), [{checksum_key, key()}, {checksum_policy, Policy}]));
+          false -> ?_assertMatch({error, {_, Weaker}}, dec(doc_named(Doc), [{checksum_key, key()}, {checksum_policy, Policy}]))
+      end}
+     || {Policy, Min} <- [{require, 1}, {require_v1, 1}, {require_key, 1}, {require_v2, 2}, {require_v3, 3}],
+        {Doc, Mode} <- [{"v1-raw", 1}, {"v2-zlib", 2}, {"v3-zstd", 3}],
+        Accepted <- [Mode >= Min]].
+
+policy_alias_test_() ->
+    Plain = sereal:encode([1]),
+    K = key(),
+    [%% allow_unsigned is die: unprotected documents pass, protected ones must verify
+     ?_assertEqual({ok, [[1]]}, dec(Plain, [{checksum_policy, allow_unsigned}])),
+     ?_assertMatch({error, {_, 'Checksummed Sereal document requires a checksum_key'}},
+                   dec(doc_named("v3-raw"), [{checksum_policy, allow_unsigned}])),
+     %% the require family refuses unprotected documents and needs a key
+     [?_assertMatch({error, {_, 'checksum_policy requires a protected document'}},
+                    dec(Plain, [{checksum_key, K}, {checksum_policy, P}]))
+      || P <- [require, require_v1, require_v2, require_v3]],
+     [?_assertMatch({error, _}, dec(Plain, [{checksum_policy, P}]))
+      || P <- [require, require_v1, require_v2, require_v3]],
+     %% Perl's hyphenated spellings
+     ?_assertEqual({ok, ?VALUE}, dec(doc_named("v1-raw"), [{checksum_policy, 'verify-if-available'}])),
+     ?_assertEqual({ok, ?VALUE}, dec(doc_named("v1-raw"), [{checksum_key, sereal:prepare_checksum_key(<<"x">>)},
+                                                          {checksum_policy, 'ignore-warn'}])),
+     %% hyphens and underscores are interchangeable in every name
+     ?_assertEqual({ok, ?VALUE}, dec(doc_named("v3-raw"), [{checksum_key, K}, {checksum_policy, 'require-v3'}])),
+     ?_assertEqual({ok, [[1]]}, dec(Plain, [{checksum_policy, 'allow-unsigned'}])),
+     ?_assertEqual(error, element(1, dec(Plain, [{checksum_policy, require_v4}])))].
