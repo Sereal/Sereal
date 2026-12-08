@@ -182,6 +182,7 @@ t/956_regr_lazy_ptable.t
 t/957_regr_hash_fastpath.t
 t/958_regr_copy_string_cow.t
 t/959_regr_snappy_truncated_copy.t
+t/964_regr_object_classname_track_flag.t
 t/data/corpus
 t/data/packet_corpus/corpus.pack
 t/lib/Sereal/BulkTest.pm
