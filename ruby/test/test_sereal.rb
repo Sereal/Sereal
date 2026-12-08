@@ -339,6 +339,7 @@ class TestSereal < Test::Unit::TestCase
     'm'    => ['3df3726c03002c665265676578702831635e6124616d'].pack('H*'),
     'msix' => ['3df3726c03002c6652656765787028316161646d736978'].pack('H*'),
     'n'    => ['3df3726c03002c66526567657870283163286129616e'].pack('H*'),
+    'n2'   => ['3df3726c03002c665265676578702831685e28612928622924616e'].pack('H*'),
     's'    => ['3df3726c03002c66526567657870283163612e626173'].pack('H*'),
     'u'    => ['3df3726c03002c6652656765787028312703e298ba6175'].pack('H*'),
     'xx'   => ['3df3726c03002c665265676578702831655b6120625d627878'].pack('H*'),
@@ -359,9 +360,12 @@ class TestSereal < Test::Unit::TestCase
     # Perl a: ASCII rules, so \w does not match an accented letter.
     assert_equal(Regexp.new('(?a)\w'), perl['a'])
     assert_no_match(perl['a'], "é")
-    # n and xx have no exact Ruby equivalent; they match the same strings
-    # (xx apart from blanks inside bracket classes).
-    assert_equal(/(a)/, perl['n'])
+    # Perl n: unnamed groups do not capture.
+    assert_equal(/(?:a)/, perl['n'])
+    assert_equal(/^(?:a)(?:b)$/, perl['n2'])
+    assert_equal(1, perl['n2'].match("ab").size)
+    # xx has no exact Ruby equivalent; it matches the same strings apart
+    # from blanks inside bracket classes.
     assert_equal(/[a b]/x, perl['xx'])
     # A modifier Perl never writes is refused.
     assert_raise_message(/unknown Perl regexp modifier z/) do

@@ -236,6 +236,48 @@ static VALUE s_read_next_rb_string_bang(sereal_t *s) {
     return s_read_rb_string_bang(s,s_get_u8_bang(s));
 }
 
+/* Perl's n modifier makes unnamed groups non-capturing; rewrite each as
+ * (?:...) so numbered groups and backreferences count as in Perl. Escapes,
+ * bracket classes (POSIX classes included) and groups that already start
+ * with ? or * are copied unchanged. Bytes are scanned one at a time, which
+ * is safe for UTF-8 and other ASCII-compatible encodings. */
+static VALUE s_perl_no_capture(VALUE pattern) {
+    const char *p = RSTRING_PTR(pattern);
+    long n = RSTRING_LEN(pattern), i = 0, start = 0;
+    VALUE out = rb_enc_str_new(NULL,0,rb_enc_get(pattern));
+    while (i < n) {
+        char c = p[i];
+        if (c == '\\') {
+            i += 2;
+        } else if (c == '[') {
+            i++;
+            if (i < n && p[i] == '^') i++;
+            if (i < n && p[i] == ']') i++;
+            while (i < n && p[i] != ']') {
+                if (p[i] == '\\') {
+                    i += 2;
+                } else if (p[i] == '[' && i + 1 < n && p[i+1] == ':') {
+                    long j = i + 2;
+                    while (j + 1 < n && !(p[j] == ':' && p[j+1] == ']')) j++;
+                    i = j + 1 < n ? j + 2 : i + 1;
+                } else {
+                    i++;
+                }
+            }
+            i++;
+        } else if (c == '(' && (i + 1 >= n || (p[i+1] != '?' && p[i+1] != '*'))) {
+            rb_str_cat(out,p + start,i + 1 - start);
+            rb_str_cat(out,"?:",2);
+            start = ++i;
+        } else {
+            i++;
+        }
+    }
+    if (start < n)
+        rb_str_cat(out,p + start,n - start);
+    return out;
+}
+
 static VALUE s_read_regexp(sereal_t *s, u8 tag) {
     VALUE pattern = s_read_next_rb_string_bang(s);
     VALUE modifiers = s_read_next_rb_string_bang(s);
@@ -247,11 +289,13 @@ static VALUE s_read_regexp(sereal_t *s, u8 tag) {
      * - u and a pick Unicode or ASCII rules for \w, \d, \s and POSIX
      *   classes. Ruby's default is ASCII, so u becomes an inline (?u) and
      *   a (or aa) an inline (?a); Perl reads both back unchanged.
-     * - n (no capture groups), l (locale), d (default rules) and p
-     *   (preserve) do not change which strings match.
+     * - n (no capture groups) turns unnamed groups into (?:...).
+     * - l (locale), d (default rules) and p (preserve) do not change
+     *   which strings match.
      * - xx is x that also ignores blanks inside bracket classes; Ruby has
      *   only x, so a blank in [a b] stays literal. */
     u32 flags = 0;
+    int no_capture = 0;
     const char *charset = NULL;
     const char *m = RSTRING_PTR(modifiers);
     long len = RSTRING_LEN(modifiers);
@@ -262,13 +306,16 @@ static VALUE s_read_regexp(sereal_t *s, u8 tag) {
         case 'x': flags |= EXTENDED; break;
         case 'u': charset = "(?u)"; break;
         case 'a': charset = "(?a)"; break;
-        case 'm': case 'n': case 'l': case 'd': case 'p': break;
+        case 'n': no_capture = 1; break;
+        case 'm': case 'l': case 'd': case 'p': break;
         default:
             if (m[i] >= 0x20 && m[i] < 0x7f)
                 s_raise(s,rb_eTypeError,"unknown Perl regexp modifier %c",m[i]);
             s_raise(s,rb_eTypeError,"invalid regexp modifier byte 0x%02x",(u8) m[i]);
         }
     }
+    if (no_capture)
+        pattern = s_perl_no_capture(pattern);
     if (charset) {
         VALUE prefixed = rb_enc_str_new(charset,4,rb_enc_get(pattern));
         rb_str_append(prefixed,pattern);

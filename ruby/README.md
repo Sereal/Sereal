@@ -56,11 +56,13 @@ becomes Ruby `m`, and Ruby `m` is written as Perl `s`. Ruby's `^` and
 without `m` still matches at line breaks in Ruby. Perl `u` and `a`
 choose Unicode or ASCII rules for `\w`, `\d`, `\s` and POSIX classes;
 Ruby defaults to ASCII, so they become an inline `(?u)` or `(?a)` at the
-start of the pattern, which Perl reads back unchanged. Perl `n`, `l`,
-`d` and `p` do not change what a pattern matches and are ignored. Perl
-`xx` becomes `x`, so blanks inside a bracket class stay literal. Any
-other modifier raises a `TypeError`. Ruby's regexp engine may also
-reject Perl-only syntax.
+start of the pattern, which Perl reads back unchanged. Perl `n` turns
+unnamed groups into `(?:...)`, so they do not capture. Ruby refuses
+numbered backreferences in a pattern that has named groups, so a Perl
+pattern mixing the two fails to decode. Perl `l`, `d` and `p` do not
+change what a pattern matches and are ignored. Perl `xx` becomes `x`, so
+blanks inside a bracket class stay literal. Any other modifier raises a
+`TypeError`. Ruby's regexp engine may also reject Perl-only syntax.
 
 Use the v7 writer for Perl interoperability. It writes little-endian floats
 and accepts string or symbol hash keys. Ruby binary strings (`ASCII-8BIT`,
