@@ -282,6 +282,7 @@ static void encode_object(srl_encoder_t *enc, id obj)
     if ([obj isKindOfClass:[SrlObject class]]) {
         data = ((SrlObject *)obj).objData;
         className = ((SrlObject *)obj).className;
+        frozen = ((SrlObject *)obj).frozen;
     } else {
         // NSArchiver is deprecated on Apple, but its format is what existing
         // documents hold and what the decoder reads back.

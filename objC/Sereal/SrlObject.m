@@ -12,7 +12,7 @@
 @end
 
 @implementation SrlObject
-@synthesize className, objData;
+@synthesize className, objData, frozen;
 
 + (id)srlObject:(NSString *)name data:(id)data
 {
@@ -20,12 +20,23 @@
     return obj;
 }
 
++ (id)srlObject:(NSString *)name data:(id)data frozen:(BOOL)isFrozen
+{
+    return [[self alloc] initWithName:name data:data frozen:isFrozen];
+}
+
 - (id)initWithName:(NSString *)name data:(id)data
+{
+    return [self initWithName:name data:data frozen:NO];
+}
+
+- (id)initWithName:(NSString *)name data:(id)data frozen:(BOOL)isFrozen
 {
     self = [super init];
     if (self) {
         className = name;
         objData = data;
+        frozen = isFrozen;
     }
     return self;
 }
@@ -37,7 +48,7 @@
 
 - (id)copyWithZone:(NSZone *)zone
 {
-    return [SrlObject srlObject:self.className data:self.objData];
+    return [SrlObject srlObject:self.className data:self.objData frozen:self.frozen];
 }
 
 - (id)valueForUndefinedKey:(NSString *)key

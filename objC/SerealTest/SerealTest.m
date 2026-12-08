@@ -549,6 +549,34 @@ static NSData *hex(const char *string)
     STAssertEqualObjects(data, [NSData dataWithBytes:expected length:sizeof expected - 1], @"unexpected encoding %@", data);
 }
 
+- (void)testPerlFrozenObjects
+{
+    // [Pt->new(x => 5), Pt->new(x => 6)] from Perl with freeze_callbacks, where
+    // Pt's FREEZE returns ($self->{x}, "y"): OBJECT_FREEZE, then OBJECTV_FREEZE
+    const char packet[] = "=\xf3rl\x03\x00\x42\x32\x62" "Pt" "\x28\x2b\x02\x05\x61" "y"
+        "\x33\x03\x28\x2b\x02\x06\x61" "y";
+    SrlDecoder *decoder = [[SrlDecoder alloc] init];
+    decoder.binaryStrings = YES;
+    NSError *err = nil;
+    NSArray *objs = [decoder decode:[NSData dataWithBytes:packet length:sizeof packet - 1] error:&err];
+    STAssertNil(err, @"Perl frozen objects refused: %@", err);
+    STAssertTrue([objs count] == 2, @"expected two objects, got %@", objs);
+    for (NSUInteger i = 0; i < [objs count]; i++) {
+        SrlObject *obj = [objs objectAtIndex:i];
+        STAssertTrue([obj isKindOfClass:[SrlObject class]] && obj.frozen, @"object %lu is not a frozen SrlObject: %@", (unsigned long)i, obj);
+        STAssertEqualObjects(obj.className, @"Pt", @"wrong class name");
+        NSArray *values = obj.objData;
+        STAssertTrue([values count] == 2 && [[values objectAtIndex:0] intValue] == (int)(5 + i), @"wrong FREEZE values %@", values);
+    }
+    // written back as frozen objects, so the writer's THAW can rebuild them
+    SrlEncoder *encoder = [[SrlEncoder alloc] init];
+    encoder.binaryStrings = YES;
+    NSArray *again = [decoder decode:[encoder encode:objs] error:&err];
+    STAssertNil(err, @"re-encoded frozen objects refused: %@", err);
+    STAssertTrue([[again objectAtIndex:1] isKindOfClass:[SrlObject class]] && ((SrlObject *)[again objectAtIndex:1]).frozen,
+                 @"frozen flag lost in a round trip: %@", again);
+}
+
 - (void)testUncompressedSizeLimit
 {
     NSData *data = fixture(@"snappy_v7");
