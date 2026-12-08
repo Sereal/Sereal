@@ -364,13 +364,22 @@ func (m *Merger) buildTrackTable(doc *mergerDoc) error {
 			idx++
 
 		case tag == typeEXTEND:
+			if doc.version < 6 {
+				return ErrCorrupt{errExtendVersion}
+			}
 			ln, err := extendSize(buf[idx:])
 			if err != nil {
 				return err
 			}
+			if m.version < 6 {
+				return ErrVStringVersion
+			}
 			idx += ln
 
 		case tag == typeVARINT, tag == typeZIGZAG, tag == typeNEG_VARINT:
+			if tag == typeNEG_VARINT && doc.version < 6 {
+				return ErrCorrupt{errNegVarintVersion}
+			}
 			_, sz, err := varintdecode(buf[idx+1:])
 			if err != nil {
 				return err
@@ -530,7 +539,23 @@ LOOP:
 			mbuf = append(mbuf, dbuf[didx])
 			didx++
 
-		case tag == typeVARINT, tag == typeZIGZAG, tag == typeNEG_VARINT:
+		case tag == typeNEG_VARINT:
+			magnitude, sz := binary.Uvarint(dbuf[didx+1:])
+			if sz <= 0 {
+				return ErrCorrupt{errBadVarint}
+			}
+			if magnitude == 0 || magnitude > 1<<63 {
+				return ErrCorrupt{errBadNegVarint}
+			}
+			if m.version < 6 {
+				mbuf = append(mbuf, typeZIGZAG|(dbuf[didx]&trackFlag))
+				mbuf = binary.AppendUvarint(mbuf, 2*magnitude-1)
+			} else {
+				mbuf = append(mbuf, dbuf[didx:didx+sz+1]...)
+			}
+			didx += sz + 1
+
+		case tag == typeVARINT, tag == typeZIGZAG:
 			_, sz, err := varintdecode(dbuf[didx+1:])
 			if err != nil {
 				return err
