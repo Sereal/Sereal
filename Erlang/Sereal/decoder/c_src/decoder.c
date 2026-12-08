@@ -14,7 +14,6 @@
 #include "miniz.h"
 #include "zstd/zstd.h"
 
-#include "uthash.h"
 #include "float128.h"
 
 /* srl_siphash.h is written against Perl's headers */
@@ -46,12 +45,6 @@ enum {
 #define IS_SRL_HDR_HASHREF(tag) (((tag) & SRL_HDR_HASHREF) == SRL_HDR_HASHREF)
 #define IS_SRL_HDR_SHORT_BINARY(tag) (((tag) & SRL_HDR_SHORT_BINARY_LOW) == SRL_HDR_SHORT_BINARY_LOW)
 #define SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(tag) ((tag) & SRL_MASK_SHORT_BINARY_LEN)
-
-struct reference_struct {
-    int pos;                    /* key, the position in the srl document */
-    ERL_NIF_TERM term;
-    UT_hash_handle hh;         /* makes this structure hashable */
-};
 
 enum {
 
@@ -99,10 +92,6 @@ typedef struct {
     int          body_pos;
     int          version;      /* protocol version of the document */
 
-    /* tracked values by offset, for REFP; copies live in ref_env so they
-     * stay valid between NIF calls and belong to this decoder only */
-    struct reference_struct *refs;
-    ErlNifEnv*   ref_env;
     int          decl_done;    /* v7 declarations read and value_start set */
     int          value_start;  /* body offset of the first value; offsets may not point before it */
     int          jump_depth;   /* COPY/OBJECTV jumps not yet returned from */
@@ -395,32 +384,11 @@ unload(ErlNifEnv* env, void* priv)
 static ErlNifFunc funcs[] =
 {
     {"nif_decoder_init",    2, decoder_init},
-    {"nif_decoder_iterate", 4, decoder_iterate},
+    {"nif_decoder_iterate", 5, decoder_iterate},
     {"nif_prepare_checksum_key", 2, prepare_checksum_key}
 };
 
 ERL_NIF_INIT(decoder, funcs, &load, &reload, &upgrade, &unload);
-
-static void add_reference(Decoder *decoder, int pos_to_add, ERL_NIF_TERM val) {
-    struct reference_struct *s;
-
-    HASH_FIND_INT( decoder->refs, &pos_to_add, s );
-    if (s == NULL) {
-        s = malloc(sizeof(struct reference_struct));
-        if (s == NULL)
-            return;
-        s->pos = pos_to_add;
-        HASH_ADD_INT( decoder->refs, pos, s );  /* pos: name of key field */
-    }
-    s->term = enif_make_copy(decoder->ref_env, val);
-    debug_print("added item from pos %d\n", s->pos);
-}
-
-static struct reference_struct *find_reference(Decoder *decoder, int pos) {
-    struct reference_struct *s;
-    HASH_FIND_INT( decoder->refs, &pos, s );  /* s: output pointer */
-    return s;
-}
 
 
 Decoder*
@@ -435,8 +403,6 @@ decoder_new(ErlNifEnv* env)
     }
 
     result->header_parsed = 0;
-    result->refs = NULL;
-    result->ref_env = enif_alloc_env();
     result->version = 0;
     result->decl_done = 0;
     result->value_start = 0;
@@ -516,15 +482,6 @@ decoder_destroy(ErlNifEnv* env, void* obj)
 
     if(decoder->status_stask_data != NULL) {
         enif_free(decoder->status_stask_data);
-    }
-
-    struct reference_struct *r, *tmp;
-    HASH_ITER(hh, decoder->refs, r, tmp) {
-        HASH_DEL(decoder->refs, r);
-        free(r);
-    }
-    if (decoder->ref_env != NULL) {
-        enif_free_env(decoder->ref_env);
     }
 }
 
@@ -660,7 +617,8 @@ decoder_init(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         argv[0],
         enif_make_resource(env, decoder),
         enif_make_list(env, 0),
-        enif_make_list(env, 0)
+        enif_make_list(env, 0),
+        enif_make_new_map(env)
     };
 
     enif_release_resource(decoder);
@@ -756,11 +714,13 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     Decoder* decoder;
     ErlNifBinary input;
 
-    if(   argc != 4 
+    /* curr is the map being filled when a hash is open at a yield */
+    if(   argc != 5
       || !enif_inspect_binary(env, argv[0], &input)
       || !enif_get_resource(env, argv[1], st->resource_decoder, (void**) &decoder)
       || !enif_is_list(env, argv[2])
-      || !enif_is_list(env, argv[3])) {
+      || !(enif_is_list(env, argv[3]) || enif_is_map(env, argv[3]))
+      || !enif_is_map(env, argv[4])) {
 
         return enif_make_badarg(env);
     }
@@ -768,6 +728,12 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     dec_init(decoder, env, argv[0], &input);
     ERL_NIF_TERM objs = argv[2];
     ERL_NIF_TERM curr = argv[3];
+    /* Tracked values by body offset, for REFP. The map travels through
+     * Erlang between calls like objs and curr, so the values stay on the
+     * decoding process heap and a REFP reuses the very term: copying them
+     * into a private env would flatten shared structure, and a small
+     * document of nested REFPs would then expand exponentially. */
+    ERL_NIF_TERM refs = argv[4];
 
     size_t start = decoder->pos;
     debug_print("Starting parsing from pos: %zu\n", start);
@@ -974,12 +940,13 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
              ERL_NIF_TERM new_input = enif_make_binary(env, &uncompressed);
 
-             return enif_make_tuple5 (
+             return enif_make_tuple6 (
                     env,
                     st->atom_partial,
                     argv[1],
                     objs,
                     curr,
+                    refs,
                     new_input
              );
 
@@ -1017,7 +984,7 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
              decoder->body_pos = compressed_body_pos;
 
              ERL_NIF_TERM new_input = enif_make_binary(env, &uncompressed);
-             return enif_make_tuple5(env, st->atom_partial, argv[1], objs, curr, new_input);
+             return enif_make_tuple6(env, st->atom_partial, argv[1], objs, curr, refs, new_input);
 
         } else if (is_zlib_encoded) {
 
@@ -1071,12 +1038,13 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
              ERL_NIF_TERM new_input = enif_make_binary(env, &uncompressed);
 
-             return enif_make_tuple5(
+             return enif_make_tuple6(
                     env,
                     st->atom_partial,
                     argv[1],
                     objs,
                     curr,
+                    refs,
                     new_input
                 );
          }
@@ -1117,12 +1085,13 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
             
             consume_timeslice(env, decoder->pos - start, decoder->bytes_per_iter);
             
-            return enif_make_tuple4(
+            return enif_make_tuple5(
                     env,
                     st->atom_partial,
                     argv[1],
                     objs,
-                    curr
+                    curr,
+                    refs
                 );
         }
 
@@ -1156,7 +1125,12 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
             debug_print("got item\n");
             int pos = ref_stack_pop(decoder);
             debug_print("adding item for pos %d\n", pos);
-            add_reference(decoder, pos, item_to_track);
+            /* a later track of the same offset replaces the earlier one */
+            if (!enif_make_map_put(env, refs, enif_make_int(env, pos), item_to_track, &refs)) {
+                result = dec_error(decoder, "internal_error");
+                goto done;
+            }
+            debug_print("added item from pos %d\n", pos);
             continue;
         }
 
@@ -1197,12 +1171,13 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
             } else {
                 // arrays are converted in Erlang to moduled arrays
-                return enif_make_tuple4 (
+                return enif_make_tuple5 (
                         env,
                         st->atom_convert,
                         argv[1],
                         objs,
-                        curr
+                        curr,
+                        refs
                  );
             }
 
@@ -1541,24 +1516,19 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         }
                         debug_print("REFP, MUST LOOK FOR %d\n", (int)int64_value);
                         
-                        struct reference_struct *ref_s;
-
                         if (int64_value < decoder->value_start) {
                             result = dec_error(decoder, "REFP offset points before the first value");
                             goto done;
                         }
-                        ref_s = find_reference(decoder, (int)int64_value);
-                        if (ref_s == NULL) {
+                        /* A value still being decoded is not in the map yet,
+                         * so a REFP back into its own container (a cycle,
+                         * which Erlang terms cannot express) fails here too */
+                        if (!enif_get_map_value(env, refs, enif_make_int(env, (int)int64_value), &val)) {
                             result = dec_error(decoder, "failed to find ref");
                             goto done;
                         }
                         debug_print("found the reference!\n");
-                        ERL_NIF_TERM term_to_duplicate = ref_s->term;
-                        debug_print("P1\n");
-                        val = enif_make_copy(env, term_to_duplicate);
-                        debug_print("P2\n");
                         curr = enif_make_list_cell(env, val, curr);
-                        debug_print("P3\n");
 
                         break;
 
@@ -1679,6 +1649,19 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                            || (int)int64_value + decoder->body_pos >= copy_tag_pos ) {
                             result = dec_error(decoder, "COPY offset out of range");
                             goto done;
+                        }
+                        /* COPY may only repeat a string: a COPY of anything
+                         * else was never legal, and repeating a container a
+                         * few bytes at a time multiplies the decoded data.
+                         * ALIAS shares this code and may name any value. */
+                        if ( (decoder->buffer[copy_tag_pos] & ~SRL_HDR_TRACK_FLAG) == SRL_HDR_COPY ) {
+                            unsigned char target = decoder->buffer[(int)int64_value + decoder->body_pos]
+                                                 & ~SRL_HDR_TRACK_FLAG;
+                            if (  target != SRL_HDR_BINARY && target != SRL_HDR_STR_UTF8
+                               && (target < SRL_HDR_SHORT_BINARY_LOW || target > SRL_HDR_SHORT_BINARY_HIGH) ) {
+                                result = dec_error(decoder, "COPY target is not a string");
+                                goto done;
+                            }
                         }
                         if (decoder->jump_depth > 0) {
                             result = dec_error(decoder, "COPY inside a COPY is not allowed");

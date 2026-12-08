@@ -6,8 +6,18 @@
 err(Hex) -> {error, {_, Msg}} = (catch sereal:decode(binary:decode_hex(Hex))), Msg.
 
 copy_test_() ->
-    [%% [x, COPY 1] where offset 1 is the array holding the COPY itself
-     ?_assertEqual('COPY inside a COPY is not allowed', err(<<"3df3726c03004261782f01">>)),
+    [%% COPY may only repeat a string: [x, COPY 1] names the array holding it
+     ?_assertEqual('COPY target is not a string', err(<<"3df3726c03004261782f01">>)),
+     %% [7, COPY 2] names the integer
+     ?_assertEqual('COPY target is not a string', err(<<"3df3726c030042072f02">>)),
+     %% [[7], COPY 2] names an inner array
+     ?_assertEqual('COPY target is not a string', err(<<"3df3726c030042410" "72f02">>)),
+     %% ["ab", COPY 2] is fine
+     ?_assertEqual({ok, [[<<"ab">>, <<"ab">>]]},
+                   sereal:decode(binary:decode_hex(<<"3df3726c0300426261622f02">>), [{arrayref_to_list}])),
+     %% ALIAS shares COPY's code, so the rule against nesting is still
+     %% checked: ["ab", [COPY 2], ALIAS 5] aliases the array holding a COPY
+     ?_assertEqual('COPY inside a COPY is not allowed', err(<<"3df3726c03004362616241" "2f022e05">>)),
      %% COPY pointing at itself
      ?_assertEqual('COPY offset out of range', err(<<"3df3726c03002f01">>)),
      %% COPY offset 0 points into the header, before the first value

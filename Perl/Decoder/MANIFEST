@@ -178,6 +178,7 @@ t/954_regr_zstd_ctx_reuse.t
 t/955_regr_array_leaf_fastpath.t
 t/956_regr_lazy_ptable.t
 t/957_regr_hash_fastpath.t
+t/958_regr_copy_string_cow.t
 t/data/corpus
 t/data/packet_corpus/corpus.pack
 t/lib/Sereal/BulkTest.pm
