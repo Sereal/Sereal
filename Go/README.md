@@ -70,6 +70,11 @@ arrays and hashes must already be encoded as references.
 Protocol versions 6 and 7 encode negative integers below -16 as `NEG_VARINT`
 and Perl v-strings (`sereal.PerlVString`) as `EXTEND VSTRING`.
 
+Perl regular expressions decode as `*sereal.PerlRegexp` in an interface.
+The `Pattern` and `Modifiers` fields hold the original bytes. Go leaves
+matching to the caller, so any translation for use with `regexp` happens
+in the application.
+
 `UNDEF_DEADLY` is the diagnostic extension `EXTEND 255` (bytes `3e ff`).
 It is intended primarily for testing decoder behavior, not normal data.
 `Decoder.UndefDeadlyPolicy` accepts `"undef"` (default, also `""`), `"warn"`

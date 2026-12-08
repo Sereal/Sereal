@@ -787,10 +787,13 @@ and more than two C<a> characters are invalid.
 
 In Perl, C<m>, C<s>, C<i> and C<x> are available by 5.000; C<p> first shipped
 in 5.10; C<d>, C<l>, C<u>, C<a> and C<aa> in 5.14; C<n> in 5.22; and C<xx>
-in 5.26. A decoder unable to implement a modifier must reject it rather than
-silently change the pattern's meaning. These modifiers do not require a new
-Sereal protocol version. Regexp syntax, Unicode tables and locale behavior
-can still differ between implementations and versions.
+in 5.26. These modifiers do not require a new Sereal protocol version.
+
+Decoders can preserve the pattern and modifiers as data or compile them with
+the host language's regexp engine. A decoder that compiles a regexp should
+report an error when it detects a construct or modifier that it cannot safely
+translate. Document differences in syntax, Unicode and locale behavior where
+the host engine provides an approximation.
 
 =head3 Hash Keys
 
@@ -1162,7 +1165,13 @@ characters as C<STR_UTF8>.
 
 =item Objective-C (C<objC/>)
 
-Writes protocol version 2.
+Reads wire versions 1 through 7 with raw, Snappy and zlib bodies, and Zstd
+when built with libzstd. Reads header metadata from v2 onward and verifies
+all three keyed checksum types in v6 and v7. Writes protocol version 2 with
+raw or Snappy bodies. For Perl frozen objects, C<SrlObject> preserves the
+class name, arguments and frozen flag so Perl can call C<THAW> on the
+re-encoded object. The decoder represents a regexp as a C</pattern/modifiers>
+string inside its object wrapper when a class was supplied.
 
 =back
 

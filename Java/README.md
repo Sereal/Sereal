@@ -82,6 +82,12 @@ Java does not call `THAW`. `TokenDecoder` exposes the class name on
 `OBJECT_START` followed by the argument array and `OBJECT_END`. Jackson
 exposes the argument array, as it does for an ordinary array-backed object.
 
+`Decoder` and Jackson compile regular expressions using Java's `Pattern`
+rules. They map Perl's `i`, `m`, `s` and `x` to Java flags, treat `xx`
+as `x`, and ignore `p`. Other modifiers and syntax the Java engine
+cannot compile cause an error. For applications that need the pattern
+and modifiers as data, `TokenDecoder` exposes both as slices of its buffer.
+
 The diagnostic `UNDEF_DEADLY` extension uses ID 255 (bytes `3e ff`). It is
 intended primarily for testing decoder behavior, not normal data. Both
 decoders treat it as an ordinary undef by default. Set
