@@ -2484,16 +2484,25 @@ srl_read_hash(pTHX_ srl_decoder_t *dec, SV* into, U8 tag) {
             }
 #if !defined(OLDHASH) && defined(HV_FETCH_EMPTY_HE)
             {
-                HE * const he = (HE *)hv_common((HV *)into, NULL, (char *)from, key_len, flags,
-                                                HV_FETCH_LVALUE|HV_FETCH_EMPTY_HE, NULL, 0);
-                if (expect_false(!he)) {
-                    SRL_RDR_ERROR_PANIC(dec->pbuf, "failed to hv_store");
-                }
-                if (expect_false(HeVAL(he) != NULL)) {
+                HE *he;
+                /* Read a leaf value before its key goes in: the reader can
+                 * croak, and the hash may belong to the caller (decode's
+                 * output argument), so it must never hold a half-made
+                 * entry. A failed leaf simply leaves its key out. */
+                SV *leaf = NULL;
+                const int have_leaf = expect_true(!at_max_depth)
+                                   && srl_try_read_leaf_sv(aTHX_ dec, &leaf);
+                he = (HE *)hv_common((HV *)into, NULL, (char *)from, key_len, flags,
+                                     HV_FETCH_LVALUE|HV_FETCH_EMPTY_HE, NULL, 0);
+                if (expect_false(!he || HeVAL(he) != NULL)) {
+                    if (have_leaf)
+                        SvREFCNT_dec(leaf);
+                    if (!he)
+                        SRL_RDR_ERROR_PANIC(dec->pbuf, "failed to hv_store");
                     srl_croak_duplicate_key(aTHX_ dec, from, key_len_uv);
                 }
-                HeVAL(he) = &PL_sv_undef;
-                if (expect_true(!at_max_depth) && srl_try_read_leaf_sv(aTHX_ dec, &HeVAL(he))) {
+                if (have_leaf) {
+                    HeVAL(he) = leaf;
                     continue;
                 }
                 HeVAL(he) = FRESH_SV();
