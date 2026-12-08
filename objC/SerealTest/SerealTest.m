@@ -623,6 +623,19 @@ static NSData *hex(const char *string)
     STAssertTrue([[dict2 objectForKey:@"c"] isEqual:@"kakka"], @"'c' is not what expected in the second dictionary");
 }
 
+- (void)testFacadeOptionsReadBack
+{
+    // binaryStrings had a setter but no getter, so it, and perlCompatible
+    // which reads it, always read back as NO
+    Sereal *sereal = [[Sereal alloc] init];
+    sereal.perlCompatible = YES;
+    STAssertTrue(sereal.binaryStrings, @"binaryStrings does not read back");
+    STAssertTrue(sereal.perlCompatible, @"perlCompatible does not read back");
+    STAssertTrue(sereal.decoder.binaryStrings && sereal.encoder.binaryStrings, @"binaryStrings not passed on");
+    sereal.binaryStrings = NO;
+    STAssertFalse(sereal.perlCompatible, @"perlCompatible ignores binaryStrings");
+}
+
 - (void)testRoundTrip
 {
     NSDate *date = [NSDate date];
