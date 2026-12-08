@@ -23,4 +23,7 @@
 
 // nesting depth past which decoding fails (default 1000, which fits a 512KB thread stack)
 @property (nonatomic, assign) NSUInteger maxRecursionDepth;
+
+// largest body a compressed document may expand to, in bytes; 0 means no limit (default 256MB)
+@property (nonatomic, assign) NSUInteger maxUncompressedSize;
 @end

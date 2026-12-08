@@ -361,6 +361,19 @@ static NSData *declared(unsigned char format, const char *body, size_t length)
     ASSERT_REJECTS("=srl\x02\x00\x42\x28\x62" "ab" "\x2f\x02", @"a COPY of a reference");
 }
 
+- (void)testUncompressedSizeLimit
+{
+    NSData *data = fixture(@"snappy_v7");
+    SrlDecoder *decoder = [[SrlDecoder alloc] init];
+    NSError *err = nil;
+    STAssertTrue(decoder.maxUncompressedSize == 256 * 1024 * 1024, @"the default limit should be 256MB");
+    decoder.maxUncompressedSize = 64;
+    STAssertNil([decoder decode:data error:&err], @"a body over the limit should be refused");
+    STAssertNotNil(err, @"no error reported for a body over the limit");
+    decoder.maxUncompressedSize = 0;
+    STAssertNotNil([decoder decode:data error:&err], @"no limit should decode the body: %@", err);
+}
+
 - (void)setUp
 {
     [super setUp];

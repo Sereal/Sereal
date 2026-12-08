@@ -39,6 +39,9 @@ static srl_decoder decoders[128];
 // levels overflow the 512KB stack of a secondary thread, which kills the process uncatchably
 #define SRL_DEFAULT_MAX_RECURSION_DEPTH 1000
 
+// the largest body a compressed document may expand to unless the caller allows more, as in the other ports
+#define SRL_DEFAULT_MAX_UNCOMPRESSED_SIZE (256 * 1024 * 1024)
+
 #define ADVANCE_OFFSET(__dec, __size) {\
     *__dec->ofx += __size;\
     if (*__dec->ofx >= __dec->len) {\
@@ -616,7 +619,25 @@ static NSError *decode_error(NSString *errorMessage)
 typedef struct {
     BOOL b2s;
     NSUInteger maxdepth;
+    NSUInteger maxusize;
 } srl_options_t;
+
+// allocates the buffer a compressed body of ulen bytes expands into, after header_len zeroed bytes
+// that keep version 1 offsets, which count from the start of the document, pointing the right way
+static char *alloc_body(const srl_options_t *opt, ssize_t header_len, unsigned long long ulen,
+                        const char *compression, char **uncompressed)
+{
+    if (opt->maxusize && ulen > opt->maxusize)
+        DOCUMENT_ERROR(@"The %s body would expand to %llu bytes, more than the allowed maximum of %lu",
+                       compression, ulen, (unsigned long)opt->maxusize);
+    if (ulen > (unsigned long long)SSIZE_MAX - header_len)
+        DOCUMENT_ERROR(@"The %s body is impossibly large", compression);
+    char *body = *uncompressed = malloc(header_len + ulen);
+    if (!body)
+        DOCUMENT_ERROR(@"Can't allocate %llu bytes to decompress the %s body", ulen, compression);
+    memset(body, 0, header_len);
+    return body;
+}
 
 #define SRL_DECL_LONG_DOUBLE    1
 #define SRL_LD_BINARY64         1
@@ -720,12 +741,15 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
 
 @synthesize error;
 @synthesize maxRecursionDepth;
+@synthesize maxUncompressedSize;
 
 - (id)init
 {
     self = [super init];
-    if (self)
+    if (self) {
         maxRecursionDepth = SRL_DEFAULT_MAX_RECURSION_DEPTH;
+        maxUncompressedSize = SRL_DEFAULT_MAX_UNCOMPRESSED_SIZE;
+    }
     return self;
 }
 
@@ -772,7 +796,8 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
 // throws on malformed input; a decompressed body is left in *uncompressed for the caller to free
 - (id)decodeDocument:(NSData *)someData header:(id *)header buffer:(char **)uncompressed
 {
-    srl_options_t opt = { .b2s = self.binaryStrings, .maxdepth = self.maxRecursionDepth };
+    srl_options_t opt = { .b2s = self.binaryStrings, .maxdepth = self.maxRecursionDepth,
+                          .maxusize = self.maxUncompressedSize };
     char *bytes = (char *)[someData bytes];
     ssize_t total = someData.length;
     ssize_t index = 0;
@@ -833,15 +858,13 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
         int hlen = csnappy_get_uncompressed_length(bytes + index, (uint32_t)blen, &ulen);
         if (hlen < 0)
             DOCUMENT_ERROR(@"Malformed csnappy header");
-        body = *uncompressed = malloc(headerLength + ulen);
-        if (!body)
-            DOCUMENT_ERROR(@"Can't allocate %u bytes for the uncompressed buffer", ulen);
-        memset(body, 0, headerLength);
+        body = alloc_body(&opt, headerLength, ulen, "Snappy", uncompressed);
 
         uint32_t olen = ulen;
         int ret = csnappy_decompress_noheader(bytes + index + hlen, (uint32_t)blen - hlen, body + headerLength, &olen);
         if (ret != CSNAPPY_E_OK || olen != ulen)
             DOCUMENT_ERROR(@"csnappy_decompress returned %d after %u of %u bytes", ret, olen, ulen);
+        index += blen - 1;
         bodyEnd = headerLength + ulen;
     }
 
