@@ -264,6 +264,38 @@ is_deeply( warnings {
 },
 [], 'no warnings from any of the release-before-scope-exit forms' );
 
+# A THAW callback that drops the only other owner of a caller-supplied output
+# scalar. The decode's own hold on that scalar is released when the op leaves
+# its scope, so the op must take its reference to the return value first.
+# Packets from Sereal::Encoder with freeze_callbacks, protocol 5: [Thing] in
+# the body, and the same in the header with a body of "body".
+{
+    package Thing;
+    sub THAW { %main::scope_owner = (); bless {}, $_[0] }
+}
+our %scope_owner;
+my $frozen_body = pack "H*", "3df3726c05004132655468696e67282b016178";
+my $frozen_hdr  = pack "H*", "3df3726c050e014132655468696e67282b01617864626f6479";
+for (1 .. 50) {
+    %scope_owner = ( out => undef );
+    my $r = sereal_decode_with_object( Sereal::Decoder->new, $frozen_body,
+        $scope_owner{out} );
+    die "body output lost" unless ref $r eq 'ARRAY' && ref $r->[0] eq 'Thing';
+
+    %scope_owner = ( out => undef );
+    $r = sereal_decode_only_header_with_object( Sereal::Decoder->new,
+        $frozen_hdr, $scope_owner{out} );
+    die "header output lost" unless ref $r eq 'ARRAY' && ref $r->[0] eq 'Thing';
+
+    %scope_owner = ( h => undef, b => undef );
+    $r = sereal_decode_with_header_with_object( Sereal::Decoder->new,
+        $frozen_hdr, @scope_owner{qw(h b)} );
+    die "pair output lost"
+        unless ref $r->[0] eq 'ARRAY' && ref $r->[0][0] eq 'Thing'
+        && $r->[1] eq 'body';
+}
+pass('outputs survive a THAW callback dropping their owner');
+
 # A decode of empty input has an empty buffer while it runs. Cleanup used to
 # key on that and skip, so the decoder stayed marked in use for good and every
 # later decode ran on a copy.
