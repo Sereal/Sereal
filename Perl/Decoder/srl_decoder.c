@@ -3451,10 +3451,11 @@ srl_read_copy(pTHX_ srl_decoder_t *dec, SV* into)
         SV *shared = (SV *)PTABLE_fetch(dec->copy_strings, (void *)target_start);
         if (shared) {
             sv_setsv_flags(into, shared, SRL_SV_COW_FLAGS);
-#ifdef PERL_COPY_ON_WRITE
+#if defined(PERL_COPY_ON_WRITE) || defined(PERL_NEW_COPY_ON_WRITE)
             /* A buffer counts its sharers in one byte, so after about 254
              * of them sv_setsv() makes a full copy. Share that new buffer
-             * from now on, rather than copying every later COPY in full. */
+             * from now on, rather than copying every later COPY in full.
+             * Perls 5.20 and 5.22 spell the macro PERL_NEW_COPY_ON_WRITE. */
             if (SvPOK(into) && SvPVX_const(into) != SvPVX_const(shared))
                 sv_setsv_flags(shared, into, SRL_SV_COW_FLAGS);
 #endif
