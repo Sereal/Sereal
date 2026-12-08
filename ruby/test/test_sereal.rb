@@ -172,6 +172,16 @@ class TestSereal < Test::Unit::TestCase
     assert_operator(Time.now - started, :<, 5)
   end
 
+  def test_copy_limit_counts_only_the_current_document
+    # A large first document must not raise the limit for the next one.
+    big = Sereal.encode('x' * 1_000_000, protocol: 7)
+    docs = []
+    assert_raise_message(/COPY expands to more than 1048576 values/) do
+      Sereal.decode(big + nested_container_copy(22)) { |doc| docs << doc }
+    end
+    assert_equal(1, docs.size)
+  end
+
   def test_copy_and_ref_survive_gc_stress
     name = 'bazinga' * 10
     packet = Sereal.encode([name, name.dup, name], Sereal::COPY | Sereal::REF)

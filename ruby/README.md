@@ -190,8 +190,9 @@ directly to SHORT_BINARY, BINARY or STR_UTF8. This rule applies to every
 wire version. By default the decoder also accepts COPY of arrays and
 hashes for compatibility with older Ruby writers. Such a COPY can name a
 container that itself holds COPYs, so the decoder stops with an error
-once these COPYs have produced more than a million values, or 16 per
-byte of a larger document.
+once these COPYs have produced more than a million values, or 16 for
+each byte of the document read before the first of them, whichever is
+larger.
 
 DEBUG
 :   enable debug output

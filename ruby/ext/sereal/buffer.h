@@ -69,6 +69,7 @@ static inline sereal_t * s_create(void) {
     s->copy = Qnil;
     s->copy_depth = 0;
     s->copy_values = 0;
+    s->copy_limit = 0;
 
     return s;
 }

@@ -449,6 +449,15 @@ static VALUE s_read_copy(sereal_t *s, u8 tag) {
                      || target == SRL_HDR_ARRAY || target == SRL_HDR_HASH;
         if (s->paranoid || !container)
             s_raise(s,rb_eTypeError,"invalid COPY target tag %u",target);
+        /* The bytes read before an outermost container COPY all belong to
+         * this document, unlike s->size when several are concatenated. */
+        if (!s->copy_depth) {
+            u64 limit = (u64) stored_pos * COPY_VALUES_RATIO;
+            if (limit < COPY_VALUES_MIN)
+                limit = COPY_VALUES_MIN;
+            if (limit > s->copy_limit)
+                s->copy_limit = limit;
+        }
         s->copy_depth++;
         object = sereal_to_rb_object(s);
         s->copy_depth--;
@@ -520,13 +529,8 @@ VALUE sereal_to_rb_object(sereal_t *s) {
         pos = s->pos;
         s->track_pos = tracked ? pos : 0;
 
-        if (unlikely(s->copy_depth)) {
-            u64 limit = (u64) s->size * COPY_VALUES_RATIO;
-            if (limit < COPY_VALUES_MIN)
-                limit = COPY_VALUES_MIN;
-            if (++s->copy_values > limit)
-                s_raise(s,rb_eArgError,"COPY expands to more than %" PRIu64 " values",limit);
-        }
+        if (unlikely(s->copy_depth) && ++s->copy_values > s->copy_limit)
+            s_raise(s,rb_eArgError,"COPY expands to more than %" PRIu64 " values",s->copy_limit);
 
         VALUE decoded = (*READERS[t])(s,t);
 
@@ -724,6 +728,7 @@ again:
         rb_hash_clear(s->copy);
     s->copy_depth = 0;
     s->copy_values = 0;
+    s->copy_limit = 0;
 
     if (stream) {
         s->flags |= __STREAM;

@@ -78,6 +78,7 @@ struct _sereal {
     u8 paranoid;
     u32 copy_depth;  /* container COPYs being expanded */
     u64 copy_values; /* values they have produced */
+    u64 copy_limit;  /* most values they may produce */
     u8 version;     /* protocol version being read or written */
     u32 body_start; /* first offset after the v7 declaration prefix */
     int64_t offset_base;
