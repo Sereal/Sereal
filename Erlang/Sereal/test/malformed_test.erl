@@ -10,6 +10,8 @@ copy_test_() ->
      ?_assertEqual('COPY inside a COPY is not allowed', err(<<"3df3726c03004261782f01">>)),
      %% COPY pointing at itself
      ?_assertEqual('COPY offset out of range', err(<<"3df3726c03002f01">>)),
+     %% COPY offset 0 points into the header, before the first value
+     ?_assertEqual('COPY offset out of range', err(<<"3df3726c03002f00">>)),
      %% found by fuzzing: a mutated Perl v2 Snappy document that used to spin
      ?_assertMatch(_, err(<<"3D73726C2200DB01EC02405865616761696E28AB28666974656D20310907E4320907003309070034090700350907003609070037090700380907043967093F00300D0800310D0800320D0800330D0800340D0800350D0800360D0800370D0800380D080D5000320D5000320D5000320D5000320D5000320D5000320D5000320D5000320D5000320D5000320D5000330D5000330D5000330D5000330D5000330D5000330D5000330D5000330D5000330D5000330D50B0343061732702CEBB6166220000003F636E65672185016175256174016362696721FFC7AFA025646C6973742909">>))].
 
@@ -24,3 +26,12 @@ truncation_test_() ->
      ?_assertEqual('Invalid zlib lengths in Sereal header', err(<<"3df3726c330080808080100500">>)),
      ?_assertEqual('Invalid Snappy header in Snappy-compressed Sereal packet',
                    err(<<"3df3726c230005ffffffff0f00">>))].
+
+%% A Snappy-compressed v1 document whose COPY offset points into its
+%% header: v1 offsets count from the document start, so this one landed
+%% before the decompressed buffer and could crash the VM, whatever the
+%% header suffix length or bytes_per_iter (found by Fable)
+v1_copy_into_header_test_() ->
+    [?_assertMatch({error, {_, 'COPY offset out of range'}},
+                   catch sereal:decode(<<"=srl", 16#21, N, (binary:copy(<<"a">>, N))/binary, 4, 2, 4, 16#2f, 0>>, Opts))
+     || N <- [0, 8, 64, 120], Opts <- [[], [{bytes_per_iter, 0}], [{bytes_per_iter, 1}]]].

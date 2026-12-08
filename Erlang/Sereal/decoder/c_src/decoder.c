@@ -103,7 +103,7 @@ typedef struct {
      * stay valid between NIF calls and belong to this decoder only */
     struct reference_struct *refs;
     ErlNifEnv*   ref_env;
-    int          decl_done;    /* v7 declaration prefix has been read */
+    int          decl_done;    /* v7 declarations read and value_start set */
     int          value_start;  /* body offset of the first value; offsets may not point before it */
     int          jump_depth;   /* COPY/OBJECTV jumps not yet returned from */
 
@@ -1097,6 +1097,13 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         const char *msg = read_declarations(decoder);
         if (msg != NULL)
             return dec_error(decoder, msg);
+    } else if ( !decoder->decl_done ) {
+        /* Before v7 the first value starts the body. COPY, ALIAS and
+         * OBJECTV offsets may not point before it: in a compressed v1
+         * document an offset into the header would land before the
+         * decompressed buffer. */
+        decoder->decl_done = 1;
+        decoder->value_start = decoder->pos - decoder->body_pos;
     }
 
     while(1) {
