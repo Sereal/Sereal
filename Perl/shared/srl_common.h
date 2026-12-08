@@ -202,8 +202,12 @@ srl_handle_unknown_option_keys(pTHX_ AV *keys, SV *policy_value,
  * stack position. The bottom of the stack comes from VirtualQuery, which
  * is a system call, so it is cached and looked up again only when the
  * call runs on a different stack. */
+/* The worst case measured with MSVC 19.44 was 944 bytes per level, for the
+ * encoder on hashes with sort_keys in an unoptimized (-Od) threaded build;
+ * optimized builds used 544 or less. 1280 leaves about 35% over the worst
+ * case, and also covers compilers that were not measured. */
 #ifndef SRL_STACK_BYTES_PER_LEVEL
-#   define SRL_STACK_BYTES_PER_LEVEL 1024
+#   define SRL_STACK_BYTES_PER_LEVEL 1280
 #endif
 #ifndef SRL_STACK_RESERVE
 #   define SRL_STACK_RESERVE (128 * 1024)
