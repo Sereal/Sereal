@@ -19,6 +19,44 @@ import org.junit.Assert;
 import org.junit.Test;
 
 public class DecoderTest {
+  // Perl Sereal::Encoder with freeze_callbacks, encoding two Point instances.
+  private static final String FROZEN_POINTS = "42 32 65 506f696e74 28 2b02 0102 33 03 28 2b01 03";
+
+  @Test
+  public void frozenObjects() throws SerealException {
+    for (String header : Arrays.asList("3d73726c0200", "3df3726c0700")) {
+      byte[] packet = TestUtils.hex(header + FROZEN_POINTS);
+      Decoder decoder = new Decoder();
+      decoder.setData(packet);
+      List<?> points = (List<?>) decoder.decode();
+      PerlObject first = (PerlObject) points.get(0);
+      PerlObject second = (PerlObject) points.get(1);
+      assertEquals("Point", first.getName());
+      assertEquals(Arrays.asList(1L, 2L), first.getData());
+      assertEquals("Point", second.getName());
+      assertEquals(Arrays.asList(3L), second.getData());
+
+      TokenDecoder tokens = new TokenDecoder();
+      tokens.setData(packet);
+      tokens.prepareDecodeBody();
+      assertEquals(Arrays.asList("REFN", "ARRAY_START:2",
+          "OBJECT_START:false:Point", "REFN", "ARRAY_START:2", "LONG:1", "LONG:2", "ARRAY_END", "OBJECT_END",
+          "OBJECT_START:false:Point", "REFN", "ARRAY_START:1", "LONG:3", "ARRAY_END", "OBJECT_END",
+          "ARRAY_END", "END"), V6TokenDecoderTest.tokens(tokens));
+    }
+  }
+
+  @Test
+  public void frozenObjectsHonorObjectOptions() throws SerealException {
+    byte[] packet = TestUtils.hex("3df3726c0700" + FROZEN_POINTS);
+    Decoder stripped = new Decoder(new DecoderOptions().stripObjects(true));
+    stripped.setData(packet);
+    assertEquals(Arrays.asList(Arrays.asList(1L, 2L), Arrays.asList(3L)), stripped.decode());
+    Decoder refusing = new Decoder(new DecoderOptions().refuseObjects(true));
+    refusing.setData(packet);
+    Assert.assertThrows(SerealException.class, refusing::decode);
+  }
+
   @Test
   public void weakObjectRefWithPerlRefs() throws SerealException {
     Decoder decoder = new Decoder(new DecoderOptions().perlReferences(true));

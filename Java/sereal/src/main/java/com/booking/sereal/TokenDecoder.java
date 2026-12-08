@@ -744,13 +744,19 @@ public class TokenDecoder {
           backreferenceOffset = readBackreference(position - 1);
           return (currentToken = SerealToken.REFP);
         case SerealHeader.SRL_HDR_OBJECT:
-          currentContext = new Context(currentContext, CONTEXT_OBJECT, 1);
-          readString();
-          return (currentToken = SerealToken.OBJECT_START);
         case SerealHeader.SRL_HDR_OBJECTV:
+        case SerealHeader.SRL_HDR_OBJECT_FREEZE:
+        case SerealHeader.SRL_HDR_OBJECTV_FREEZE:
+          if (tag == SerealHeader.SRL_HDR_OBJECT || tag == SerealHeader.SRL_HDR_OBJECT_FREEZE) {
+            readString();
+          } else {
+            // The earlier class name can itself be a COPY.
+            readStringCopy(position - 1, true);
+          }
+          if (tag == SerealHeader.SRL_HDR_OBJECT_FREEZE || tag == SerealHeader.SRL_HDR_OBJECTV_FREEZE) {
+            Decoder.checkFrozenArguments(protocolVersion, data, position, end);
+          }
           currentContext = new Context(currentContext, CONTEXT_OBJECT, 1);
-          // the class name offset may point at an OBJECT's class name, itself possibly a COPY
-          readStringCopy(position - 1, true);
           return (currentToken = SerealToken.OBJECT_START);
         case SerealHeader.SRL_HDR_COPY:
           backreferenceOffset = readCopyTarget(position - 1);
