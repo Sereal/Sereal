@@ -55,6 +55,8 @@ The encoder accepts strings, `Uint8Array` (including Node buffers),
 booleans, numbers and `null`. It uses `WeakMap` to preserve shared arrays,
 plain objects and cycles. Use `BigInt` for integers outside the safe
 `Number` range. Decoding those integers requires runtime `BigInt` support.
+The encoder writes repeated hash keys as COPY tags when the reference is
+shorter than writing the key again.
 
 The decoder maps UTF-8 strings to JavaScript text. Binary strings decode
 to Latin-1 text by default. To preserve the distinction through a read

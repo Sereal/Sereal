@@ -38,81 +38,205 @@ namespace Sereal {
             var versionAndType = this.protocolVersion | (type << 4);
             if (this.checksumKey != null)
                 versionAndType |= 0x80;
-            var packet = [0x3d, this.protocolVersion < 3 ? 0x73 : 0xf3, 0x72, 0x6c,
-                          versionAndType];
+            var packet = new WriteBuffer();
+            packet.writeByte(0x3d);
+            packet.writeByte(this.protocolVersion < 3 ? 0x73 : 0xf3);
+            packet.writeByte(0x72);
+            packet.writeByte(0x6c);
+            packet.writeByte(versionAndType);
             if (arguments.length > 1) {
                 if (this.protocolVersion < 2)
                     throw new SerealException("header metadata requires protocol version 2 or later");
-                var header = new BodyWriter(this.protocolVersion, 1);
-                header.write(metadata, 0);
-                writeVarint(packet, header.data.length + 1);
-                packet.push(1);
-                packet = packet.concat(header.data);
+                var header = new WriteBuffer();
+                new BodyWriter(this.protocolVersion, 1, header).write(metadata, 0);
+                packet.writeVarint(header.length + 1);
+                packet.writeByte(1);
+                packet.writeBytes(header.bytes());
             } else {
-                packet.push(0);
+                packet.writeByte(0);
             }
             var headerLength = packet.length;
-            var body = new BodyWriter(this.protocolVersion, this.protocolVersion === 1 ? headerLength : 1);
-            body.write(value, 0);
-            var bytes: Uint8Array = new Uint8Array(body.data);
+            var firstOffset = this.protocolVersion === 1 ? headerLength : 1;
+            if (type === 0 && this.checksumKey == null) {
+                new BodyWriter(this.protocolVersion, firstOffset, packet).write(value, 0);
+                return packet.finish();
+            }
+
+            var body = new WriteBuffer();
+            new BodyWriter(this.protocolVersion, firstOffset, body).write(value, 0);
+            var bytes: Uint8Array = body.bytes();
+            var framing = new WriteBuffer(16);
             if (type === 3) {
                 var inflatedLength = bytes.length;
                 bytes = Compression.deflate(bytes);
-                writeVarint(packet, inflatedLength);
-                writeVarint(packet, bytes.length);
+                framing.writeVarint(inflatedLength);
+                framing.writeVarint(bytes.length);
             } else if (type === 2 || type === 4) {
                 bytes = type === 2 ? Snappy.compress(bytes) : Compression.zstdCompress(bytes);
-                writeVarint(packet, bytes.length);
+                framing.writeVarint(bytes.length);
             }
             if (this.checksumKey != null) {
-                var framing = packet.splice(headerLength);
-                packet.push(this.checksumType, Checksum.tagLength(this.checksumType));
-                var size = [];
-                writeVarint(size, framing.length + bytes.length);
-                var tag = Checksum.digest(this.checksumKey, this.checksumType, new Uint8Array(packet),
-                                          new Uint8Array(size), new Uint8Array(framing), bytes);
-                packet = packet.concat(Array.prototype.slice.call(tag), size, framing);
+                packet.writeByte(this.checksumType);
+                packet.writeByte(Checksum.tagLength(this.checksumType));
+                var size = new WriteBuffer(16);
+                size.writeVarint(framing.length + bytes.length);
+                var sizeBytes = size.bytes();
+                var tag = Checksum.digest(this.checksumKey, this.checksumType, packet.bytes(),
+                                          sizeBytes, framing.bytes(), bytes);
+                packet.writeBytes(tag);
+                packet.writeBytes(sizeBytes);
             }
-            var result = new Uint8Array(packet.length + bytes.length);
-            result.set(packet);
-            result.set(bytes, packet.length);
+            var result = new Uint8Array(packet.length + framing.length + bytes.length);
+            result.set(packet.bytes());
+            result.set(framing.bytes(), packet.length);
+            result.set(bytes, packet.length + framing.length);
             return result;
         }
     }
 
-    function writeVarint(output: number[], value: number) {
-        while (value >= 128) {
-            output.push((value % 128) + 128);
-            value = Math.floor(value / 128);
+    const textEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+    const nonAscii = /[^\x00-\x7f]/;
+    const minimumInt64 = -(1n << 63n);
+    const uint64Limit = 1n << 64n;
+
+    function utf8Length(value: string): number {
+        if (!nonAscii.test(value))
+            return value.length;
+        var length = value.length;
+        for (var i = 0; i < value.length; i++) {
+            var code = value.charCodeAt(i);
+            if (code < 0x80)
+                continue;
+            if (code < 0x800) {
+                length++;
+            } else if (code < 0xd800 || code > 0xdfff) {
+                length += 2;
+            } else {
+                // TextEncoder replaces lone surrogates. Preserve the encoder's URIError instead.
+                var low = value.charCodeAt(i + 1);
+                if (code >= 0xdc00 || !(low >= 0xdc00 && low <= 0xdfff))
+                    throw new URIError("URI malformed");
+                i++;
+                length += 2;
+            }
         }
-        output.push(value);
+        return length;
+    }
+
+    function varintLength(value: number): number {
+        var length = 1;
+        while (value >= 128) {
+            value = Math.floor(value / 128);
+            length++;
+        }
+        return length;
+    }
+
+    class WriteBuffer {
+        length = 0;
+        private storage: Uint8Array<ArrayBuffer>;
+        private doubles: DataView;
+
+        constructor(capacity = 128) {
+            this.storage = new Uint8Array(capacity);
+        }
+
+        private reserve(count: number) {
+            var required = this.length + count;
+            if (required <= this.storage.length)
+                return;
+            var next = new Uint8Array(Math.max(required, this.storage.length * 2));
+            next.set(this.storage.subarray(0, this.length));
+            this.storage = next;
+            this.doubles = null;
+        }
+
+        writeByte(value: number) {
+            this.reserve(1);
+            this.storage[this.length++] = value;
+        }
+
+        writeVarint(value: number) {
+            this.reserve(8);
+            var position = this.length;
+            while (value >= 128) {
+                this.storage[position++] = (value & 127) | 128;
+                value = Math.floor(value / 128);
+            }
+            this.storage[position++] = value;
+            this.length = position;
+        }
+
+        writeBigVarint(value: bigint) {
+            this.reserve(10);
+            var position = this.length;
+            while (value >= 128n) {
+                this.storage[position++] = Number(value & 127n) | 128;
+                value >>= 7n;
+            }
+            this.storage[position++] = Number(value);
+            this.length = position;
+        }
+
+        writeDouble(value: number) {
+            this.reserve(8);
+            if (this.doubles == null)
+                this.doubles = new DataView(this.storage.buffer);
+            this.doubles.setFloat64(this.length, value, true);
+            this.length += 8;
+        }
+
+        writeBytes(bytes: ArrayLike<number>) {
+            this.reserve(bytes.length);
+            this.storage.set(bytes, this.length);
+            this.length += bytes.length;
+        }
+
+        writeUTF8(value: string, length: number) {
+            this.reserve(length);
+            textEncoder.encodeInto(value, this.storage.subarray(this.length, this.length + length));
+            this.length += length;
+        }
+
+        trackTag(position: number) {
+            this.storage[position] |= Consts.TRACK_FLAG;
+        }
+
+        bytes(): Uint8Array {
+            return this.storage.subarray(0, this.length);
+        }
+
+        finish(): Uint8Array {
+            return this.length === this.storage.length ? this.storage : this.storage.slice(0, this.length);
+        }
     }
 
     class BodyWriter {
-        data: number[] = [];
         private tracked = new WeakMap();
+        private keyOffsets: Map<string, number>;
+        private offsetAdjustment: number;
 
-        constructor(private version: number, private firstOffset: number) { }
+        constructor(private version: number, firstOffset: number, private data: WriteBuffer) {
+            // Offsets are relative to the body even when the buffer already holds the header.
+            this.offsetAdjustment = firstOffset - data.length;
+        }
 
         write(value: any, depth: number) {
             if (depth >= 300)
                 throw new SerealException("nesting exceeds the encoder limit");
             if (value == null) {
-                this.data.push(Tags.UNDEF);
+                this.data.writeByte(Tags.UNDEF);
             } else if (typeof value === "boolean") {
-                this.data.push(this.version >= 5 ? (value ? Tags.YES : Tags.NO) : (value ? Tags.TRUE : Tags.FALSE));
+                this.data.writeByte(this.version >= 5 ? (value ? Tags.YES : Tags.NO) : (value ? Tags.TRUE : Tags.FALSE));
             } else if (typeof value === "number") {
                 if (Math.floor(value) === value && Math.abs(value) <= Consts.MAX_SAFE_INTEGER && 1 / value !== -Infinity)
                     this.writeInteger(value);
                 else {
-                    var bits = new DataView(new ArrayBuffer(8));
-                    bits.setFloat64(0, value, true);
-                    this.data.push(Tags.DOUBLE);
-                    this.writeBytes(new Uint8Array(bits.buffer));
+                    this.data.writeByte(Tags.DOUBLE);
+                    this.data.writeDouble(value);
                 }
             } else if (typeof value === "bigint") {
-                var bound = BigInt(1) << BigInt(63);
-                if (value < -bound || value >= (bound << BigInt(1)))
+                if (value < minimumInt64 || value >= uint64Limit)
                     throw new SerealException("integer outside the Sereal 64-bit range");
                 this.writeInteger(value);
             } else if (typeof value === "string") {
@@ -122,69 +246,74 @@ namespace Sereal {
             } else if (value instanceof Float128) {
                 if (this.version < 5 || value.wireBytes.length !== 16)
                     throw new SerealException("FLOAT_128 requires 16 bytes and protocol version 5 or later");
-                this.data.push(Tags.FLOAT_128);
-                this.writeBytes(value.wireBytes);
+                this.data.writeByte(Tags.FLOAT_128);
+                this.data.writeBytes(value.wireBytes);
             } else if (value instanceof VString) {
                 if (this.version < 6)
                     throw new SerealException("v-strings require protocol version 6 or later");
                 var vstring = VString.parse(value.spelling);
-                this.data.push(Tags.EXTEND, /[^\x00-\x7f]/.test(vstring.value) ? 39 : 38);
-                writeVarint(this.data, vstring.spelling.length);
-                this.writeBytes(Utils.stringToBytes(vstring.spelling));
-            } else if (Object.prototype.toString.call(value) === "[object Uint8Array]") {
-                if (value.length < 32)
-                    this.data.push(96 + value.length);
-                else {
-                    this.data.push(Tags.BINARY);
-                    writeVarint(this.data, value.length);
-                }
-                this.writeBytes(value);
-            } else if (Array.isArray(value) || this.isPlainObject(value)) {
-                this.writeAggregate(value, depth);
+                this.data.writeByte(Tags.EXTEND);
+                this.data.writeByte(nonAscii.test(vstring.value) ? 39 : 38);
+                this.data.writeVarint(vstring.spelling.length);
+                this.data.writeBytes(Utils.stringToBytes(vstring.spelling));
             } else {
-                throw new SerealException("unsupported JavaScript value");
+                var kind = Object.prototype.toString.call(value);
+                if (kind === "[object Uint8Array]") {
+                    if (value.length < 32)
+                        this.data.writeByte(96 + value.length);
+                    else {
+                        this.data.writeByte(Tags.BINARY);
+                        this.data.writeVarint(value.length);
+                    }
+                    this.data.writeBytes(value);
+                } else {
+                    var array = Array.isArray(value);
+                    if (!array && (kind !== "[object Object]" || !this.hasPlainPrototype(value)))
+                        throw new SerealException("unsupported JavaScript value");
+                    this.writeAggregate(value, depth, array);
+                }
             }
         }
 
-        private isPlainObject(value: any): boolean {
-            if (Object.prototype.toString.call(value) !== "[object Object]")
-                return false;
+        private hasPlainPrototype(value: object): boolean {
             var prototype = Object.getPrototypeOf(value);
-            return prototype === null || Object.getPrototypeOf(prototype) === null;
+            return prototype === null || prototype === Object.prototype || Object.getPrototypeOf(prototype) === null;
         }
 
         private writeInteger(value: any) {
             if (value >= -16 && value <= 15) {
-                this.data.push(Number(value) & 31);
+                this.data.writeByte(Number(value) & 31);
                 return;
             }
             if (value >= 0) {
-                this.data.push(Tags.VARINT);
+                this.data.writeByte(Tags.VARINT);
             } else if (this.version >= 6) {
-                this.data.push(Tags.NEG_VARINT);
+                this.data.writeByte(Tags.NEG_VARINT);
                 value = -value;
             } else {
-                this.data.push(Tags.ZIGZAG);
+                this.data.writeByte(Tags.ZIGZAG);
                 if (typeof value === "number" && value >= -4503599627370496)
                     value = -2 * value - 1;
                 else {
                     if (typeof BigInt !== "function")
                         throw new SerealException("large negative integers in protocol v1–v5 require BigInt");
-                    value = -BigInt(value) * BigInt(2) - BigInt(1);
+                    value = -BigInt(value) * 2n - 1n;
                 }
             }
-            if (typeof value === "number") {
-                writeVarint(this.data, value);
-            } else {
-                while (value >= BigInt(128)) {
-                    this.data.push(Number(value & BigInt(127)) + 128);
-                    value >>= BigInt(7);
-                }
-                this.data.push(Number(value));
-            }
+            if (typeof value === "number")
+                this.data.writeVarint(value);
+            else
+                this.data.writeBigVarint(value);
         }
 
         private writeString(value: string) {
+            if (textEncoder && typeof textEncoder.encodeInto === "function") {
+                var length = utf8Length(value);
+                this.data.writeByte(Tags.STR_UTF8);
+                this.data.writeVarint(length);
+                this.data.writeUTF8(value, length);
+                return;
+            }
             var utf8 = encodeURIComponent(value);
             var bytes = [];
             for (var i = 0; i < utf8.length; i++) {
@@ -195,37 +324,48 @@ namespace Sereal {
                     bytes.push(utf8.charCodeAt(i));
                 }
             }
-            this.data.push(Tags.STR_UTF8);
-            writeVarint(this.data, bytes.length);
-            this.writeBytes(bytes);
+            this.data.writeByte(Tags.STR_UTF8);
+            this.data.writeVarint(bytes.length);
+            this.data.writeBytes(bytes);
         }
 
-        private writeBytes(bytes: ArrayLike<number>) {
-            for (var i = 0; i < bytes.length; i++)
-                this.data.push(bytes[i]);
-        }
-
-        private writeAggregate(value: any, depth: number) {
-            var previous = this.tracked.get(value);
+        private writeKey(key: string) {
+            var previous = this.keyOffsets.get(key);
             if (previous !== undefined) {
-                this.data[previous] |= Consts.TRACK_FLAG;
-                this.data.push(Tags.REFP);
-                writeVarint(this.data, this.firstOffset + previous);
+                this.data.writeByte(Tags.COPY);
+                this.data.writeVarint(previous);
                 return;
             }
-            this.data.push(Tags.REFN);
+            var start = this.data.length;
+            this.writeString(key);
+            var offset = this.offsetAdjustment + start;
+            if (1 + varintLength(offset) < this.data.length - start)
+                this.keyOffsets.set(key, offset);
+        }
+
+        private writeAggregate(value: any, depth: number, array: boolean) {
+            var previous = this.tracked.get(value);
+            if (previous !== undefined) {
+                this.data.trackTag(previous);
+                this.data.writeByte(Tags.REFP);
+                this.data.writeVarint(this.offsetAdjustment + previous);
+                return;
+            }
+            this.data.writeByte(Tags.REFN);
             this.tracked.set(value, this.data.length);
-            if (Array.isArray(value)) {
-                this.data.push(Tags.ARRAY);
-                writeVarint(this.data, value.length);
+            if (array) {
+                this.data.writeByte(Tags.ARRAY);
+                this.data.writeVarint(value.length);
                 for (var i = 0; i < value.length; i++)
                     this.write(value[i], depth + 1);
             } else {
                 var keys = Object.keys(value);
-                this.data.push(Tags.HASH);
-                writeVarint(this.data, keys.length);
+                if (this.keyOffsets == null)
+                    this.keyOffsets = new Map();
+                this.data.writeByte(Tags.HASH);
+                this.data.writeVarint(keys.length);
                 for (var i = 0; i < keys.length; i++) {
-                    this.writeString(keys[i]);
+                    this.writeKey(keys[i]);
                     this.write(value[keys[i]], depth + 1);
                 }
             }
