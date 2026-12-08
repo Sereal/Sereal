@@ -319,6 +319,8 @@ L<https://groups.google.com/forum/?fromgroups#!forum/sereal-dev>
 
 Steffen Mueller E<lt>cpan@steffen-mueller.netE<gt>
 
+Yves Orton E<lt>demerphq@gmail.comE<gt>
+
 =head1 ACKNOWLEDGMENT
 
 This module was originally developed for Booking.com.
@@ -333,6 +335,8 @@ it under the same terms as Perl itself.
 
 =head1 COPYRIGHT AND LICENSE
 
-Copyright (C) 2012, 2013, 2014 by Steffen Mueller
+Copyright (C) 2012-2016, 2026 by Steffen Mueller
+
+Copyright (C) 2012-2020, 2022-2026 by Yves Orton
 
 =cut
