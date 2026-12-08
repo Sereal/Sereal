@@ -141,7 +141,7 @@ SRL_STATIC_INLINE void srl_assert_input_unchanged(pTHX_ srl_decoder_t *dec);    
 /* the internal routines to handle each kind of object we have to deserialize */
 static SRL_NOINLINE void srl_read_copy(pTHX_ srl_decoder_t *dec, SV* into);
 
-SRL_STATIC_INLINE void srl_read_hash(pTHX_ srl_decoder_t *dec, SV* into, U8 tag);
+static SRL_NOINLINE void srl_read_hash(pTHX_ srl_decoder_t *dec, SV* into, U8 tag);
 static SRL_NOINLINE void srl_read_array(pTHX_ srl_decoder_t *dec, SV* into, U8 tag);
 static SRL_NOINLINE void srl_read_regexp(pTHX_ srl_decoder_t *dec, SV* into);
 
@@ -317,7 +317,7 @@ srl_build_decoder_struct(pTHX_ HV *opt, sv_with_hash *options,
     Newxz(dec, 1, srl_decoder_t);
     SAVEDESTRUCTOR_X(&srl_decoder_destructor_hook, (void *)dec);
 
-    dec->ref_seenhash = PTABLE_new();
+    dec->ref_seenhash = NULL;
     dec->max_recursion_depth = DEFAULT_MAX_RECUR_DEPTH;
      /* 0 == any number for array, hash & string */
     dec->max_num_hash_entries = 0;
@@ -726,7 +726,7 @@ srl_build_decoder_struct_alike(pTHX_ srl_decoder_t *proto)
 
     Newxz(dec, 1, srl_decoder_t);
 
-    dec->ref_seenhash = PTABLE_new();
+    dec->ref_seenhash = NULL;
     dec->max_recursion_depth = proto->max_recursion_depth;
     dec->max_num_hash_entries = proto->max_num_hash_entries;
     dec->max_num_array_entries = proto->max_num_array_entries;
@@ -781,7 +781,10 @@ srl_destroy_decoder(pTHX_ srl_decoder_t *dec)
         ZSTD_freeDCtx((ZSTD_DCtx *)dec->zstd_dctx);
         dec->zstd_dctx = NULL;
     }
-    PTABLE_free(dec->ref_seenhash);
+    if (dec->ref_seenhash) {
+        PTABLE_free(dec->ref_seenhash);
+        dec->ref_seenhash = NULL;
+    }
     if (dec->ref_stashes) {
         PTABLE_free(dec->ref_stashes);
         PTABLE_free(dec->ref_bless_av);
@@ -1047,7 +1050,8 @@ srl_clear_decoder_body_state(pTHX_ srl_decoder_t *dec)
     if (dec->weakref_av)
         av_clear(dec->weakref_av);
 
-    PTABLE_clear(dec->ref_seenhash);
+    if (dec->ref_seenhash)
+        PTABLE_clear(dec->ref_seenhash);
     if (dec->ref_stashes) {
         PTABLE_clear(dec->ref_stashes);
         PTABLE_clear(dec->ref_bless_av);
@@ -1793,6 +1797,14 @@ srl_finalize_structure(pTHX_ srl_decoder_t *dec)
 
 /* PRIVATE UTILITY FUNCTIONS */
 
+SRL_STATIC_INLINE PTABLE_t *
+srl_dec_get_ref_seenhash(srl_decoder_t *dec)
+{
+    if (expect_false(dec->ref_seenhash == NULL))
+        dec->ref_seenhash = PTABLE_new();
+    return dec->ref_seenhash;
+}
+
 SRL_STATIC_INLINE void
 srl_track_sv(pTHX_ srl_decoder_t *dec, const U8 *track_pos, SV *sv)
 {
@@ -1806,7 +1818,7 @@ srl_track_sv(pTHX_ srl_decoder_t *dec, const U8 *track_pos, SV *sv)
      * Update all of them when aliasing replaces the destination scalar. */
     do {
         if (*track_pos & SRL_HDR_TRACK_FLAG)
-            PTABLE_store(dec->ref_seenhash, (void *)(track_pos - dec->buf.body_pos), (void *)sv);
+            PTABLE_store(srl_dec_get_ref_seenhash(dec), (void *)(track_pos - dec->buf.body_pos), (void *)sv);
         if ((*track_pos & ~SRL_HDR_TRACK_FLAG) != SRL_HDR_PAD)
             break;
         ++track_pos;
@@ -1817,7 +1829,9 @@ srl_track_sv(pTHX_ srl_decoder_t *dec, const U8 *track_pos, SV *sv)
 SRL_STATIC_INLINE SV *
 srl_fetch_item(pTHX_ srl_decoder_t *dec, UV item, const char * const tag_name)
 {
-    SV *sv= (SV *)PTABLE_fetch(dec->ref_seenhash, (void *)item);
+    SV *sv = dec->ref_seenhash
+        ? (SV *)PTABLE_fetch(dec->ref_seenhash, (void *)item)
+        : NULL;
 #ifndef FOLLOW_REFERENCES_IF_NOT_STASHED
     if (expect_false( !sv )) {
         /*srl_ptable_debug_dump(aTHX_ dec->ref_seenhash);*/
@@ -2107,16 +2121,94 @@ srl_read_long_double(pTHX_ srl_decoder_t *dec, SV* into)
 
 
 SRL_STATIC_INLINE void
-srl_array_set_iv(pTHX_ srl_decoder_t *dec, SV **slot, IV iv)
+srl_slot_set_iv(pTHX_ srl_decoder_t *dec, SV **slot, IV iv)
 {
     if (expect_false(IS_IV_ALIAS(dec, iv))) {
-        *slot = NULL;
         srl_alias_iv(aTHX_ dec, slot, NULL, iv);
     } else {
         SV * const sv = newSViv(iv);
         if (expect_false(dec->flags_readonly))
             SvREADONLY_on(sv);
         *slot = sv;
+    }
+}
+
+/* Decode untracked scalar leaf values directly into *slot without first
+ * allocating an SVt_NULL placeholder. Caller ensures !at_max_depth. */
+SRL_STATIC_INLINE int
+srl_try_read_leaf_sv(pTHX_ srl_decoder_t *dec, SV **slot)
+{
+    U8 elem_tag;
+    if (expect_false(SRL_RDR_DONE(dec->pbuf)))
+        return 0;
+    elem_tag = *dec->buf.pos;
+    if (elem_tag <= SRL_HDR_NEG_HIGH) {
+        const IV iv = (elem_tag <= SRL_HDR_POS_HIGH)
+            ? (IV)elem_tag
+            : (IV)elem_tag - 32;
+        dec->buf.pos++;
+        srl_slot_set_iv(aTHX_ dec, slot, iv);
+        return 1;
+    }
+    if (elem_tag >= SRL_HDR_SHORT_BINARY_LOW
+            && elem_tag <= SRL_HDR_SHORT_BINARY_HIGH) {
+        const STRLEN slen = (STRLEN)SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(elem_tag);
+        SV *sv;
+        dec->buf.pos++;
+        SRL_CHECK_MAX_STRING_LENGTH(dec, slen, "string");
+        SRL_RDR_ASSERT_SPACE(dec->pbuf, slen, " while reading ascii string");
+        sv = newSVpvn((const char *)dec->buf.pos, slen);
+        dec->buf.pos += slen;
+        if (expect_false(dec->flags_readonly))
+            SvREADONLY_on(sv);
+        *slot = sv;
+        return 1;
+    }
+    switch (elem_tag) {
+        case SRL_HDR_VARINT:
+        {
+            UV uv;
+            dec->buf.pos++;
+            uv = srl_read_varint_uv(aTHX_ dec->pbuf);
+            if (expect_true(uv <= (UV)IV_MAX)) {
+                srl_slot_set_iv(aTHX_ dec, slot, (IV)uv);
+            } else {
+                SV * const sv = newSVuv(uv);
+                if (expect_false(dec->flags_readonly))
+                    SvREADONLY_on(sv);
+                *slot = sv;
+            }
+            return 1;
+        }
+        case SRL_HDR_DOUBLE:
+        {
+            SV *sv;
+            dec->buf.pos++;
+            sv = newSVnv((NV)srl_read_double_val(aTHX_ dec));
+            if (expect_false(dec->flags_readonly))
+                SvREADONLY_on(sv);
+            *slot = sv;
+            return 1;
+        }
+        case SRL_HDR_CANONICAL_UNDEF:
+            if (expect_false(dec->proto_version < 3)) {
+                dec->buf.pos++;
+                SRL_RDR_ERROR(dec->pbuf, "CANONICAL_UNDEF tag requires protocol version 3 or later");
+            }
+            /* fall through */
+        case SRL_HDR_UNDEF:
+            dec->buf.pos++;
+            if (SRL_DEC_HAVE_OPTION(dec, SRL_F_DECODER_USE_UNDEF)) {
+                *slot = &PL_sv_undef;
+            } else {
+                SV * const sv = FRESH_SV();
+                if (expect_false(dec->flags_readonly))
+                    SvREADONLY_on(sv);
+                *slot = sv;
+            }
+            return 1;
+        default:
+            return 0;
     }
 }
 
@@ -2167,81 +2259,10 @@ srl_read_array(pTHX_ srl_decoder_t *dec, SV *into, U8 tag) {
         }
 
         for ( ; av_array < av_end ; av_array++) {
-            U8 elem_tag;
             dec->owed_bytes--;
-            if (expect_false(SRL_RDR_DONE(dec->pbuf))) {
+            if (!srl_try_read_leaf_sv(aTHX_ dec, av_array)) {
                 *av_array = FRESH_SV();
                 srl_read_single_value(aTHX_ dec, *av_array, av_array);
-                continue;
-            }
-            elem_tag = *dec->buf.pos;
-            if (elem_tag <= SRL_HDR_NEG_HIGH) {
-                const IV iv = (elem_tag <= SRL_HDR_POS_HIGH)
-                    ? (IV)elem_tag
-                    : (IV)elem_tag - 32;
-                dec->buf.pos++;
-                srl_array_set_iv(aTHX_ dec, av_array, iv);
-            } else if (elem_tag >= SRL_HDR_SHORT_BINARY_LOW
-                    && elem_tag <= SRL_HDR_SHORT_BINARY_HIGH) {
-                const STRLEN slen = (STRLEN)SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(elem_tag);
-                SV *sv;
-                dec->buf.pos++;
-                SRL_CHECK_MAX_STRING_LENGTH(dec, slen, "string");
-                SRL_RDR_ASSERT_SPACE(dec->pbuf, slen, " while reading ascii string");
-                sv = newSVpvn((const char *)dec->buf.pos, slen);
-                dec->buf.pos += slen;
-                if (expect_false(dec->flags_readonly))
-                    SvREADONLY_on(sv);
-                *av_array = sv;
-            } else {
-                switch (elem_tag) {
-                    case SRL_HDR_VARINT:
-                    {
-                        UV uv;
-                        dec->buf.pos++;
-                        uv = srl_read_varint_uv(aTHX_ dec->pbuf);
-                        if (expect_true(uv <= (UV)IV_MAX)) {
-                            srl_array_set_iv(aTHX_ dec, av_array, (IV)uv);
-                        } else {
-                            SV * const sv = newSVuv(uv);
-                            if (expect_false(dec->flags_readonly))
-                                SvREADONLY_on(sv);
-                            *av_array = sv;
-                        }
-                        break;
-                    }
-                    case SRL_HDR_DOUBLE:
-                    {
-                        SV *sv;
-                        dec->buf.pos++;
-                        sv = newSVnv((NV)srl_read_double_val(aTHX_ dec));
-                        if (expect_false(dec->flags_readonly))
-                            SvREADONLY_on(sv);
-                        *av_array = sv;
-                        break;
-                    }
-                    case SRL_HDR_CANONICAL_UNDEF:
-                        if (expect_false(dec->proto_version < 3)) {
-                            dec->buf.pos++;
-                            SRL_RDR_ERROR(dec->pbuf, "CANONICAL_UNDEF tag requires protocol version 3 or later");
-                        }
-                        /* fall through */
-                    case SRL_HDR_UNDEF:
-                        dec->buf.pos++;
-                        if (SRL_DEC_HAVE_OPTION(dec, SRL_F_DECODER_USE_UNDEF)) {
-                            *av_array = &PL_sv_undef;
-                        } else {
-                            SV * const sv = FRESH_SV();
-                            if (expect_false(dec->flags_readonly))
-                                SvREADONLY_on(sv);
-                            *av_array = sv;
-                        }
-                        break;
-                    default:
-                        *av_array = FRESH_SV();
-                        srl_read_single_value(aTHX_ dec, *av_array, av_array);
-                        break;
-                }
             }
         }
     }
@@ -2335,7 +2356,7 @@ srl_croak_duplicate_key(pTHX_ srl_decoder_t *dec, const U8 *from, UV key_len_uv)
         "duplicate key %.*s in hash", display_len, display);
 }
 
-SRL_STATIC_INLINE void
+static SRL_NOINLINE void
 srl_read_hash(pTHX_ srl_decoder_t *dec, SV* into, U8 tag) {
     UV num_keys;
     if (tag) {
@@ -2368,106 +2389,132 @@ srl_read_hash(pTHX_ srl_decoder_t *dec, SV* into, U8 tag) {
     /* NOTE: contents of hash are stored VALUE/KEY, reverse from normal perl
      * storage, this is because it simplifies the hash storage logic somewhat */
     dec->owed_bytes += num_keys * 2;
-    for (; num_keys > 0 ; num_keys--) {
-        const U8 *from;
-        U8 tag;
-        SV **fetched_sv;
-        UV key_len_uv;
+    {
+#if !defined(OLDHASH) && defined(HV_FETCH_EMPTY_HE)
+        const int at_max_depth = dec->recursion_depth >= dec->max_recursion_depth;
+#endif
+        for (; num_keys > 0 ; num_keys--) {
+            const U8 *from;
+            U8 key_tag;
+            UV key_len_uv;
 #ifndef OLDHASH
-        U32 flags= 0;
+            U32 flags= 0;
 #endif
-        KEYLENTYPE key_len;
-        const UV keys_before = HvKEYS((HV *)into);
+            KEYLENTYPE key_len;
+#if defined(OLDHASH) || !defined(HV_FETCH_EMPTY_HE)
+            SV **fetched_sv;
+            const UV keys_before = HvKEYS((HV *)into);
+#endif
 
-        dec->owed_bytes -= 2;
-        SRL_RDR_ASSERT_SPACE(dec->pbuf,1," while reading key tag byte for HASH");
-        tag= (*dec->buf.pos++)&127;
-        if (IS_SRL_HDR_SHORT_BINARY(tag)) {
-            key_len_uv= SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(tag);
-            SRL_CHECK_MAX_STRING_LENGTH(dec, key_len_uv, "hash key");
-            key_len= (KEYLENTYPE)key_len_uv;
-            SRL_RDR_ASSERT_SPACE(dec->pbuf,key_len," while reading string/SHORT_BINARY key");
-            from= dec->buf.pos;
-            dec->buf.pos += key_len;
-        } else if (tag == SRL_HDR_BINARY) {
-            key_len_uv= srl_read_varint_uv_length(aTHX_ dec->pbuf, " while reading string/BINARY key");
-            SRL_CHECK_MAX_STRING_LENGTH(dec, key_len_uv, "hash key");
-            key_len= (KEYLENTYPE)key_len_uv;
-            SRL_RDR_ASSERT_SPACE(dec->pbuf,key_len," while reading binary key");
-            from= dec->buf.pos;
-            dec->buf.pos += key_len;
-        } else if (tag == SRL_HDR_STR_UTF8) {
-            key_len_uv= srl_read_varint_uv_length(aTHX_ dec->pbuf, " while reading UTF8 key");
-            SRL_CHECK_MAX_STRING_LENGTH(dec, key_len_uv, "hash key");
-            key_len= (KEYLENTYPE)key_len_uv;
-            SRL_RDR_ASSERT_SPACE(dec->pbuf,key_len," while reading string key");
-            from= dec->buf.pos;
-            dec->buf.pos += key_len;
-#ifdef OLDHASH
-            key_len= -key_len;
-#else
-            flags= HVhek_UTF8;
-#endif
-        } else if (tag == SRL_HDR_COPY) {
-            const U8 *copytag_start = dec->buf.pos - 1;
-            UV ofs= srl_read_backref_offset(aTHX_ dec, " while reading COPY tag");
-            from= dec->buf.body_pos + ofs;
-            tag= *from++ & ~SRL_HDR_TRACK_FLAG;
-            if (IS_SRL_HDR_SHORT_BINARY(tag)) {
-                key_len_uv= SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(tag);
+            dec->owed_bytes -= 2;
+            SRL_RDR_ASSERT_SPACE(dec->pbuf,1," while reading key tag byte for HASH");
+            key_tag= (*dec->buf.pos++)&127;
+            if (IS_SRL_HDR_SHORT_BINARY(key_tag)) {
+                key_len_uv= SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(key_tag);
                 SRL_CHECK_MAX_STRING_LENGTH(dec, key_len_uv, "hash key");
                 key_len= (KEYLENTYPE)key_len_uv;
-            }
-            else
-            if (tag == SRL_HDR_BINARY) {
-                key_len_uv = S_read_varint_uv_length_char_ptr(
-                    aTHX_ &from, copytag_start,
-                    " while reading binary key via COPY"
-                );
+                SRL_RDR_ASSERT_SPACE(dec->pbuf,key_len," while reading string/SHORT_BINARY key");
+                from= dec->buf.pos;
+                dec->buf.pos += key_len;
+            } else if (key_tag == SRL_HDR_BINARY) {
+                key_len_uv= srl_read_varint_uv_length(aTHX_ dec->pbuf, " while reading string/BINARY key");
                 SRL_CHECK_MAX_STRING_LENGTH(dec, key_len_uv, "hash key");
-                key_len = (KEYLENTYPE)key_len_uv;
-            }
-            else
-            if (tag == SRL_HDR_STR_UTF8) {
-                key_len_uv = S_read_varint_uv_length_char_ptr(
-                    aTHX_ &from, copytag_start,
-                    " while reading UTF8-encoded key via COPY"
-                );
+                key_len= (KEYLENTYPE)key_len_uv;
+                SRL_RDR_ASSERT_SPACE(dec->pbuf,key_len," while reading binary key");
+                from= dec->buf.pos;
+                dec->buf.pos += key_len;
+            } else if (key_tag == SRL_HDR_STR_UTF8) {
+                key_len_uv= srl_read_varint_uv_length(aTHX_ dec->pbuf, " while reading UTF8 key");
                 SRL_CHECK_MAX_STRING_LENGTH(dec, key_len_uv, "hash key");
-                key_len = (KEYLENTYPE)key_len_uv;
+                key_len= (KEYLENTYPE)key_len_uv;
+                SRL_RDR_ASSERT_SPACE(dec->pbuf,key_len," while reading string key");
+                from= dec->buf.pos;
+                dec->buf.pos += key_len;
 #ifdef OLDHASH
                 key_len= -key_len;
 #else
                 flags= HVhek_UTF8;
 #endif
-            }
-            else {
-                SRL_RDR_ERROR_BAD_COPY(dec->pbuf, SRL_HDR_HASH);
-            }
-            if (expect_false(from > copytag_start
-                    || (UV)(copytag_start - from) < key_len_uv)) {
-                SRL_RDR_ERRORf2(dec->pbuf,
-                    COPY_OFFSET_ERROR_FMT_PREFIX " while reading key", (UV)ofs, key_len_uv);
-            }
-        } else {
-            SRL_RDR_ERROR_UNEXPECTED(dec->pbuf, tag, "a stringish type");
-        }
-        if (SvREADONLY(into)) {
-            SvREADONLY_off(into);
-        }
+            } else if (key_tag == SRL_HDR_COPY) {
+                const U8 *copytag_start = dec->buf.pos - 1;
+                UV ofs= srl_read_backref_offset(aTHX_ dec, " while reading COPY tag");
+                from= dec->buf.body_pos + ofs;
+                key_tag= *from++ & ~SRL_HDR_TRACK_FLAG;
+                if (IS_SRL_HDR_SHORT_BINARY(key_tag)) {
+                    key_len_uv= SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(key_tag);
+                    SRL_CHECK_MAX_STRING_LENGTH(dec, key_len_uv, "hash key");
+                    key_len= (KEYLENTYPE)key_len_uv;
+                }
+                else
+                if (key_tag == SRL_HDR_BINARY) {
+                    key_len_uv = S_read_varint_uv_length_char_ptr(
+                        aTHX_ &from, copytag_start,
+                        " while reading binary key via COPY"
+                    );
+                    SRL_CHECK_MAX_STRING_LENGTH(dec, key_len_uv, "hash key");
+                    key_len = (KEYLENTYPE)key_len_uv;
+                }
+                else
+                if (key_tag == SRL_HDR_STR_UTF8) {
+                    key_len_uv = S_read_varint_uv_length_char_ptr(
+                        aTHX_ &from, copytag_start,
+                        " while reading UTF8-encoded key via COPY"
+                    );
+                    SRL_CHECK_MAX_STRING_LENGTH(dec, key_len_uv, "hash key");
+                    key_len = (KEYLENTYPE)key_len_uv;
 #ifdef OLDHASH
-        fetched_sv= hv_fetch((HV *)into, (char *)from, key_len, IS_LVALUE);
+                    key_len= -key_len;
 #else
-        fetched_sv= (SV **) hv_common((HV *)into, NULL, (char *)from, key_len, flags, HV_FETCH_LVALUE|HV_FETCH_JUST_SV, NULL, 0);
+                    flags= HVhek_UTF8;
 #endif
-        if (expect_false( !fetched_sv )) {
-            SRL_RDR_ERROR_PANIC(dec->pbuf, "failed to hv_store");
+                }
+                else {
+                    SRL_RDR_ERROR_BAD_COPY(dec->pbuf, SRL_HDR_HASH);
+                }
+                if (expect_false(from > copytag_start
+                        || (UV)(copytag_start - from) < key_len_uv)) {
+                    SRL_RDR_ERRORf2(dec->pbuf,
+                        COPY_OFFSET_ERROR_FMT_PREFIX " while reading key", (UV)ofs, key_len_uv);
+                }
+            } else {
+                SRL_RDR_ERROR_UNEXPECTED(dec->pbuf, key_tag, "a stringish type");
+            }
+            if (expect_false(SvREADONLY(into))) {
+                SvREADONLY_off(into);
+            }
+#if !defined(OLDHASH) && defined(HV_FETCH_EMPTY_HE)
+            {
+                HE * const he = (HE *)hv_common((HV *)into, NULL, (char *)from, key_len, flags,
+                                                HV_FETCH_LVALUE|HV_FETCH_EMPTY_HE, NULL, 0);
+                if (expect_false(!he)) {
+                    SRL_RDR_ERROR_PANIC(dec->pbuf, "failed to hv_store");
+                }
+                if (expect_false(HeVAL(he) != NULL)) {
+                    srl_croak_duplicate_key(aTHX_ dec, from, key_len_uv);
+                }
+                HeVAL(he) = &PL_sv_undef;
+                if (expect_true(!at_max_depth) && srl_try_read_leaf_sv(aTHX_ dec, &HeVAL(he))) {
+                    continue;
+                }
+                HeVAL(he) = FRESH_SV();
+                srl_read_single_value(aTHX_ dec, HeVAL(he), &HeVAL(he));
+            }
+#else
+#ifdef OLDHASH
+            fetched_sv= hv_fetch((HV *)into, (char *)from, key_len, IS_LVALUE);
+#else
+            fetched_sv= (SV **) hv_common((HV *)into, NULL, (char *)from, key_len, flags, HV_FETCH_LVALUE|HV_FETCH_JUST_SV, NULL, 0);
+#endif
+            if (expect_false( !fetched_sv )) {
+                SRL_RDR_ERROR_PANIC(dec->pbuf, "failed to hv_store");
+            }
+            else
+            if ( expect_false( (UV)HvKEYS((HV *)into) == keys_before ) ) {
+                srl_croak_duplicate_key(aTHX_ dec, from, key_len_uv);
+            }
+            srl_read_single_value(aTHX_ dec, *fetched_sv, fetched_sv );
+#endif
         }
-        else
-        if ( expect_false( (UV)HvKEYS((HV *)into) == keys_before ) ) {
-            srl_croak_duplicate_key(aTHX_ dec, from, key_len_uv);
-        }
-        srl_read_single_value(aTHX_ dec, *fetched_sv, fetched_sv );
     }
 }
 
@@ -2590,7 +2637,9 @@ srl_follow_refp_alias_reference(pTHX_ srl_decoder_t *dec, UV offset, int is_refn
             dec->buf.pos = dec->buf.body_pos + object;
             srl_read_single_value(aTHX_ dec, into, NULL);
             dec->buf.pos = orig_pos;
-            target = (SV *) PTABLE_fetch(dec->ref_seenhash, INT2PTR(void *, offset));
+            target = dec->ref_seenhash
+                ? (SV *) PTABLE_fetch(dec->ref_seenhash, INT2PTR(void *, offset))
+                : NULL;
             if (!target) SRL_RDR_ERROR(dec->pbuf, "Object did not define its tracked value");
             return target;
         }
@@ -2601,7 +2650,7 @@ srl_follow_refp_alias_reference(pTHX_ srl_decoder_t *dec, UV offset, int is_refn
      * instead of reading it again until the recursion limit, and so does
      * every later reference, which would otherwise read it again each
      * time (exponentially often for a chain of such references). */
-    PTABLE_store(dec->ref_seenhash, (void *)offset, (void *)into);
+    PTABLE_store(srl_dec_get_ref_seenhash(dec), (void *)offset, (void *)into);
 
     dec->buf.pos = new_pos;
     /* a REFP target is the referent of the original REFN, so it may be a
@@ -2613,7 +2662,7 @@ srl_follow_refp_alias_reference(pTHX_ srl_decoder_t *dec, UV offset, int is_refn
         SV **slot = av_store(owner, 0, SvREFCNT_inc(into));
         srl_read_single_value_ex(aTHX_ dec, into, slot, is_refn_referent);
         into = *slot; /* decoding an alias replaces the containing slot */
-        PTABLE_store(dec->ref_seenhash, (void *)offset, (void *)into);
+        PTABLE_store(srl_dec_get_ref_seenhash(dec), (void *)offset, (void *)into);
     } else {
         srl_read_single_value_ex(aTHX_ dec, into, NULL, is_refn_referent);
     }
@@ -3381,7 +3430,7 @@ srl_decode_single_value(pTHX_ srl_decoder_t *dec, SV* into, SV** container)
 #endif
     srl_read_single_value(aTHX_ dec, into, container);
 #ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
-    if (start != dec->buf.body_start && dec->ref_seenhash->tbl_items) {
+    if (start != dec->buf.body_start && dec->ref_seenhash && dec->ref_seenhash->tbl_items) {
         srl_reader_char_ptr end = dec->buf.pos;
         srl_index_partial_objects(aTHX_ dec);
         if (dec->partial_index->late_objects) {

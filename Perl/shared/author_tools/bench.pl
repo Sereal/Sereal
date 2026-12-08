@@ -66,6 +66,11 @@ our (
     $enc_adedupe,    $dec_adedupe,
     $enc_zstd,       $dec_zstd,
     $enc_zstd_fast,  $dec_zstd_fast,
+    $enc_sort,       $dec_sort,
+    $enc_sort_perl,  $dec_sort_perl,
+    $enc_csum,       $dec_csum,
+    $enc_csum_zstd,  $dec_csum_zstd,
+    $csum_enc_opt,   $csum_dec_opt,
     $jsonxs,         $msgpack, $dd_noindent, $dd_indent, $cbor
 );
 my $storable_tag = "strbl";
@@ -230,6 +235,77 @@ my %meta         = (
                 compress_threshold => 0,
             } );
             $dec_zstd_fast = Sereal::Decoder->new();
+        },
+    },
+    srl_sort => {
+        enc  => '$::enc_sort->encode($data);',
+        dec  => '$::dec_sort->decode($encoded);',
+        name => 'Sereal OO sort_keys',
+        init => sub {
+            $enc_sort = Sereal::Encoder->new( {
+                %opt,
+                sort_keys => 1,
+            } );
+            $dec_sort = Sereal::Decoder->new();
+        },
+    },
+    srl_sort_perl => {
+        enc  => '$::enc_sort_perl->encode($data);',
+        dec  => '$::dec_sort_perl->decode($encoded);',
+        name => 'Sereal OO sort_keys_perl',
+        init => sub {
+            $enc_sort_perl = Sereal::Encoder->new( {
+                %opt,
+                sort_keys => 2,
+            } );
+            $dec_sort_perl = Sereal::Decoder->new();
+        },
+    },
+    srl_csum => {
+        enc  => '$::enc_csum->encode($data);',
+        dec  => '$::dec_csum->decode($encoded);',
+        name => 'Sereal OO keyed checksum',
+        init => sub {
+            $enc_csum = Sereal::Encoder->new( {
+                %opt,
+                protocol_version => ( ( $opt{protocol_version} || 0 ) >= 6 ? $opt{protocol_version} : 6 ),
+                checksum_key     => '0123456789abcdef',
+            } );
+            $dec_csum = Sereal::Decoder->new( {
+                checksum_key => '0123456789abcdef',
+            } );
+        },
+    },
+    srl_csum_func => {
+        enc  => 'encode_sereal($data, $::csum_enc_opt);',
+        dec  => 'decode_sereal($encoded, $::csum_dec_opt);',
+        name => 'Sereal functional keyed checksum',
+        init => sub {
+            $csum_enc_opt = {
+                %opt,
+                protocol_version => ( ( $opt{protocol_version} || 0 ) >= 6 ? $opt{protocol_version} : 6 ),
+                checksum_key     => '0123456789abcdef',
+            };
+            $csum_dec_opt = {
+                checksum_key => '0123456789abcdef',
+            };
+        },
+    },
+    srl_csum_zstd => {
+        enc  => '$::enc_csum_zstd->encode($data);',
+        dec  => '$::dec_csum_zstd->decode($encoded);',
+        name => 'Sereal OO keyed checksum + zstd',
+        init => sub {
+            $enc_csum_zstd = Sereal::Encoder->new( {
+                %opt,
+                protocol_version   => ( ( $opt{protocol_version} || 0 ) >= 6 ? $opt{protocol_version} : 6 ),
+                checksum_key       => '0123456789abcdef',
+                compress           => Sereal::Encoder::SRL_ZSTD,
+                compress_threshold => 0,
+            } );
+            $dec_csum_zstd = Sereal::Decoder->new( {
+                checksum_key => '0123456789abcdef',
+            } );
         },
     },
 );
