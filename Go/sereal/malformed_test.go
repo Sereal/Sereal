@@ -60,6 +60,19 @@ func decodeAllWays(t *testing.T, doc []byte) map[string]error {
 	return errs
 }
 
+func TestCollectionItemBudget(t *testing.T) {
+	d := Decoder{remainingItems: 7}
+	if !d.reserveItems(3, 1, 7) || !d.reserveItems(1, 2, 4) {
+		t.Fatal("array elements and hash entries should fit")
+	}
+	if d.reserveItems(2, 2, 4) || d.reserveItems(2, 1, 1) {
+		t.Fatal("accepted a count exceeding the section or the available bytes")
+	}
+	if !d.reserveItems(1, 2, 2) {
+		t.Fatal("the last hash entry should fit")
+	}
+}
+
 func TestMalformedHeader(t *testing.T) {
 	tests := []struct {
 		name string
