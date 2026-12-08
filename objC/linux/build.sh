@@ -1,14 +1,21 @@
 #!/bin/sh
-# Build the Objective-C port and its tests with GNUstep on Linux, then run them.
-# usage: build.sh OUTDIR   (needs a clang-built GNUstep: libobjc2 + gnustep-base;
-#                           set GNUSTEP_SH to its GNUstep.sh if it is not on PATH)
+# Build the Objective-C port and its tests from the command line, then run them.
+# usage: build.sh OUTDIR
+# On macOS this needs only the Xcode command line tools. On Linux it needs a
+# clang-built GNUstep (libobjc2 + gnustep-base); set GNUSTEP_SH to its
+# GNUstep.sh if gnustep-config is not on PATH.
 set -e
 OUT=${1:?usage: build.sh OUTDIR}
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$HERE/..
-[ -n "$GNUSTEP_SH" ] && . "$GNUSTEP_SH"
-FLAGS="$(gnustep-config --objc-flags) -fobjc-arc -fblocks -Wall"
-LIBS="$(gnustep-config --base-libs)"
+if [ "$(uname)" = Darwin ]; then
+    FLAGS="-fobjc-arc -fblocks -Wall"
+    LIBS="-framework Foundation"
+else
+    if [ -n "$GNUSTEP_SH" ]; then . "$GNUSTEP_SH"; fi
+    FLAGS="$(gnustep-config --objc-flags) -fobjc-arc -fblocks -Wall"
+    LIBS="$(gnustep-config --base-libs)"
+fi
 mkdir -p "$OUT"
 for f in SrlDecoder SrlEncoder SrlObject SrlAdditions Sereal; do
     clang $FLAGS -I"$SRC/Sereal" -I"$SRC" -I"$SRC/snappy" -c "$SRC/Sereal/$f.m" -o "$OUT/$f.o"
