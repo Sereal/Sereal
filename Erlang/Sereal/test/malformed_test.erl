@@ -25,8 +25,8 @@ copy_test_() ->
      %% [tracked 7, ALIAS 2]
      ?_assertEqual({ok, [[7, 7]]},
                    sereal:decode(binary:decode_hex(<<"3df3726c030042872e02">>), [{arrayref_to_list}])),
-     %% ALIAS forward, to the array that holds it
-     ?_assertEqual('ALIAS target is not a tracked value', err(<<"3df3726c0300c12e01">>)),
+     %% ALIAS to the array that holds it: a cycle
+     ?_assertEqual('cyclic references cannot be decoded in Erlang', err(<<"3df3726c0300c12e01">>)),
      %% COPY pointing at itself
      ?_assertEqual('COPY offset out of range', err(<<"3df3726c03002f01">>)),
      %% COPY offset 0 points into the header, before the first value

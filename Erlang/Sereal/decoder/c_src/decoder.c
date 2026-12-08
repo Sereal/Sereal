@@ -608,6 +608,30 @@ ref_stack_pop(Decoder* d)
     return val;
 }
 
+/* Is a tracked value at body offset `offset` still being decoded? Every
+ * ST_TRACK, ST_JUMP and ST_JUMP_FROM_ZERO status frame owns one ref_stack
+ * entry, pushed in the same order, so walking both stacks down from the top
+ * pairs them up. A REFP to such a value points into a container that holds
+ * the REFP: a cycle, which Erlang terms cannot express. */
+static int
+ref_target_pending(Decoder* d, int offset)
+{
+    int st = d->status_stack_top;
+    int ref = d->ref_stack_top;
+
+    while (st > 0 && ref > 0) {
+        char state = d->status_stask_data[--st];
+        if (state == ST_TRACK) {
+            if (d->ref_stack_data[--ref] == offset)
+                return 1;
+        }
+        else if (state == ST_JUMP || state == ST_JUMP_FROM_ZERO) {
+            ref--;
+        }
+    }
+    return 0;
+}
+
 ERL_NIF_TERM
 make_array(ErlNifEnv* env, ERL_NIF_TERM list)
 {
@@ -1554,7 +1578,10 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                          * so a REFP back into its own container (a cycle,
                          * which Erlang terms cannot express) fails here too */
                         if (!enif_get_map_value(env, refs, enif_make_int(env, (int)int64_value), &val)) {
-                            result = dec_error(decoder, "failed to find ref");
+                            if (ref_target_pending(decoder, (int)int64_value))
+                                result = dec_error(decoder, "cyclic references cannot be decoded in Erlang");
+                            else
+                                result = dec_error(decoder, "failed to find ref");
                             goto done;
                         }
                         debug_print("found the reference!\n");
@@ -1681,7 +1708,10 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                             goto done;
                         }
                         if (!enif_get_map_value(env, refs, enif_make_int(env, (int)int64_value), &val)) {
-                            result = dec_error(decoder, "ALIAS target is not a tracked value");
+                            if (ref_target_pending(decoder, (int)int64_value))
+                                result = dec_error(decoder, "cyclic references cannot be decoded in Erlang");
+                            else
+                                result = dec_error(decoder, "ALIAS target is not a tracked value");
                             goto done;
                         }
                         curr = enif_make_list_cell(env, val, curr);
