@@ -753,7 +753,8 @@ func (d *Decoder) decodeVarint(by []byte, idx int) (int, int, error) {
 
 func (d *Decoder) decodeZigzag(by []byte, idx int) (int, int, error) {
 	i, sz, err := varintdecode(by[idx:])
-	return int(-(1 + (uint64(i) >> 1))), idx + sz, err
+	value := int(uint(i)>>1) ^ -(i & 1)
+	return value, idx + sz, err
 }
 
 // decodeNegVarint decodes the magnitude following a NEG_VARINT tag

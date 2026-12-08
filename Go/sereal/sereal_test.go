@@ -55,6 +55,20 @@ var roundtrips = []interface{}{
 	[]interface{}{roundtripShared[0], roundtripShared[0]},
 }
 
+func TestZigzag(t *testing.T) {
+	for encoded, want := range []int{0, -1, 1, -2, 2} {
+		doc := append(mustHex(t, "3df3726c0300"), typeZIGZAG, byte(encoded))
+		var v interface{}
+		if err := Unmarshal(doc, &v); err != nil || v != want {
+			t.Errorf("ZIGZAG(%d) into interface{}: got %v, %v, want %d", encoded, v, err, want)
+		}
+		var n int
+		if err := Unmarshal(doc, &n); err != nil || n != want {
+			t.Errorf("ZIGZAG(%d) into int: got %d, %v, want %d", encoded, n, err, want)
+		}
+	}
+}
+
 func TestRoundtripGo(t *testing.T) {
 	testRoundtrip(t, false, 1)
 	testRoundtrip(t, false, 2)
