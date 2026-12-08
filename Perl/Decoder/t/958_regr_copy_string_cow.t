@@ -44,7 +44,7 @@ for my $version ( 1 .. 7 ) {
 
     # One target copied more often than a buffer can count sharers.
     my $n = 600;
-    my ( $packet, $ofs ) = array_packet( $version, $BINARY . varint( length $big ) . $big, (undef) x $n );
+    my ( $packet, $ofs ) = array_packet( $version, $BINARY . varint( length $big ) . $big, ('') x $n );
     ( $packet, $ofs ) = array_packet( $version, $BINARY . varint( length $big ) . $big,
         map { $COPY . varint($_) } ($ofs) x $n );
     my $out = $dec->decode($packet);
