@@ -756,11 +756,12 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     Decoder* decoder;
     ErlNifBinary input;
 
+    /* curr is the map being filled when a hash is open at a yield */
     if(   argc != 4 
       || !enif_inspect_binary(env, argv[0], &input)
       || !enif_get_resource(env, argv[1], st->resource_decoder, (void**) &decoder)
       || !enif_is_list(env, argv[2])
-      || !enif_is_list(env, argv[3])) {
+      || !(enif_is_list(env, argv[3]) || enif_is_map(env, argv[3]))) {
 
         return enif_make_badarg(env);
     }
