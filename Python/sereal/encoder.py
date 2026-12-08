@@ -70,20 +70,75 @@ class SrlEncoder(object):
             return data
         prefix = bytearray()
         if self.compression == 'zlib':
-            compressed = zlib.compress(data)
+            compressed = _zlib_compress(data)
             _write_varint(prefix, len(data))
         elif self.compression == 'snappy':
             if _snappy is None:
                 raise SrlError('snappy library not installed')
             compressed = _snappy.compress(data)
-        elif _stdlib_zstd is not None:
-            compressed = _stdlib_zstd.compress(data)
-        elif _zstandard is not None:
-            compressed = _zstandard.ZstdCompressor(write_content_size=True).compress(data)
         else:
-            raise SrlError('zstd library not installed')
+            compressed = _zstd_compress(data)
         _write_varint(prefix, len(compressed))
         return bytes(prefix) + compressed
+
+
+# The helpers below hold the rules for codecs and rare values. The C
+# encoder calls them too, so both encoders write the same bytes.
+
+def _zlib_compress(data):
+    return zlib.compress(data)
+
+
+def _zstd_compress(data):
+    if _stdlib_zstd is not None:
+        return _stdlib_zstd.compress(data)
+    if _zstandard is not None:
+        return _zstandard.ZstdCompressor(write_content_size=True).compress(data)
+    raise SrlError('zstd library not installed')
+
+
+def _float128_bytes(value, version):
+    """The FLOAT_128 tag and its wire bytes."""
+    if version < 5 or not isinstance(value.wire_bytes, bytes) or len(value.wire_bytes) != 16:
+        raise SrlError('FLOAT_128 requires 16 bytes and protocol version 5 or later')
+    return bytes([const.SRL_TYPE_FLOAT_128]) + value.wire_bytes
+
+
+def _vstring_bytes(value, version):
+    """The EXTEND tag, v-string subtype and spelling of a VString."""
+    if version < 6:
+        raise SrlError('v-strings require protocol version 6 or later')
+    components = _vstring_components(value.spelling)
+    if not isinstance(value.value, str) or list(map(ord, value.value)) != components:
+        raise SrlError('v-string value does not match the spelling')
+    spelling = value.spelling.encode('ascii')
+    data = bytearray([const.SRL_TYPE_EXTEND,
+                      const.SRL_EXT_VSTRING_UTF8 if any(x > 127 for x in components) else const.SRL_EXT_VSTRING_BINARY])
+    _write_varint(data, len(spelling))
+    data.extend(spelling)
+    return bytes(data)
+
+
+def _regexp_parts(value):
+    """The pattern and Perl modifiers to write for a regexp."""
+    if isinstance(value, PerlRegexp):
+        pattern, modifiers = value
+    else:
+        flags = value.flags
+        modifiers = bytearray()
+        for flag, letters in ((re.I, b'i'), (re.M, b'm'), (re.S, b's'), (re.X, b'x'),
+                              (re.A, b'aa'), (re.U, b'u'), (re.L, b'l')):
+            if flags & flag:
+                flags &= ~int(flag)
+                modifiers.extend(letters)
+        if flags:
+            raise SrlError('unsupported Python regexp flags')
+        pattern = value.pattern
+        modifiers = bytes(modifiers)
+    if not isinstance(pattern, (str, bytes)):
+        raise SrlError('regexp pattern must be text or bytes')
+    _validate_modifiers(modifiers)
+    return pattern, modifiers
 
 
 def _varint_size(value):
@@ -121,12 +176,9 @@ class _BodyEncoder(object):
             self.data.append(const.SRL_TYPE_DOUBLE)
             self.data.extend(struct.pack('<d', value))
         elif isinstance(value, Float128):
-            if self.version < 5 or not isinstance(value.wire_bytes, bytes) or len(value.wire_bytes) != 16:
-                raise SrlError('FLOAT_128 requires 16 bytes and protocol version 5 or later')
-            self.data.append(const.SRL_TYPE_FLOAT_128)
-            self.data.extend(value.wire_bytes)
+            self.data.extend(_float128_bytes(value, self.version))
         elif isinstance(value, VString):
-            self.write_vstring(value)
+            self.data.extend(_vstring_bytes(value, self.version))
         elif isinstance(value, PerlObject):
             self.write_object(value, depth)
         elif isinstance(value, PerlReference):
@@ -190,36 +242,8 @@ class _BodyEncoder(object):
             self.keys[lookup] = len(self.data)
         self.write_string(key)
 
-    def write_vstring(self, value):
-        if self.version < 6:
-            raise SrlError('v-strings require protocol version 6 or later')
-        components = _vstring_components(value.spelling)
-        if not isinstance(value.value, str) or list(map(ord, value.value)) != components:
-            raise SrlError('v-string value does not match the spelling')
-        spelling = value.spelling.encode('ascii')
-        self.data.append(const.SRL_TYPE_EXTEND)
-        self.data.append(const.SRL_EXT_VSTRING_UTF8 if any(x > 127 for x in components) else const.SRL_EXT_VSTRING_BINARY)
-        _write_varint(self.data, len(spelling))
-        self.data.extend(spelling)
-
     def write_regexp(self, value):
-        if isinstance(value, PerlRegexp):
-            pattern, modifiers = value
-        else:
-            flags = value.flags
-            modifiers = bytearray()
-            for flag, letters in ((re.I, b'i'), (re.M, b'm'), (re.S, b's'), (re.X, b'x'),
-                                  (re.A, b'aa'), (re.U, b'u'), (re.L, b'l')):
-                if flags & flag:
-                    flags &= ~int(flag)
-                    modifiers.extend(letters)
-            if flags:
-                raise SrlError('unsupported Python regexp flags')
-            pattern = value.pattern
-            modifiers = bytes(modifiers)
-        if not isinstance(pattern, (str, bytes)):
-            raise SrlError('regexp pattern must be text or bytes')
-        _validate_modifiers(modifiers)
+        pattern, modifiers = _regexp_parts(value)
         self.data.append(const.SRL_TYPE_REGEXP)
         self.write_string(pattern)
         self.write_string(modifiers)
