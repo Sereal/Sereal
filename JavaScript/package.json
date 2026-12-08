@@ -1,0 +1,13 @@
+{
+  "name": "sereal-javascript-build",
+  "private": true,
+  "description": "Build tooling for the Sereal JavaScript bundle in build/",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "node t/encoder.js && node t/malformed.js && node t/snappy.js && node t/perl_interop.js"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

@@ -1,10 +1,11 @@
 "use strict";
-declare module Zlib {
+declare namespace Zlib {
     class Deflate {
         constructor(arr: Uint8Array);
         compress(): Uint8Array;
     }
     class Inflate {
+        static decompressBounded(arr: Uint8Array, size: number): Uint8Array;
         constructor(arr: Uint8Array);
         decompress(): Uint8Array;
     }

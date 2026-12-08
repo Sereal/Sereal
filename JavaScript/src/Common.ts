@@ -1,5 +1,5 @@
 "use strict";
-module Sereal {
+namespace Sereal {
 
     export class SerealDocument {
         user_metadata: any;
@@ -14,6 +14,7 @@ module Sereal {
         eight_bit_field: { value: number, has_user_metadata?: boolean };
         body_compressed_length: number;
         body_uncompressed_length: number;
+        checksum_type: number;
     }
 
     export class PerlReference {
@@ -26,6 +27,38 @@ module Sereal {
 
     export class PerlObject {
         constructor(public name: string, public obj: Object) {
+        }
+    }
+
+    export class Float128 {
+        constructor(public wireBytes: Uint8Array) { }
+    }
+
+    export class VString {
+        constructor(public spelling: string, public value: string) { }
+
+        static parse(spelling: string): VString {
+            if (!spelling || !/^v?[0-9_]*(\.[0-9][0-9_]*)*$/.test(spelling) || /[\r\n]/.test(spelling))
+                throw new SerealException("invalid v-string spelling");
+            var components = spelling.replace(/^v/, "").split(".");
+            var value = "";
+            for (var i = 0; i < components.length; i++) {
+                var digits = components[i].replace(/_/g, "") || "0";
+                var point = Number(digits);
+                if (point > Consts.MAX_SAFE_INTEGER && typeof BigInt === "function") {
+                    var mask = (BigInt(1) << BigInt(64)) - BigInt(1);
+                    point = Number(BigInt(digits) & mask);
+                }
+                if (point > 0x10ffff)
+                    throw new SerealException("v-string component cannot be represented in JavaScript");
+                if (point <= 0xffff)
+                    value += String.fromCharCode(point);
+                else {
+                    point -= 0x10000;
+                    value += String.fromCharCode(0xd800 + (point >> 10), 0xdc00 + (point & 1023));
+                }
+            }
+            return new VString(spelling, value);
         }
     }
 
@@ -82,7 +115,10 @@ module Sereal {
 
     export class Utils {
         static bytesToString(arr: Uint8Array): string {
-            return String.fromCharCode.apply(null, arr);
+            var value = "";
+            for (var start = 0; start < arr.length; start += 8192)
+                value += String.fromCharCode.apply(null, arr.subarray(start, start + 8192));
+            return value;
         }
         static stringToBytes(str: string): Uint8Array {
             var arr = new Uint8Array(str.length);
@@ -101,7 +137,8 @@ module Sereal {
         /** (0x6c) + (0x72 << 8) + (0x73 << 16) + (0x3d << 24) == 0x6c72733d */
         MAGIC = 1039364716,
         /** (0x6c) + (0x72 << 8) + (0x73 << 16) + (0x3d << 24) == 0x6c72733d */
-        MAGIC_OLD = 1039364716,
+        MAGIC_OLD = 0x3d73726c,
+        MAX_SAFE_INTEGER = 9007199254740991,
         /** lower 5 bits */
         MASK_SHORT_BINARY_LEN = 31, 
         /** 0 0x00 0b00000000 small positive integer - value in low 4 bits (identity) */
@@ -182,16 +219,20 @@ module Sereal {
         OBJECT_FREEZE = 50,
         OBJECTV_FREEZE = 51,
         RESERVED_0 = 52,
+        NO = 52,
         RESERVED_1 = 53,
+        YES = 53,
         RESERVED_2 = 54,
         RESERVED_3 = 55,
         RESERVED_4 = 56,
+        FLOAT_128 = 56,
         CANONICAL_UNDEF = 57,
         FALSE = 58,
         TRUE = 59,
         /** @deprecated Reserved; use RESERVED_5 for metadata. */
         MANY = 60,
         RESERVED_5 = 60,
+        NEG_VARINT = 60,
         PACKET_START = 61,
         EXTEND = 62,
         PAD = 63,

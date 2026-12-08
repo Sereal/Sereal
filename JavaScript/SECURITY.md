@@ -4,10 +4,16 @@ This implementation is experimental. Use it with caution, especially with
 untrusted input; it may contain bugs, including security bugs.
 We welcome expert help to maintain and improve this port.
 
-This implementation supports Sereal protocol versions up to 3, as described
-in the [JavaScript README](README.md). It does not provide protocol v6 keyed
-checksum verification. A successful decode must not be treated as
-authentication of the packet or validation of the resulting application data.
+This implementation reads and writes portable values in protocol versions
+1 through 7. To require authenticated input, configure the decoder with a
+16-byte `checksumKey` and `requireChecksum: true`. The decoder verifies
+the checksum before interpreting metadata or decompressing the body.
+Applications should validate decoded values according to their own schema.
+
+Use `maxUncompressedSize` to limit the number of bytes produced when
+decompressing a body. The default is 256 MiB. Apply a separate limit to
+incoming packet sizes. See the [JavaScript README](README.md) for codec
+availability and supported values.
 
 Malformed input should produce a controlled error. Report inputs that crash
 the decoder, cause excessive resource use, or produce unexpected values.
