@@ -28,9 +28,10 @@ var (
 
 	// protocol version 6 checksum envelope
 	ErrChecksumVersion       = errors.New("sereal: checksummed documents require protocol version 6 or later")
-	ErrChecksumRequired      = errors.New("sereal: checksum policy require_key requires a checksummed document")
-	ErrChecksumKeyRequired   = errors.New("sereal: checksum policy require_key requires at least one checksum key")
+	ErrChecksumRequired      = errors.New("sereal: checksum policy requires a checksummed document")
+	ErrChecksumKeyRequired   = errors.New("sereal: checksum policy requires at least one checksum key")
 	ErrChecksumKeyMissing    = errors.New("sereal: checksummed document requires a key for its checksum type")
+	ErrChecksumTypeTooWeak   = errors.New("sereal: checksum type is below the policy minimum")
 	ErrChecksumUnknownType   = errors.New("sereal: unsupported checksum type")
 	ErrChecksumMismatch      = errors.New("sereal: checksum verification failed")
 	ErrChecksumPayloadLength = errors.New("sereal: checksummed payload length mismatch")
