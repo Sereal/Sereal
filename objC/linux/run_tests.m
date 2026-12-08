@@ -2,6 +2,7 @@
  * would, and exit non-zero on any failure. */
 #import "SenTestingKit/SenTestingKit.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 static int failures = 0, tests = 0;
 
