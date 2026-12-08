@@ -95,7 +95,6 @@ class SrlDecoder(object):
         self.perl_compatible = False
         self.offset_base = 0
         self.value_start = 0
-        self.copy_depth = 0
         self.depth = 0
         self.object_factory = object_factory if object_factory is not None else self._default_object_factory
         self.preserve_regexps = preserve_regexps
@@ -118,7 +117,6 @@ class SrlDecoder(object):
         self.tracked_items = {}
         self.blessed_items = {}
         self.scalar_references = {}
-        self.copy_depth = 0
         self.depth = 0
 
         return self._decode_header(read_metadata)
@@ -478,7 +476,7 @@ class SrlDecoder(object):
         if (tag & const.SRL_TRACK_BIT) != 0 or force_track_pos:
             tag = tag & ~const.SRL_TRACK_BIT
             track_pos = self.reader.tell() - 1 - self.offset_base
-            if perl_object is not None and not self.copy_depth:
+            if perl_object is not None:
                 self.blessed_items[track_pos] = perl_object
 
         cell = None
@@ -491,7 +489,7 @@ class SrlDecoder(object):
             # A bare array, hash or regexp already maps to a Python reference type.
             if not bare_referent:
                 cell = PerlReference()
-                if track_pos is not None and not self.copy_depth:
+                if track_pos is not None:
                     self.scalar_references[track_pos] = cell
 
         self.depth += 1
@@ -508,9 +506,6 @@ class SrlDecoder(object):
         return item
 
     def _get_copy(self):
-        if self.copy_depth > 0:
-            raise exception.SrlError('bad nested copy tag: recursive copy tag found')
-
         tag_pos = self.reader.tell() - 1
         offset = self.reader.read_varint()
         copy_pos = offset + self.offset_base
@@ -518,14 +513,22 @@ class SrlDecoder(object):
             raise exception.SrlError('bad copy tag: offset {} is not before the copy tag'.format(offset))
 
         curr_pos = self.reader.tell()
-
+        end = self.reader.length
         self.reader.seek(copy_pos, os.SEEK_SET)
-        self.copy_depth += 1
-        copy = self._decode_bytes()
-        self.copy_depth -= 1
-        self.reader.seek(curr_pos, os.SEEK_SET)
-
-        return copy
+        # Both the length prefix and the string payload must precede COPY.
+        self.reader.length = tag_pos
+        try:
+            tag = self.reader.read_uint8() & ~const.SRL_TRACK_BIT
+            if tag >= const.SRL_TYPE_SHORT_BINARY_0:
+                return self._decode_short_binary(tag)
+            if tag == const.SRL_TYPE_BINARY:
+                return self._decode_binary()
+            if tag == const.SRL_TYPE_STR_UTF8:
+                return self._decode_str_utf8()
+            raise exception.SrlError('bad copy tag: target at offset {} is not a string'.format(offset))
+        finally:
+            self.reader.length = end
+            self.reader.seek(curr_pos, os.SEEK_SET)
 
     def _decode_array(self, ln, track_pos):
         # every element takes at least one byte
@@ -563,7 +566,7 @@ class SrlDecoder(object):
             name = self._get_tracked_item(self.reader.read_varint())
         if self.object_factory is PerlObject:
             obj = PerlObject(name, frozen=frozen)
-            if track_pos is not None and not self.copy_depth:
+            if track_pos is not None:
                 self.blessed_items[track_pos] = obj
             # Backreferences to the underlying hash or array denote the blessed object.
             obj.data = self._decode_bytes(perl_object=obj)
@@ -640,7 +643,7 @@ class SrlDecoder(object):
         return self.reader.read_bin(ln)
 
     def _track_item(self, track_pos, item):
-        if track_pos is None or self.copy_depth > 0:
+        if track_pos is None:
             return item
         self.tracked_items[track_pos] = item
         return item

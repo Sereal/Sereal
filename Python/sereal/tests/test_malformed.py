@@ -113,6 +113,16 @@ class TestMalformed(unittest.TestCase):
         # ARRAYREF_2 [SHORT_BINARY_1 "a", COPY to offset 2]
         self.assertEqual(decode('4261612f02'), ['a', 'a'])
 
+    def test_copied_string_must_end_before_copy(self):
+        # At offset 3 the byte "a" looks like a SHORT_BINARY_1 with no payload.
+        self.assertRejected('4261612f03', 'unexpected end of input')
+
+    def test_copy_target_must_be_a_string_tag(self):
+        # Both REFN and PAD decode to the following string.
+        for prefix in ('28', '3f'):
+            with self.subTest(prefix=prefix):
+                self.assertRejected('42' + prefix + '61612f02', 'not a string')
+
     def test_snappy_document_type(self):
         # document type 1 (legacy non-incremental snappy) is invalid in v3/v4
         self.assertRejected('01', 'document type', header='3df3726c1300')
@@ -136,8 +146,7 @@ class TestMalformed(unittest.TestCase):
 
     def test_reused_decoder_after_failed_copy(self):
         decoder = SrlDecoder()
-        # ARRAYREF_3 ["a", COPY to offset 2, COPY to offset 4]: the second COPY
-        # targets the first, so the error is raised while inside a COPY
+        # The second COPY targets the first COPY.
         with self.assertRaises(SrlError) as cm:
             decoder.decode(bytes.fromhex(HEADER + '4361612f022f04'))
         self.assertIn('copy', str(cm.exception))

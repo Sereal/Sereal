@@ -232,26 +232,23 @@ class TestDecoderCompatibility(unittest.TestCase):
             [{'class': 'Foo', 'object': 1}, {'class': 'Foo', 'object': 2}],
         )
 
-    def test_copy_does_not_overwrite_tracked_items_at_source(self):
-        # ARRAYREF_3 [
-        #   ARRAYREF_1 [tracked SHORT_BINARY_1 "a"],  (outer at 1, inner at 2 -> "a")
-        #   tracked COPY 1,                           (at offset 5, tracks its own result)
-        #   REFP 3                                    (offset 3 is "a", must still be "a")
-        # ]
-        # Wait: byte offsets (1-based):
-        # 1: 0x43 ARRAYREF_3
-        # 2: 0x41 ARRAYREF_1
-        # 3: 0xe1 (0x61 | 0x80) tracked SHORT_BINARY_1
-        # 4: 0x61 "a"
-        # 5: 0xaf (0x2f | 0x80) tracked COPY
-        # 6: 0x02 (target offset 2: ARRAYREF_1)
-        # 7: 0x29 REFP
-        # 8: 0x05 (target offset 5: the tracked COPY)
-        body = bytes.fromhex('4341e161af022905')
-        res = SrlDecoder().decode(_wrap_packet(4, 0, body))
-        self.assertEqual(res, [['a'], ['a'], ['a']])
-        self.assertIs(res[1], res[2])
-        self.assertIsNot(res[0], res[1])
+    def test_tracked_copy_of_tracked_string(self):
+        for source, expected in ((b'\xe3abc', b'abc'), (b'\xa6\x03abc', b'abc'),
+                                 (b'\xa7\x03abc', 'abc')):
+            with self.subTest(source=source):
+                copy_offset = 2 + len(source)
+                # The last two elements refer to the source and the COPY result.
+                body = b'\x44' + source + bytes([0xaf, 2, 0x29, 2, 0x29, copy_offset])
+                values = SrlDecoder(bin_mode_classic=False).decode(_wrap_packet(4, 0, body))
+                self.assertEqual(values, [expected] * 4)
+                self.assertIs(values[0], values[2])
+                self.assertIs(values[1], values[3])
+
+    def test_objectv_reuses_copied_class_name(self):
+        # ["Foo", OBJECT (COPY 2) 1, OBJECTV 7 2]
+        body = b'\x43\x63Foo\x2c\x2f\x02\x01\x2d\x07\x02'
+        self.assertEqual(SrlDecoder().decode(_wrap_packet(4, 0, body)),
+                         ['Foo', {'class': 'Foo', 'object': 1}, {'class': 'Foo', 'object': 2}])
 
     def test_regexp_perl_preserve_flag(self):
         # REGEXP pattern "abc", flags "ip"
