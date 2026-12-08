@@ -3411,6 +3411,20 @@ srl_read_copy(pTHX_ srl_decoder_t *dec, SV* into)
     if (expect_false( target_start >= copytag_start )) {
         SRL_RDR_ERRORf1(dec->pbuf, "COPY target %d must precede its own tag", (int)ofs);
     }
+    {
+        /* COPY may only repeat a string. Encoders use it for repeated keys,
+         * class names and string values; a COPY of anything else was never
+         * legal, and repeating a large container a few bytes at a time lets
+         * a small document build an enormous structure. */
+        const U8 target_tag = *target_start & ~SRL_HDR_TRACK_FLAG;
+        if (expect_false( target_tag != SRL_HDR_BINARY
+                       && target_tag != SRL_HDR_STR_UTF8
+                       && ( target_tag < SRL_HDR_SHORT_BINARY_LOW
+                         || target_tag > SRL_HDR_SHORT_BINARY_HIGH ) ))
+        {
+            SRL_RDR_ERRORf1(dec->pbuf, "COPY target %d is not a string", (int)ofs);
+        }
+    }
     dec->save_pos= dec->buf.pos;
     dec->buf.pos= target_start;
     /* Bound the entire copied value, including lengths and nested values,
