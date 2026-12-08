@@ -14,6 +14,8 @@
 #import <Foundation/Foundation.h>
 #import "SrlFixtures.h"
 
+#include <float.h>
+
 static Sereal *sereal = nil;
 
 static NSData *fixture(NSString *name)
@@ -202,16 +204,16 @@ static char encoded_test[] = {
 
 - (void)testPerlRawFixtures
 {
-    for (int v = 1; v <= 6; v++)
+    for (int v = 1; v <= 7; v++)
         [self assertFixture:[NSString stringWithFormat:@"raw_v%d", v] version:v];
-    for (int v = 2; v <= 6; v++)
+    for (int v = 2; v <= 7; v++)
         [self assertFixture:[NSString stringWithFormat:@"header_v%d", v] version:v];
 }
 
 - (void)testPerlSnappyFixtures
 {
     [self assertFixture:@"snappy_incr_v1" version:1];
-    for (int v = 2; v <= 6; v++)
+    for (int v = 2; v <= 7; v++)
         [self assertFixture:[NSString stringWithFormat:@"snappy_v%d", v] version:v];
 }
 
@@ -287,6 +289,59 @@ static char encoded_test[] = {
     ASSERT_REJECTS("=\xF3rl\x06\x00\x3e\x26\x03" "1._", @"a v-string component starting with _");
     ASSERT_REJECTS("=\xF3rl\x06\x00\x3e\x26\x03" "300", @"a binary v-string above 127");
     ASSERT_REJECTS("=\xF3rl\x06\x00\x3e\x27\x03" "1.2", @"a UTF-8 v-string below 128");
+}
+
+// a v7 document: a LONG_DOUBLE declaration of format with the size of our long double, then body
+static NSData *declared(unsigned char format, const char *body, size_t length)
+{
+    NSMutableData *data = [NSMutableData dataWithBytes:"=\xF3rl\x07\x00\x3e\x01\x03\x01" length:10];
+    unsigned char descriptor[2] = { format, sizeof(long double) };
+    [data appendBytes:descriptor length:2];
+    [data appendBytes:body length:length];
+    return data;
+}
+
+- (void)testDeclarations
+{
+    // the format ID of this build's long double, on a little-endian host
+    unsigned char format = LDBL_MANT_DIG == 53 ? 1 : LDBL_MANT_DIG == 64 ? 2 : LDBL_MANT_DIG == 113 ? 3 : 127;
+    NSMutableData *value = [NSMutableData dataWithBytes:"\x24" length:1];
+    long double number = 2.5L;
+    [value appendBytes:&number length:sizeof number];
+
+    SrlDecoder *decoder = [[SrlDecoder alloc] init];
+    NSError *err = nil;
+    STAssertEqualObjects([decoder decode:declared(format, value.bytes, value.length) error:&err], @2.5,
+                         @"a declared LONG_DOUBLE should decode: %@", err);
+    STAssertEqualObjects([decoder decode:declared(format, "\x05", 1) error:&err], @5,
+                         @"a declaration with no LONG_DOUBLE after it should decode: %@", err);
+    STAssertEqualObjects(DECODE("=\xF3rl\x07\x00\x22\x00\x00\xc0\x3f"), @1.5, @"a v7 FLOAT is little endian");
+
+    NSData *bad[] = {
+        // a LONG_DOUBLE without a declaration
+        [NSData dataWithBytes:"=\xF3rl\x07\x00\x24" length:7],
+        // opaque and unknown layouts, and a format that is not ours
+        declared(127, value.bytes, value.length),
+        declared(5, value.bytes, value.length),
+        declared(format ^ 0x80, value.bytes, value.length),
+        // a second declaration
+        declared(format, "\x3e\x01\x03\x01\x01\x08\x05", 7),
+        // an unknown kind
+        [NSData dataWithBytes:"=\xF3rl\x07\x00\x3e\x01\x03\x02\x01\x08\x05" length:13],
+        // a descriptor of the wrong length, and a payload length past the end
+        [NSData dataWithBytes:"=\xF3rl\x07\x00\x3e\x01\x04\x01\x01\x08\x00\x05" length:14],
+        [NSData dataWithBytes:"=\xF3rl\x07\x00\x3e\x01\x09\x01\x01\x08" length:12],
+        // declarations after value decoding started, or tracked
+        [NSData dataWithBytes:"=\xF3rl\x07\x00\x41\x3e\x01\x03\x01\x01\x08\x05" length:14],
+        [NSData dataWithBytes:"=\xF3rl\x07\x00\xbe\x01\x03\x01\x01\x08\x05" length:13],
+        // only declarations, no value
+        declared(format, "", 0),
+        // [REFP, COPY] back into the declaration
+        declared(format, "\x41\x29\x01", 3),
+        declared(format, "\x41\x2f\x01", 3),
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+        [self assertRejects:bad[i].bytes length:bad[i].length what:[NSString stringWithFormat:@"bad declaration %zu", i]];
 }
 
 - (void)setUp

@@ -13,6 +13,7 @@
 #include "csnappy.h"
 
 #include <ctype.h>
+#include <float.h>
 #include <math.h>
 
 typedef struct __srl_decoder_t {
@@ -24,6 +25,7 @@ typedef struct __srl_decoder_t {
     BOOL     cpy;
     BOOL     b2s;
     unsigned char ver; // protocol version
+    unsigned char ldsz; // payload size a v7 LONG_DOUBLE declaration allows, 0 without one
     void *td; // tracking dictionary, owned through ARC bridging
     NSUInteger depth;
     NSUInteger maxdepth;
@@ -132,9 +134,13 @@ static ssize_t read_backref_offset(srl_decoder_t *dec, ssize_t tag)
     .cpy = YES,\
     .b2s = __src->b2s,\
     .ver = __src->ver,\
+    .ldsz = __src->ldsz,\
     .depth = __src->depth,\
     .maxdepth = __src->maxdepth\
 }\
+
+#define DOCUMENT_ERROR(...) \
+    @throw [NSException exceptionWithName:@"DecodeError" reason:[NSString stringWithFormat:__VA_ARGS__] userInfo:nil]
 
 #define REQUIRE_VERSION(__dec, __version, __tag) {\
     if ((__dec)->ver < (__version))\
@@ -288,24 +294,23 @@ static void create_decoders_lookup()
     
     decoders[SRL_HDR_FLOAT] = ^id (srl_decoder_t *dec) {
         float flNumber;
-        CHECK_REMAINING(dec, sizeof(float));
-        memcpy(&flNumber, dec->hdr + *dec->ofx + 1, sizeof(float));
-        *dec->ofx += sizeof(float);
+        read_float_payload(dec, &flNumber, sizeof(float));
         NSNumber *number = [NSNumber numberWithFloat:flNumber];
         return number;
     };
     
     decoders[SRL_HDR_DOUBLE] = ^id (srl_decoder_t *dec) {
         double dNumber;
-        CHECK_REMAINING(dec, sizeof(double));
-        memcpy(&dNumber, dec->hdr + *dec->ofx + 1, sizeof(double));
-        *dec->ofx += sizeof(double);
+        read_float_payload(dec, &dNumber, sizeof(double));
         NSNumber *number = [NSNumber numberWithDouble:dNumber];
         return number;
     };
     
     decoders[SRL_HDR_LONG_DOUBLE] = ^id (srl_decoder_t *dec) {
         long double ldNumber;
+        // v7 keeps the native layout, but only after a declaration showed it matches ours
+        if (dec->ver >= 7 && dec->ldsz != sizeof(long double))
+            @throw [NSException exceptionWithName:@"DecodeError" reason:@"LONG_DOUBLE requires a declaration" userInfo:nil];
         CHECK_REMAINING(dec, sizeof(long double));
         memcpy(&ldNumber, dec->hdr + *dec->ofx + 1, sizeof(long double));
         *dec->ofx += sizeof(long double);
@@ -353,7 +358,12 @@ static void create_decoders_lookup()
                                            reason:@"Offset to reference data is past the current offset"
                                          userInfo:nil];
 
-        return [trackingDictionary objectForKey:[NSNumber numberWithLongLong:offset]];
+        id obj = offset < dec->vst ? nil : [trackingDictionary objectForKey:[NSNumber numberWithLongLong:offset]];
+        if (!obj)
+            @throw [NSException exceptionWithName:@"BadRefp"
+                                           reason:[NSString stringWithFormat:@"No tracked item at offset %lld", offset - dec->bdy]
+                                         userInfo:nil];
+        return obj;
     };
     
     decoders[SRL_HDR_ALIAS] = decoders[SRL_HDR_REFP];
@@ -597,18 +607,76 @@ static NSError *decode_error(NSString *errorMessage)
                                                                 forKey:NSLocalizedDescriptionKey]];
 }
 
-#define DOCUMENT_ERROR(...) \
-    @throw [NSException exceptionWithName:@"DecodeError" reason:[NSString stringWithFormat:__VA_ARGS__] userInfo:nil]
-
 typedef struct {
     BOOL b2s;
     NSUInteger maxdepth;
 } srl_options_t;
 
-// decodes the single value that starts at buf[start]; body offsets count from buf[bdy + 1]
-// (version 2 and later) or from buf[0] (version 1); with must_end the value has to end at buf[end - 1]
+#define SRL_DECL_LONG_DOUBLE    1
+#define SRL_LD_BINARY64         1
+#define SRL_LD_X87              2
+#define SRL_LD_BINARY128        3
+#define SRL_LD_BIG_ENDIAN       0x80
+
+// the v7 LONG_DOUBLE format ID of this build's long double, 0 if it isn't one we can identify
+static unsigned char native_long_double_format(void)
+{
+    const long double sample = -0.1L;
+    const unsigned char *b = (const unsigned char *)&sample;
+    if (sizeof(long double) == 8 && LDBL_MANT_DIG == 53) {
+        if (b[0] == 0x9a && b[7] == 0xbf)
+            return SRL_LD_BINARY64;
+        if (b[0] == 0xbf && b[7] == 0x9a)
+            return SRL_LD_BINARY64 | SRL_LD_BIG_ENDIAN;
+    } else if (sizeof(long double) == 16 && LDBL_MANT_DIG == 113) {
+        if (b[0] == 0x9a && b[15] == 0xbf)
+            return SRL_LD_BINARY128;
+        if (b[0] == 0xbf && b[15] == 0x9a)
+            return SRL_LD_BINARY128 | SRL_LD_BIG_ENDIAN;
+    } else if ((sizeof(long double) == 12 || sizeof(long double) == 16) && LDBL_MANT_DIG == 64) {
+        if (b[0] == 0xcd && b[9] == 0xbf)
+            return SRL_LD_X87;
+        if (b[0] == 0xbf && b[9] == 0xcd)
+            return SRL_LD_X87 | SRL_LD_BIG_ENDIAN;
+    }
+    return 0;
+}
+
+// reads the declarations that may open a v7 body; like Perl, a LONG_DOUBLE declaration has to
+// describe our own long double exactly, and opaque or unknown layouts are refused
+static void read_declarations(srl_decoder_t *dec)
+{
+    ssize_t *index = dec->ofx;
+    while (*index + 2 < dec->len && (unsigned char)dec->hdr[*index + 1] == SRL_HDR_EXTEND
+           && dec->hdr[*index + 2] == SRL_EXT_DECLARE) {
+        *index += 2;
+        long long length = read_varint(dec);
+        CHECK_REMAINING(dec, length);
+        srl_decoder_t declaration = *dec;
+        declaration.len = *index + length + 1;
+        unsigned long long kind = read_varint(&declaration);
+        if (kind != SRL_DECL_LONG_DOUBLE)
+            DOCUMENT_ERROR(@"Unknown declaration kind %llu", kind);
+        if (dec->ldsz)
+            DOCUMENT_ERROR(@"Duplicate LONG_DOUBLE declaration");
+        if (declaration.len - *index - 1 != 2)
+            DOCUMENT_ERROR(@"Invalid LONG_DOUBLE declaration length");
+        unsigned char format = dec->hdr[*index + 1];
+        unsigned char size = dec->hdr[*index + 2];
+        unsigned char native = native_long_double_format();
+        if (!native || format != native || size != sizeof(long double))
+            DOCUMENT_ERROR(@"LONG_DOUBLE format mismatch (packet format %u, size %u; reader format %u, size %zu)",
+                           format, size, native, sizeof(long double));
+        dec->ldsz = size;
+        *index += 2;
+    }
+}
+
+// decodes the single value that starts at buf[start], after any v7 declarations if it is a
+// document body; body offsets count from buf[bdy + 1] (version 2 and later) or from buf[0]
+// (version 1); with must_end the value has to end at buf[end - 1]
 static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize_t end, ssize_t bdy,
-                       unsigned char version, BOOL must_end)
+                       unsigned char version, BOOL body, BOOL must_end)
 {
     ssize_t index = start - 1;
     srl_decoder_t dec = {
@@ -625,7 +693,12 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
     };
     id object = nil;
     @try {
-        if (start >= end)
+        if (body && version >= 7) {
+            read_declarations(&dec);
+            // back-references may not point into the declarations
+            dec.vst = index + 1;
+        }
+        if (index + 1 >= end)
             DOCUMENT_ERROR(@"Document body is empty");
         object = srl_decode(&dec);
         if (must_end && index != end - 1)
@@ -736,7 +809,7 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
     ssize_t end = total;
 
     if (header && version >= 2 && suffixSize > 0 && (bytes[suffixStart] & SRL_PROTOCOL_HDR_USER_DATA))
-        *header = decode_value(&opt, bytes, suffixStart + 1, suffixStart + suffixSize, suffixStart, version, NO);
+        *header = decode_value(&opt, bytes, suffixStart + 1, suffixStart + suffixSize, suffixStart, version, NO, NO);
 
     // version 1 offsets count from the start of the document, as if a decompressed body directly
     // followed the header; the header bytes are left zeroed, nothing reads them
@@ -766,7 +839,7 @@ static id decode_value(const srl_options_t *opt, char *buf, ssize_t start, ssize
         bodyEnd = headerLength + ulen;
     }
 
-    return decode_value(&opt, body, bodyStart, bodyEnd, version >= 2 ? bodyStart - 1 : 0, version, NO);
+    return decode_value(&opt, body, bodyStart, bodyEnd, version >= 2 ? bodyStart - 1 : 0, version, YES, NO);
 }
 
 @end
