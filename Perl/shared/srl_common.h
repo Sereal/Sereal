@@ -194,7 +194,13 @@ srl_handle_unknown_option_keys(pTHX_ AV *keys, SV *policy_value,
  * what it can hold, assuming SRL_STACK_BYTES_PER_LEVEL bytes per level and
  * keeping SRL_STACK_RESERVE bytes for the caller and for callbacks. Only
  * defaults go through here: an explicit max_recursion_depth is the
- * caller's to size. */
+ * caller's to size.
+ *
+ * An object may be used from threads with different stacks, for example
+ * one created in the main thread and cloned into a thread started with a
+ * small stack_size, so the limit is checked again on each call. Only the
+ * stack base, read from the thread information block, is compared; the
+ * VirtualQuery call that sizes the stack runs when it changes. */
 #ifndef SRL_STACK_BYTES_PER_LEVEL
 #   define SRL_STACK_BYTES_PER_LEVEL 1024
 #endif
@@ -230,8 +236,24 @@ srl_stack_limited_depth(UV depth)
         fits = SRL_STACK_MIN_DEPTH;
     return fits < depth ? fits : depth;
 }
+
+/* Set *limit from default_depth for the calling thread's stack, unless
+ * default_depth is 0 (an explicit limit) or *stack_base shows the limit
+ * was already computed for this stack. */
+static void
+srl_refresh_stack_limit(UV default_depth, void **stack_base, UV *limit)
+{
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    void *base = tib ? tib->StackBase : NULL;
+
+    if (!default_depth || (base && base == *stack_base))
+        return;
+    *limit = srl_stack_limited_depth(default_depth);
+    *stack_base = base;
+}
 #else
 #define srl_stack_limited_depth(depth) (depth)
+#define srl_refresh_stack_limit(default_depth, stack_base, limit) ((void)0)
 #endif
 
 #endif
