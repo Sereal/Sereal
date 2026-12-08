@@ -1464,6 +1464,8 @@ var Sereal;
     Sereal.Encoder = Encoder;
     const textEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
     const nonAscii = /[^\x00-\x7f]/;
+    const minimumInt64 = -(1n << 63n);
+    const uint64Limit = 1n << 64n;
     function utf8Length(value) {
         if (!nonAscii.test(value))
             return value.length;
@@ -1525,6 +1527,16 @@ var Sereal;
             this.storage[position++] = value;
             this.length = position;
         }
+        writeBigVarint(value) {
+            this.reserve(10);
+            var position = this.length;
+            while (value >= 128n) {
+                this.storage[position++] = Number(value & 127n) | 128;
+                value >>= 7n;
+            }
+            this.storage[position++] = Number(value);
+            this.length = position;
+        }
         writeDouble(value) {
             this.reserve(8);
             if (this.doubles == null)
@@ -1578,8 +1590,7 @@ var Sereal;
                 }
             }
             else if (typeof value === "bigint") {
-                var bound = BigInt(1) << BigInt(63);
-                if (value < -bound || value >= (bound << BigInt(1)))
+                if (value < minimumInt64 || value >= uint64Limit)
                     throw new Sereal.SerealException("integer outside the Sereal 64-bit range");
                 this.writeInteger(value);
             }
@@ -1604,27 +1615,28 @@ var Sereal;
                 this.data.writeVarint(vstring.spelling.length);
                 this.data.writeBytes(Sereal.Utils.stringToBytes(vstring.spelling));
             }
-            else if (Object.prototype.toString.call(value) === "[object Uint8Array]") {
-                if (value.length < 32)
-                    this.data.writeByte(96 + value.length);
-                else {
-                    this.data.writeByte(Sereal.Tags.BINARY);
-                    this.data.writeVarint(value.length);
-                }
-                this.data.writeBytes(value);
-            }
-            else if (Array.isArray(value) || this.isPlainObject(value)) {
-                this.writeAggregate(value, depth);
-            }
             else {
-                throw new Sereal.SerealException("unsupported JavaScript value");
+                var kind = Object.prototype.toString.call(value);
+                if (kind === "[object Uint8Array]") {
+                    if (value.length < 32)
+                        this.data.writeByte(96 + value.length);
+                    else {
+                        this.data.writeByte(Sereal.Tags.BINARY);
+                        this.data.writeVarint(value.length);
+                    }
+                    this.data.writeBytes(value);
+                }
+                else {
+                    var array = Array.isArray(value);
+                    if (!array && (kind !== "[object Object]" || !this.hasPlainPrototype(value)))
+                        throw new Sereal.SerealException("unsupported JavaScript value");
+                    this.writeAggregate(value, depth, array);
+                }
             }
         }
-        isPlainObject(value) {
-            if (Object.prototype.toString.call(value) !== "[object Object]")
-                return false;
+        hasPlainPrototype(value) {
             var prototype = Object.getPrototypeOf(value);
-            return prototype === null || Object.getPrototypeOf(prototype) === null;
+            return prototype === null || prototype === Object.prototype || Object.getPrototypeOf(prototype) === null;
         }
         writeInteger(value) {
             if (value >= -16 && value <= 15) {
@@ -1645,19 +1657,13 @@ var Sereal;
                 else {
                     if (typeof BigInt !== "function")
                         throw new Sereal.SerealException("large negative integers in protocol v1–v5 require BigInt");
-                    value = -BigInt(value) * BigInt(2) - BigInt(1);
+                    value = -BigInt(value) * 2n - 1n;
                 }
             }
-            if (typeof value === "number") {
+            if (typeof value === "number")
                 this.data.writeVarint(value);
-            }
-            else {
-                while (value >= BigInt(128)) {
-                    this.data.writeByte(Number(value & BigInt(127)) + 128);
-                    value >>= BigInt(7);
-                }
-                this.data.writeByte(Number(value));
-            }
+            else
+                this.data.writeBigVarint(value);
         }
         writeString(value) {
             if (textEncoder && typeof textEncoder.encodeInto === "function") {
@@ -1695,7 +1701,7 @@ var Sereal;
             if (1 + varintLength(offset) < this.data.length - start)
                 this.keyOffsets.set(key, offset);
         }
-        writeAggregate(value, depth) {
+        writeAggregate(value, depth, array) {
             var previous = this.tracked.get(value);
             if (previous !== undefined) {
                 this.data.trackTag(previous);
@@ -1705,7 +1711,7 @@ var Sereal;
             }
             this.data.writeByte(Sereal.Tags.REFN);
             this.tracked.set(value, this.data.length);
-            if (Array.isArray(value)) {
+            if (array) {
                 this.data.writeByte(Sereal.Tags.ARRAY);
                 this.data.writeVarint(value.length);
                 for (var i = 0; i < value.length; i++)
