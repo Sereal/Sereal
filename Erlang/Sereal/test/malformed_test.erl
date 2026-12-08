@@ -54,3 +54,15 @@ v1_copy_into_header_test_() ->
     [?_assertMatch({error, {_, 'COPY offset out of range'}},
                    catch sereal:decode(<<"=srl", 16#21, N, (binary:copy(<<"a">>, N))/binary, 4, 2, 4, 16#2f, 0>>, Opts))
      || N <- [0, 8, 64, 120], Opts <- [[], [{bytes_per_iter, 0}], [{bytes_per_iter, 1}]]].
+
+%% the state stack grew 64 entries at a time, so a large array took time
+%% quadratic in its length, all of it on one scheduler without yielding
+big_array_test_() ->
+    {timeout, 20, fun() ->
+        N = 1000000,
+        Doc = <<16#3d, 16#f3, 16#72, 16#6c, 3, 0, 16#28, 16#2b,
+                16#c0, 16#84, 16#3d, (binary:copy(<<1>>, N))/binary>>,
+        {T, {ok, [L]}} = timer:tc(fun() -> sereal:decode(Doc, [{arrayref_to_list}]) end),
+        ?assertEqual(N, length(L)),
+        ?assert(T < 5000000)
+    end}.

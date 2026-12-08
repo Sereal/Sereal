@@ -82,6 +82,7 @@ typedef struct {
 
     char*        status_stask_data;
     int          status_stack_size;
+    int          status_stack_failed; /* a push could not grow the stack */
     int          status_stack_top;
 
     int*         ref_stack_data;
@@ -427,6 +428,7 @@ decoder_new(ErlNifEnv* env)
     }
 
     result->status_stack_size = STACK_SIZE_INCR;
+    result->status_stack_failed = 0;
     result->status_stack_top = 0;
     result->options = 0;
 
@@ -518,20 +520,42 @@ status_stack_top(Decoder* d)
     return d->status_stack_top;
 }
 
+/* Make room for extra more states. The stack doubles as it grows: an
+ * aggregate pushes a state for every element, and growing by a fixed step
+ * made filling a large one quadratic, blocking the scheduler for seconds. */
+static int
+status_stack_reserve(Decoder* d, ErlNifSInt64 extra)
+{
+    ErlNifSInt64 need = (ErlNifSInt64)d->status_stack_top + extra;
+    ErlNifSInt64 new_sz;
+    char* tmp;
+
+    if (need <= d->status_stack_size)
+        return 1;
+    if (need > INT_MAX)
+        return 0;
+    new_sz = (ErlNifSInt64)d->status_stack_size * 2;
+    if (new_sz < need)
+        new_sz = need;
+    if (new_sz > INT_MAX)
+        new_sz = INT_MAX;
+
+    tmp = (char*) enif_realloc(d->status_stask_data, (size_t)new_sz);
+    if (tmp == NULL)
+        return 0;
+    memset(tmp + d->status_stack_size, ST_INVALID, (size_t)(new_sz - d->status_stack_size));
+    d->status_stask_data = tmp;
+    d->status_stack_size = (int)new_sz;
+    return 1;
+}
+
 void
 status_stack_push(Decoder* d, char val)
 {
-    if(d->status_stack_top >= d->status_stack_size) {
-        int new_sz = d->status_stack_size + STACK_SIZE_INCR;
-        char* tmp = (char*) enif_alloc(new_sz * sizeof(char));
-
-        memset(tmp, ST_INVALID, new_sz);
-        memcpy(tmp, d->status_stask_data, d->status_stack_size * sizeof(char));
-
-        enif_free(d->status_stask_data);
-        
-        d->status_stask_data = tmp;
-        d->status_stack_size = new_sz;
+    if (!status_stack_reserve(d, 1)) {
+        /* the decode loop sees this and fails the decode */
+        d->status_stack_failed = 1;
+        return;
     }
 
     d->status_stask_data[d->status_stack_top++] = val;
@@ -1095,6 +1119,11 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                 );
         }
 
+        if ( decoder->status_stack_failed ) {
+            result = dec_error(decoder, "out of memory");
+            goto done;
+        }
+
         if ( dec_current(decoder) == ST_DONE ) {
             
             debug_print("current state: ST_DONE\n");
@@ -1558,6 +1587,10 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                             result = dec_error(decoder, "HASH count exceeds the document");
                             goto done;
                         }
+                        if (!status_stack_reserve(decoder, 3 * int64_value)) {
+                            result = dec_error(decoder, "out of memory");
+                            goto done;
+                        }
 
                         while (int64_value-- > 0) {
                             status_stack_push(decoder, ST_HASH_PAIR);
@@ -1584,6 +1617,10 @@ decoder_iterate(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         /* every element takes at least one byte */
                         if (int64_value < 0 || int64_value > decoder->len - decoder->pos) {
                             result = dec_error(decoder, "ARRAY count exceeds the document");
+                            goto done;
+                        }
+                        if (!status_stack_reserve(decoder, int64_value)) {
+                            result = dec_error(decoder, "out of memory");
                             goto done;
                         }
                         while (int64_value-- > 0) {
