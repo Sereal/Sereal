@@ -100,6 +100,15 @@ func NewEncoderV6() *Encoder {
 	}
 }
 
+// NewEncoderV7 returns a new Encoder that writes protocol version 7 with
+// portable little-endian floating-point values.
+func NewEncoderV7() *Encoder {
+	return &Encoder{
+		CompressionThreshold: 1024,
+		version:              7,
+	}
+}
+
 var defaultEncoder = NewEncoderV3()
 
 // Marshal encodes body with the default encoder
@@ -186,7 +195,7 @@ func (e *Encoder) MarshalWithHeader(header interface{}, body interface{}) (b []b
 		if len(encBody) >= len(encHeader) {
 			encBody = encBody[len(encHeader):] // trim hacky bytes
 		}
-	case 2, 3, 4, 5, 6:
+	case 2, 3, 4, 5, 6, 7:
 		encBody = append(encBody, 0) // hack for 1-based offsets
 		encBody, err = e.encode(encBody, body, false, false, &state, remainingDepth)
 		if len(encBody) >= 1 {
@@ -519,7 +528,7 @@ func (e *Encoder) encodeIntfArray(by []byte, arr []interface{}, isRefNext bool, 
 		return nil, ErrMaxRecursionLimit
 	}
 
-	if e.PerlCompat && !isRefNext {
+	if (e.PerlCompat || e.version >= 7) && !isRefNext {
 		by = append(by, typeREFN)
 	}
 
@@ -545,7 +554,7 @@ func (e *Encoder) encodeStrMap(by []byte, m map[string]interface{}, isRefNext bo
 		return nil, ErrMaxRecursionLimit
 	}
 
-	if e.PerlCompat && !isRefNext {
+	if (e.PerlCompat || e.version >= 7) && !isRefNext {
 		by = append(by, typeREFN)
 	}
 
@@ -641,7 +650,7 @@ func (e *Encoder) encodeArray(by []byte, arr reflect.Value, isRefNext bool, stat
 		return nil, ErrMaxRecursionLimit
 	}
 
-	if e.PerlCompat && !isRefNext {
+	if (e.PerlCompat || e.version >= 7) && !isRefNext {
 		by = append(by, typeREFN)
 	}
 
@@ -665,7 +674,7 @@ func (e *Encoder) encodeMap(by []byte, m reflect.Value, isRefNext bool, state *m
 		return nil, ErrMaxRecursionLimit
 	}
 
-	if e.PerlCompat && !isRefNext {
+	if (e.PerlCompat || e.version >= 7) && !isRefNext {
 		by = append(by, typeREFN)
 	}
 
@@ -673,24 +682,28 @@ func (e *Encoder) encodeMap(by []byte, m reflect.Value, isRefNext bool, state *m
 	by = append(by, typeHASH)
 	by = varint(by, uint(len(keys)))
 
-	if e.PerlCompat {
-		var err error
-		for _, k := range keys {
-			by = e.encodeString(by, k.String(), true, state.strTable)
-			if by, err = e.encode(by, m.MapIndex(k), false, false, state, remainingDepth); err != nil {
-				return by, err
+	var err error
+	for _, k := range keys {
+		switch {
+		case e.version >= 7:
+			key := k
+			if key.Kind() == reflect.Interface {
+				key = key.Elem()
 			}
-		}
-	} else {
-		var err error
-		for _, k := range keys {
+			if key.Kind() != reflect.String {
+				return nil, errors.New("sereal: protocol version 7 requires string map keys")
+			}
+			by = e.encodeString(by, key.String(), true, state.strTable)
+		case e.PerlCompat:
+			by = e.encodeString(by, k.String(), true, state.strTable)
+		default:
 			if by, err = e.encode(by, k, true, false, state, remainingDepth); err != nil {
 				return by, err
 			}
+		}
 
-			if by, err = e.encode(by, m.MapIndex(k), false, false, state, remainingDepth); err != nil {
-				return by, err
-			}
+		if by, err = e.encode(by, m.MapIndex(k), false, false, state, remainingDepth); err != nil {
+			return by, err
 		}
 	}
 
@@ -708,7 +721,7 @@ func (e *Encoder) encodeStruct(by []byte, st reflect.Value, state *marshalState,
 	by = append(by, typeOBJECT)
 	by = e.encodeBytes(by, []byte(st.Type().Name()), true, state.strTable)
 
-	if e.PerlCompat {
+	if e.PerlCompat || e.version >= 7 {
 		// must be a reference
 		by = append(by, typeREFN)
 	}

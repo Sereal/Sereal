@@ -80,7 +80,7 @@ type mergerDoc struct {
 	bodyOffset int // 1-based
 }
 
-// NewMerger returns a merger using the latest sereal version
+// NewMerger returns a merger that writes the default protocol version.
 func NewMerger() *Merger {
 	return &Merger{
 		TopLevelElement:      TopLevelArrayRef,
@@ -106,6 +106,15 @@ func NewMergerV3() *Merger {
 	}
 }
 
+// NewMergerV7 returns a merger that writes protocol version 7.
+func NewMergerV7() *Merger {
+	return &Merger{
+		version:              7,
+		TopLevelElement:      TopLevelArrayRef,
+		CompressionThreshold: 1024,
+	}
+}
+
 func (m *Merger) initMerger() error {
 	if m.inited {
 		return nil
@@ -126,7 +135,7 @@ func (m *Merger) initMerger() error {
 	}
 
 	switch {
-	case m.version > ProtocolVersion:
+	case m.version > MaxProtocolVersion:
 		return fmt.Errorf("protocol version '%v' not yet supported", m.version)
 	case m.version < 3:
 		binary.LittleEndian.PutUint32(m.buf[:4], magicHeaderBytes)
@@ -141,12 +150,15 @@ func (m *Merger) initMerger() error {
 	// append top level tags
 	switch m.TopLevelElement {
 	case TopLevelArray:
-		m.buf = append(m.buf, typeARRAY)
+		if m.version >= 7 {
+			m.buf = append(m.buf, typeREFN)
+		}
 	case TopLevelArrayRef:
-		m.buf = append(m.buf, typeREFN, typeARRAY)
+		m.buf = append(m.buf, typeREFN)
 	default:
 		return errors.New("invalid TopLevelElement")
 	}
+	m.buf = append(m.buf, typeARRAY)
 
 	// remember len offset + pad bytes for length
 	m.lenOffset = len(m.buf)
@@ -180,7 +192,7 @@ func (m *Merger) Append(b []byte) (n int, err error) {
 	// never read past len(b), even where the capacity allows it
 	b = b[:len(b):len(b)]
 
-	docHeader, err := readHeader(b)
+	docHeader, err := checkHeader(b)
 	if err != nil {
 		return 0, err
 	}
@@ -188,6 +200,9 @@ func (m *Merger) Append(b []byte) (n int, err error) {
 	// the merged document cannot carry the checksums of its inputs
 	if docHeader.hasChecksum {
 		return 0, ErrChecksummedDocument
+	}
+	if docHeader.version >= 7 && m.version < 7 {
+		return 0, errors.New("sereal: merging protocol version 7 input requires NewMergerV7")
 	}
 
 	bodyStart := headerSize + docHeader.suffixSize
@@ -210,6 +225,12 @@ func (m *Merger) Append(b []byte) (n int, err error) {
 
 	if decomp != nil {
 		if doc.buf, err = decomp.decompress(nil, doc.buf, uncompressedLimit(m.MaxUncompressedSize)); err != nil {
+			return 0, err
+		}
+	}
+	if doc.version >= 7 {
+		doc.startIdx, err = declarationPrefixSize(doc.buf)
+		if err != nil {
 			return 0, err
 		}
 	}
@@ -296,6 +317,12 @@ func (m *Merger) Finish() (b []byte, err error) {
 
 				m.buf[4] |= byte(serealZlib) << 4
 
+			case ZstdCompressor:
+				if m.version < 4 {
+					return nil, errors.New("zstd compression only valid for v4 documents and up")
+				}
+				m.buf[4] |= byte(serealZstd) << 4
+
 			default:
 				return nil, errors.New("unknown compressor")
 			}
@@ -333,6 +360,9 @@ func (m *Merger) buildTrackTable(doc *mergerDoc) error {
 			tag == typeREGEXP, tag == typeOBJECT, tag == typeOBJECT_FREEZE:
 			idx++
 
+		case (tag == typeNO || tag == typeYES) && m.version >= 7 && doc.version >= 5:
+			idx++
+
 		case tag == typeEXTEND:
 			ln, err := extendSize(buf[idx:])
 			if err != nil {
@@ -353,7 +383,13 @@ func (m *Merger) buildTrackTable(doc *mergerDoc) error {
 		case tag == typeDOUBLE:
 			idx += 9 // 8 bytes + tag
 
+		case tag == typeFLOAT128 && m.version >= 7 && doc.version >= 5:
+			idx += 17
+
 		case tag == typeLONG_DOUBLE:
+			if m.version >= 7 {
+				return ErrUnsupportedLongDouble
+			}
 			idx += 17 // 16 bytes + tag
 
 		case tag == typeBINARY, tag == typeSTR_UTF8:
@@ -384,7 +420,7 @@ func (m *Merger) buildTrackTable(doc *mergerDoc) error {
 				return err
 			}
 			// the target must lie in the body, before this tag
-			if offset < -doc.bodyOffset || offset >= idx-doc.bodyOffset {
+			if offset < doc.startIdx-doc.bodyOffset || offset >= idx-doc.bodyOffset {
 				return fmt.Errorf("tag %d refers to invalid offset: %d", tag, offset)
 			}
 
@@ -443,6 +479,7 @@ func (m *Merger) mergeItems(doc *mergerDoc) error {
 	if maxDepth == 0 {
 		maxDepth = DefaultMaxRecursionDepth
 	}
+	refNext := false
 
 LOOP:
 	for didx < len(dbuf) {
@@ -478,6 +515,10 @@ LOOP:
 			mbuf = append(mbuf, dbuf[didx])
 			didx++
 
+		case tag == typeNO, tag == typeYES:
+			mbuf = append(mbuf, dbuf[didx])
+			didx++
+
 		case tag == typePAD, tag == typeREFN, tag == typeWEAKEN:
 			// this elemets are fake ones, so stack counter should not be decreased
 			// but, I don't want to create another if-branch, so fake it
@@ -501,14 +542,14 @@ LOOP:
 			mbuf = append(mbuf, dbuf[didx:didx+ln]...)
 			didx += ln
 
-		case tag == typeFLOAT, tag == typeDOUBLE, tag == typeLONG_DOUBLE, tag == typeSHORT_BINARY_0+1:
+		case tag == typeFLOAT, tag == typeDOUBLE, tag == typeLONG_DOUBLE, tag == typeFLOAT128, tag == typeSHORT_BINARY_0+1:
 			var length int
 			switch tag {
 			case typeFLOAT:
 				length = 5 // 4 bytes + tag
 			case typeDOUBLE:
 				length = 9 // 8 bytes + tag
-			case typeLONG_DOUBLE:
+			case typeLONG_DOUBLE, typeFLOAT128:
 				length = 17 // 16 bytes + tag
 			default:
 				length = 2
@@ -579,6 +620,9 @@ LOOP:
 			}
 
 		case tag == typeARRAY, tag == typeHASH:
+			if m.version >= 7 && !refNext {
+				return ErrCorrupt{errBareAggregate}
+			}
 			ln, sz, err := varintdecode(dbuf[didx+1:])
 			if err != nil {
 				return err
@@ -658,6 +702,9 @@ LOOP:
 		default:
 			return fmt.Errorf("unknown tag: %d (0x%x) at offset %d", tag, tag, didx)
 		}
+		if tag != typePAD {
+			refNext = tag == typeREFN
+		}
 
 		if maxDepth > 0 && len(stack) > maxDepth {
 			return ErrMaxRecursionLimit
@@ -721,6 +768,8 @@ func extendSize(b []byte) (int, error) {
 	}
 
 	switch b[1] {
+	case extDECLARE:
+		return 0, ErrCorrupt{errMisplacedDeclaration}
 	case extUNDEF_DEADLY:
 		// A merger must not copy this diagnostic tag into encoded output.
 		return 0, ErrUndefDeadlyTag

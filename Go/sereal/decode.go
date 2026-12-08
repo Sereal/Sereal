@@ -188,10 +188,7 @@ func checkHeader(b []byte) (serealHeader, error) {
 		return header, err
 	}
 
-	switch header.version {
-	case 1, 2, 3, 4, 5, 6:
-		break
-	default:
+	if header.version < 1 || header.version > MaxProtocolVersion {
 		return header, fmt.Errorf("document version '%d' not yet supported", header.version)
 	}
 
@@ -374,15 +371,23 @@ func (d *Decoder) UnmarshalHeaderBody(b []byte, vheader interface{}, vbody inter
 			// serealv2 documents have 1-based offsets :/
 			var idx int
 			body := b[bodyStart-1 : bodyEnd]
-			d.minOffset = 1
+			root := 1
+			if header.version >= 7 {
+				prefix, err := declarationPrefixSize(body[1:])
+				if err != nil {
+					return err
+				}
+				root += prefix
+			}
+			// Offsets include the declaration bytes, but cannot point to them.
+			d.minOffset = root
 			if ptr, ok := vbody.(*interface{}); ok && *ptr == nil {
-				idx, err = d.decode(body, 1, ptr)
+				idx, err = d.decode(body, root, ptr)
 			} else {
-				idx, err = d.decodeViaReflection(body, 1, bodyValue.Elem())
+				idx, err = d.decodeViaReflection(body, root, bodyValue.Elem())
 			}
 
-			// an uncompressed checksummed payload must hold exactly one value
-			if err == nil && header.hasChecksum && decomp == nil && idx != len(body) {
+			if err == nil && header.hasChecksum && (decomp == nil || header.version >= 7) && idx != len(body) {
 				err = ErrChecksumPayloadLength
 			}
 		}
@@ -548,6 +553,9 @@ func (d *Decoder) decodeValue(by []byte, idx int, ptr *interface{}) (int, error)
 
 	case tag == typeDOUBLE:
 		*ptr, idx, err = d.decodeDouble(by, idx)
+
+	case tag == typeLONG_DOUBLE && d.docVersion >= 7:
+		return 0, ErrUnsupportedLongDouble
 
 	case tag == typeTRUE:
 		*ptr = true
@@ -763,8 +771,8 @@ func (d *Decoder) decodeNegVarint(by []byte, idx int) (int, int, error) {
 	return int(-int64(m)), idx + sz, nil
 }
 
-// decodeExtend decodes the id following an EXTEND tag (protocol version 6)
-// and its payload: v-strings (*PerlVString) or the diagnostic UNDEF_DEADLY.
+// decodeExtend reads value tags. The body reader handles declarations before
+// decoding the root value.
 func (d *Decoder) decodeExtend(by []byte, idx int) (interface{}, int, error) {
 	if d.docVersion < 6 {
 		return nil, 0, ErrCorrupt{errExtendVersion}
@@ -778,6 +786,10 @@ func (d *Decoder) decodeExtend(by []byte, idx int) (interface{}, int, error) {
 	idx++
 
 	switch id {
+	case extDECLARE:
+		if d.docVersion >= 7 {
+			return nil, 0, ErrCorrupt{errMisplacedDeclaration}
+		}
 	case extUNDEF_DEADLY:
 		if d.UndefDeadlyPolicy == "die" {
 			return nil, 0, ErrUndefDeadlyTag
@@ -799,6 +811,35 @@ func (d *Decoder) decodeExtend(by []byte, idx int) (interface{}, int, error) {
 	}
 
 	return nil, 0, ErrCorrupt{errUnknownExtend}
+}
+
+// declarationPrefixSize checks the v7 body prefix without interpreting native
+// float bytes. Go has no native LONG_DOUBLE value type.
+func declarationPrefixSize(body []byte) (int, error) {
+	if len(body) < 2 || body[0] != typeEXTEND || body[1] != extDECLARE {
+		return 0, nil
+	}
+	length, size := binary.Uvarint(body[2:])
+	if size <= 0 || length > uint64(len(body)-2-size) {
+		return 0, ErrCorrupt{errBadDeclaration}
+	}
+	start := 2 + size
+	end := start + int(length)
+	kind, size := binary.Uvarint(body[start:end])
+	if size <= 0 || kind != 1 || end-start-size != 2 {
+		return 0, ErrCorrupt{errBadDeclaration}
+	}
+	format, nativeSize := body[end-2]&0x7f, body[end-1]
+	if format < 1 || format > 4 {
+		return 0, ErrUnsupportedLongDouble
+	}
+	if nativeSize == 0 {
+		return 0, ErrCorrupt{errBadDeclaration}
+	}
+	if len(body)-end >= 2 && body[end] == typeEXTEND && body[end+1] == extDECLARE {
+		return 0, ErrCorrupt{errBadDeclaration}
+	}
+	return end, nil
 }
 
 // decodeVString decodes <len varint> <spelling> of an EXTEND VSTRING; the
@@ -1149,6 +1190,9 @@ func (d *Decoder) decodeValueViaReflection(by []byte, idx int, ptr reflect.Value
 			return 0, err
 		}
 		ptr.SetFloat(val)
+
+	case tag == typeLONG_DOUBLE && d.docVersion >= 7:
+		return 0, ErrUnsupportedLongDouble
 
 	case tag == typeFLOAT128:
 		var val *Float128

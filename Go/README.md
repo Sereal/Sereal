@@ -50,13 +50,21 @@ A panic while decoding, merging or inspecting a document, including one raised
 by a user `UnmarshalBinary` method, is returned as an error; runtime errors and
 panic values that are neither errors nor strings wrap `ErrDecodePanic`.
 
-Protocol v6 and checksums
+Protocol v7 and checksums
 -------------------------
 
-The decoder reads protocol versions 1 to 6. `NewEncoderV6()` writes version 6,
-which encodes negative integers below -16 as `NEG_VARINT` and perl v-strings
-(`sereal.PerlVString`) as `EXTEND VSTRING`. A zero-value `Encoder{}` still
+The decoder reads protocol versions 1 to 7. `NewEncoderV7()` emits portable
+little-endian floats and writes aggregates as references. `sereal.Float128`
+holds the 16 wire bytes of a binary128 value. Pass little-endian bytes when
+writing v7. Go rejects native `LONG_DOUBLE` values. A zero-value `Encoder{}`
 writes version 3.
+
+`NewMergerV7()` accepts v7 input and writes v7 output. When it merges older
+documents, their floats must already use little-endian byte order and their
+arrays and hashes must already be encoded as references.
+
+Protocol versions 6 and 7 encode negative integers below -16 as `NEG_VARINT`
+and Perl v-strings (`sereal.PerlVString`) as `EXTEND VSTRING`.
 
 `UNDEF_DEADLY` is the diagnostic extension `EXTEND 255` (bytes `3e ff`).
 It is intended primarily for testing decoder behavior, not normal data.
@@ -66,7 +74,7 @@ It is intended primarily for testing decoder behavior, not normal data.
 No compliant encoder may emit this tag; the merger rejects it. Extension
 ID 0 remains unassigned. The byte sequence inside string data is ordinary data.
 
-Version 6 documents can carry a keyed SipHash checksum envelope. An encoder
+Version 6 and 7 documents can carry a keyed SipHash checksum envelope. An encoder
 signs with exactly one of `ChecksumV0Key` (SipHash-2-4, 64-bit),
 `ChecksumV1Key` (SipHash-2-4-128) or `ChecksumV2Key` (SipHash-3-6-128); a
 decoder verifies with the key of the document's checksum type:
@@ -74,7 +82,7 @@ decoder verifies with the key of the document's checksum type:
 ```go
 key := sereal.PrepareChecksumKey([]byte("my secret"), nil)
 
-enc := sereal.NewEncoderV6()
+enc := sereal.NewEncoderV7()
 enc.ChecksumV2Key = &key
 packet, err := enc.Marshal(value)
 
