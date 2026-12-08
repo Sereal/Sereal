@@ -1,0 +1,30 @@
+-module(encoder_fix_test).
+-include_lib("eunit/include/eunit.hrl").
+
+rt(V) -> rt(V, []).
+rt(V, Opts) -> sereal:decode(sereal:encode(V, Opts), [{arrayref_to_list}]).
+
+empty_map_test() ->
+    ?assertEqual(<<"3DF3726C030050">>, binary:encode_hex(sereal:encode(#{}))),
+    ?assertMatch({ok, [#{}]}, rt(#{})).
+
+atom_with_nul_test() ->
+    ?assertEqual({ok, [<<"a", 0, "b">>]}, rt('a\0b')).
+
+%% incompressible input used to overrun buffers sized to the input
+incompressible_test_() ->
+    R = crypto:strong_rand_bytes(200000),
+    [?_assertEqual({ok, [R]}, rt(R, [O])) || O <- [{zlib, 9}, {snappy}, {zlib, 0}]].
+
+%% the encoder's scratch buffer was one static array shared by every
+%% scheduler thread
+concurrent_test() ->
+    Self = self(),
+    Values = [{N, [N, lists:seq(1, N rem 50), list_to_binary(integer_to_list(N * 7919)),
+                   -N * 1000000000000, #{<<"k">> => N}]} || N <- lists:seq(1, 64)],
+    [spawn_link(fun() ->
+         Ok = lists:all(fun(_) -> rt(V) =:= {ok, [V]} end, lists:seq(1, 300)),
+         Self ! {N, Ok}
+     end) || {N, V} <- Values],
+    Results = [receive {N, Ok} -> Ok end || {N, _} <- Values],
+    ?assert(lists:all(fun(X) -> X end, Results)).

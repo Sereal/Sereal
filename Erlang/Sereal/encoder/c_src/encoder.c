@@ -40,7 +40,6 @@ static ERL_NIF_TERM parse_options(ErlNifEnv* env, SerealConstants *st, EncoderDa
 
 static void prepend(EncoderData *encoder_data, char* buffer, int len);
 static void write_byte(EncoderData* encoder_data, unsigned char c);
-static void write_bytes(EncoderData* encoder_data, char cs[]);
 static void write_n_bytes(EncoderData* encoder_data, char *cs, int len);
 static void write_header(ErlNifEnv* env, EncoderData* encoder_data);
 
@@ -116,7 +115,10 @@ enum TAGS {
 };
 
 #define BUF_SIZE 4096
-static char buffer[BUF_SIZE];
+/* scratch for varints, atom names and Snappy's working memory; NIF calls
+ * run concurrently on several scheduler threads, so each needs its own */
+static _Thread_local char buffer[BUF_SIZE];
+static _Thread_local int varint_len;
 
 static int
 load(ErlNifEnv* env, void** priv, ERL_NIF_TERM info)
@@ -290,7 +292,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                     /* v6+: NEG_VARINT holds the magnitude, 1 .. 2**63 */
                     write_byte(encoder_data, SRL_HDR_NEG_VARINT);
                     encode_varint((ErlNifUInt64) -(int64Value + 1) + 1);
-                    write_bytes(encoder_data, buffer);
+                    write_n_bytes(encoder_data, buffer, varint_len);
                     break;
                 }
 
@@ -302,7 +304,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
                 /* b. encode as varint */
                 encode_varint(uint64Value);
-                write_bytes(encoder_data, buffer);
+                write_n_bytes(encoder_data, buffer, varint_len);
 
                 break;
 
@@ -315,7 +317,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                 write_byte(encoder_data, SRL_HDR_VARINT);
 
                 encode_varint(uint64Value);
-                write_bytes(encoder_data, buffer);
+                write_n_bytes(encoder_data, buffer, varint_len);
 
                 break;
 
@@ -375,7 +377,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                 if ( encoder_data->utf8_binaries && is_utf8_text(binValue.data, binValue.size) ) {
                     write_byte(encoder_data, SRL_HDR_STR_UTF8);
                     encode_varint(binValue.size);
-                    write_bytes(encoder_data, buffer);
+                    write_n_bytes(encoder_data, buffer, varint_len);
 
                 /* default BINARY tag */
                 } else if ( binValue.size <= 31 ) {
@@ -386,7 +388,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
                     /* encode length */
                     encode_varint(binValue.size);
-                    write_bytes(encoder_data, buffer);
+                    write_n_bytes(encoder_data, buffer, varint_len);
                 }
 
                 write_n_bytes(encoder_data, binValue.data, binValue.size);
@@ -410,14 +412,14 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
                     /* encode length */
                     encode_varint(uintValue);
-                    write_bytes(encoder_data, buffer);
+                    write_n_bytes(encoder_data, buffer, varint_len);
                 }
 
                 if ( !enif_get_atom(env, term, buffer, uintValue + 1, ERL_NIF_LATIN1) ) {
                     return PARSE_ERROR( "Ill-formed atom");
                 }
  
-                write_bytes(encoder_data, buffer);
+                write_n_bytes(encoder_data, buffer, uintValue);
 
                 break;
 
@@ -438,7 +440,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
                     /* encode length */
                     encode_varint(uintValue);
-                    write_bytes(encoder_data, buffer);
+                    write_n_bytes(encoder_data, buffer, varint_len);
                 }
 
                 /* Add list elements to unparse list of input, but before reverse it */
@@ -483,7 +485,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
                     /* encode length */
                     encode_varint(map_size);
-                    write_bytes(encoder_data, buffer);
+                    write_n_bytes(encoder_data, buffer, varint_len);
                 }
 
                 ErlNifMapIterator iterator;
@@ -492,8 +494,9 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                 }
 
                 ERL_NIF_TERM key, value;
-                do {
+                if ( map_size > 0 ) do {
                     if ( !enif_map_iterator_get_pair(env, &iterator, &key, &value) ) {
+                        enif_map_iterator_destroy(env, &iterator);
                         return PARSE_ERROR( "Ill-formed map: failed to get pair" );
                     }
 
@@ -502,6 +505,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
                     input = enif_make_list_cell(env, key, input);
 
                 } while ( enif_map_iterator_next(env, &iterator) );
+                enif_map_iterator_destroy(env, &iterator);
             }
             break;
 #endif /* SEREAL_MAP_SUPPORT */
@@ -530,7 +534,7 @@ ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arg
 
                     /* encode length */
                     encode_varint(uintValue);
-                    write_bytes(encoder_data, buffer);
+                    write_n_bytes(encoder_data, buffer, varint_len);
                 }
 
                 ERL_NIF_TERM head;
@@ -592,10 +596,10 @@ static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEn
         }
 
         encode_varint(encoder_data->index);
-        prepend(encoder_data, buffer, strlen(buffer));
+        prepend(encoder_data, buffer, varint_len);
 
         encode_varint(uncompressed_length);
-        prepend(encoder_data, buffer, strlen(buffer));
+        prepend(encoder_data, buffer, varint_len);
 
     } else if ( encoder_data->snappy_level != -1 ) {
         debug_print("Compressing as snappy level: %d\n", encoder_data->snappy_level);
@@ -605,7 +609,7 @@ static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEn
         }
 
         encode_varint(encoder_data->index);
-        prepend(encoder_data, buffer, strlen(buffer));
+        prepend(encoder_data, buffer, varint_len);
     }
 
     debug_print("Writing header\n");
@@ -707,11 +711,6 @@ static void ensure_size(EncoderData* encoder_data, size_t size) {
 static void write_byte(EncoderData* encoder_data, unsigned char c) {
     ensure_size(encoder_data, encoder_data->index + 1);
     encoder_data->buffer.data[encoder_data->index++] = c;
-}
-
-static void write_bytes(EncoderData* encoder_data, char cs[]) {
-    int len = strlen(cs);
-    write_n_bytes(encoder_data, cs, len);
 }
 
 static void write_n_bytes(EncoderData* encoder_data, char *cs, int len) {
@@ -874,7 +873,7 @@ static void encode_varint(ErlNifUInt64 intValue) {
     }
 
     buffer[index++] = intValue;
-    buffer[index]   = 0;
+    varint_len = index;
 }
 
 static ERL_NIF_TERM zlib_compress(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData* encoder_data) {
@@ -882,7 +881,7 @@ static ERL_NIF_TERM zlib_compress(SerealConstants *sereal_constants, ErlNifEnv *
     debug_print("Zlib compression\n");
 
     ErlNifBinary compressed; 
-    if ( !enif_alloc_binary(encoder_data->buffer.size, &compressed) ) {
+    if ( !enif_alloc_binary(compressBound(encoder_data->index), &compressed) ) {
         return make_error(sereal_constants, env, "Allocation of compressed buffer failed");
     }
 
@@ -894,6 +893,7 @@ static ERL_NIF_TERM zlib_compress(SerealConstants *sereal_constants, ErlNifEnv *
                                        encoder_data->index, 
                                        encoder_data->zlib_level )) ) {
         
+        enif_release_binary(&compressed);
         return make_error( sereal_constants,
                            env,
                            mz_error(status) );
@@ -915,7 +915,7 @@ static ERL_NIF_TERM snappy_compress(SerealConstants *sereal_constants, ErlNifEnv
 
     ErlNifBinary compressed; 
 
-    if ( !enif_alloc_binary(encoder_data->buffer.size, &compressed) ) {
+    if ( !enif_alloc_binary(csnappy_max_compressed_length(encoder_data->index), &compressed) ) {
         return make_error(sereal_constants, env, "Allocation of compressed buffer failed");
     }
 
