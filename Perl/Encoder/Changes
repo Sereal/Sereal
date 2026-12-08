@@ -16,6 +16,10 @@ Revision history for Perl extension Sereal-Encoder
       end of the enclosing block, so repeated calls in one block reuse the
       encoder instead of each running on a copy. Add an undocumented
       operational_flags accessor for tests. Thanks to James Rouzier.
+    * Fix the pointer table's item count when an entry is deleted. The
+      encoder deletes entries when it skips a value it cannot represent,
+      and the overcount could make its seen-reference tables grow
+      without need.
     * On Windows, lower the default and paranoid recursion limits to
       what the stack left at each call can hold, so a stock perl.exe
       with a 1 MB stack reports the depth error instead of crashing. An
