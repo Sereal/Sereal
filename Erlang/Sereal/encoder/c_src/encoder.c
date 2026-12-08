@@ -14,6 +14,14 @@
 
 #include "utils.h"
 
+#include "zstd/zstd.h"
+
+/* srl_siphash.h is written against Perl's headers */
+#include <stdint.h>
+#define U64TYPE uint64_t
+#define SRL_STATIC_INLINE static inline
+#include "srl_siphash.h"
+
 #define PARSE_ERROR(MSG) parse_error( sereal_constants, env, MSG, term )  
                                      
 typedef struct {
@@ -24,6 +32,12 @@ typedef struct {
 
     int zlib_level;
     int snappy_level;
+
+    int zstd_level;     /* {zstd, Level}; -1 when unused */
+
+    int checksum_mode;  /* checksum type 0-2 ({checksum_mode, v1|v2|v3}); -1 for none */
+    int has_checksum_key;
+    unsigned char checksum_key[16];
 
     int version;        /* protocol version written, {protocol, N}; 3 by default */
     int utf8_binaries;  /* {utf8_binaries}: write UTF-8 text binaries as STR_UTF8 */
@@ -47,6 +61,8 @@ static void encode_varint(ErlNifUInt64);
 
 static ERL_NIF_TERM zlib_compress(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData* encoder_data);
 static ERL_NIF_TERM snappy_compress(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData* encoder_data);
+static ERL_NIF_TERM zstd_compress(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData* encoder_data);
+static ERL_NIF_TERM add_checksum(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData* encoder_data);
 
 ERL_NIF_TERM srl_encoder_setup(ErlNifEnv* env, int count, const ERL_NIF_TERM arguments[]);
 ERL_NIF_TERM srl_encoder_parse(ErlNifEnv* env, int count, const ERL_NIF_TERM arguments[]);
@@ -610,10 +626,24 @@ static ERL_NIF_TERM encoder_finalize(SerealConstants *sereal_constants, ErlNifEn
 
         encode_varint(encoder_data->index);
         prepend(encoder_data, buffer, varint_len);
+
+    } else if ( encoder_data->zstd_level != -1 ) {
+
+        if ( (error = zstd_compress(sereal_constants, env, encoder_data)) ) {
+            return error;
+        }
+
+        /* <compressed length varint> <frame declaring its content size> */
+        encode_varint(encoder_data->index);
+        prepend(encoder_data, buffer, varint_len);
     }
 
     debug_print("Writing header\n");
     write_header(env, encoder_data);
+
+    if ( encoder_data->checksum_mode >= 0 && (error = add_checksum(sereal_constants, env, encoder_data)) ) {
+        return error;
+    }
 
     ERL_NIF_TERM binary = enif_make_binary(env, &encoder_data->buffer);
     ERL_NIF_TERM result = enif_make_sub_binary(env, binary, 0, encoder_data->index);
@@ -785,6 +815,41 @@ static ERL_NIF_TERM parse_options(ErlNifEnv *env, SerealConstants *sereal_consta
             }
             encoder_data->version = version;
 
+        } else if ( enif_is_identical(option[0], enif_make_atom(env, "zstd")) ) {
+
+            int level = ZSTD_CLEVEL_DEFAULT;
+            if ( arity == 2 && !(enif_get_int(env, option[1], &level) && level >= 1 && level <= ZSTD_maxCLevel()) ) {
+                return make_error( sereal_constants, env, "Zstd level should be an integer between 1 and 22" );
+            }
+            if ( arity > 2 ) {
+                return make_error( sereal_constants, env, "Zstd takes at most a level" );
+            }
+            encoder_data->zstd_level = level;
+
+        } else if ( arity == 2 && enif_is_identical(option[0], enif_make_atom(env, "checksum_key")) ) {
+
+            ErlNifBinary key;
+            if ( !enif_inspect_binary(env, option[1], &key) || key.size != 16 ) {
+                return make_error( sereal_constants, env, "checksum_key must be a 16-byte binary (see sereal:prepare_checksum_key/1)" );
+            }
+            memcpy(encoder_data->checksum_key, key.data, 16);
+            encoder_data->has_checksum_key = 1;
+            if ( encoder_data->checksum_mode < 0 )
+                encoder_data->checksum_mode = 2;    /* v3, Perl's default */
+
+        } else if ( arity == 2 && enif_is_identical(option[0], enif_make_atom(env, "checksum_mode")) ) {
+
+            /* v1: SipHash-2-4-64, v2: SipHash-2-4-128, v3: SipHash-3-6-128 */
+            int mode;
+            if      ( enif_is_identical(option[1], enif_make_atom(env, "v1")) ) mode = 0;
+            else if ( enif_is_identical(option[1], enif_make_atom(env, "v2")) ) mode = 1;
+            else if ( enif_is_identical(option[1], enif_make_atom(env, "v3")) ) mode = 2;
+            else if ( enif_get_int(env, option[1], &mode) && mode >= 1 && mode <= 3 ) mode -= 1;
+            else {
+                return make_error( sereal_constants, env, "checksum_mode should be v1, v2 or v3" );
+            }
+            encoder_data->checksum_mode = mode;
+
         } else if ( arity == 1 && enif_is_identical(option[0], enif_make_atom(env, "utf8_binaries")) ) {
 
             encoder_data->utf8_binaries = 1;
@@ -810,6 +875,19 @@ static ERL_NIF_TERM parse_options(ErlNifEnv *env, SerealConstants *sereal_consta
         }
 
 
+    }
+
+    if ( (encoder_data->zlib_level != -1) + (encoder_data->snappy_level != -1) + (encoder_data->zstd_level != -1) > 1 ) {
+        return make_error( sereal_constants, env, "Choose only one of zlib, snappy and zstd" );
+    }
+    if ( encoder_data->zstd_level != -1 && encoder_data->version < 4 ) {
+        return make_error( sereal_constants, env, "Zstd needs {protocol, 4} or later" );
+    }
+    if ( encoder_data->checksum_mode >= 0 && !encoder_data->has_checksum_key ) {
+        return make_error( sereal_constants, env, "checksum_mode needs a checksum_key" );
+    }
+    if ( encoder_data->has_checksum_key && encoder_data->version < 6 ) {
+        return make_error( sereal_constants, env, "Checksums need {protocol, 6} or later" );
     }
 
     return 0;
@@ -852,6 +930,13 @@ static void write_header(ErlNifEnv* env, EncoderData* encoder_data) {
 
     } else if ( encoder_data->snappy_level != -1 ) {
         buffer[4] |= SRL_PROTOCOL_ENCODING_SNAPPY_INCREMENTAL;
+
+    } else if ( encoder_data->zstd_level != -1 ) {
+        buffer[4] |= SRL_PROTOCOL_ENCODING_ZSTD;
+    }
+
+    if ( encoder_data->checksum_mode >= 0 ) {
+        buffer[4] |= SRL_PROTOCOL_ENCODING_CHECKSUM;
     }
 
     /* optional suffix size */
@@ -937,6 +1022,81 @@ static ERL_NIF_TERM snappy_compress(SerealConstants *sereal_constants, ErlNifEnv
     return 0;
 }
 
+static ERL_NIF_TERM zstd_compress(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData* encoder_data) {
+
+    ErlNifBinary compressed;
+    if ( !enif_alloc_binary(ZSTD_compressBound(encoder_data->index), &compressed) ) {
+        return make_error(sereal_constants, env, "Allocation of compressed buffer failed");
+    }
+
+    /* ZSTD_compress writes the content size into the frame header, which
+     * Sereal readers require */
+    size_t length = ZSTD_compress( compressed.data, compressed.size,
+                                   encoder_data->buffer.data, encoder_data->index,
+                                   encoder_data->zstd_level );
+    if ( ZSTD_isError(length) ) {
+        enif_release_binary(&compressed);
+        return make_error(sereal_constants, env, "Zstd compression failed");
+    }
+
+    enif_release_binary(&encoder_data->buffer);
+
+    encoder_data->buffer = compressed;
+    encoder_data->index  = length;
+
+    return 0;
+}
+
+/* Wrap the finished document in the v6+ keyed checksum envelope:
+ *   <header> <TYPE-U8> <TAG-LENGTH-VARINT> <TAG> <PAYLOAD-LENGTH-VARINT> <PAYLOAD>
+ * where the payload is everything after the header. The SipHash input is
+ * the packet up to the tag, then the payload length varint and the payload. */
+static ERL_NIF_TERM add_checksum(SerealConstants *sereal_constants, ErlNifEnv *env, EncoderData* encoder_data) {
+
+    const size_t header_len  = SRL_MAGIC_STRLEN + 1 + 1;   /* empty header suffix */
+    const size_t payload_len = encoder_data->index - header_len;
+    const size_t tag_len     = encoder_data->checksum_mode == 0 ? 8 : 16;
+
+    encode_varint(payload_len);
+    unsigned char plen[16];
+    const size_t plen_len = varint_len;
+    memcpy(plen, buffer, plen_len);
+
+    ErlNifBinary out;
+    const size_t prefix_len = header_len + 2;                /* type and tag length bytes */
+    if ( !enif_alloc_binary(prefix_len + tag_len + plen_len + payload_len, &out) ) {
+        return make_error(sereal_constants, env, "Allocation of checksummed output failed");
+    }
+
+    unsigned char *o = out.data;
+    memcpy(o, encoder_data->buffer.data, header_len);
+    o[header_len]     = (unsigned char) encoder_data->checksum_mode;
+    o[header_len + 1] = (unsigned char) tag_len;
+    unsigned char *tag  = o + prefix_len;
+    unsigned char *rest = tag + tag_len;
+    memcpy(rest, plen, plen_len);
+    memcpy(rest + plen_len, encoder_data->buffer.data + header_len, payload_len);
+
+    srl_siphash_ctx sip;
+    srl_siphash_init(&sip, encoder_data->checksum_key, (U8) encoder_data->checksum_mode);
+    srl_siphash_update(&sip, o, prefix_len);
+    srl_siphash_update(&sip, rest, plen_len + payload_len);
+    if ( tag_len == 16 ) {
+        srl_siphash_final128(&sip, tag);
+    } else {
+        srl_u64 digest = srl_siphash_final64(&sip);
+        size_t i;
+        for ( i = 0; i < 8; i++ )
+            tag[i] = (unsigned char) (digest >> (8 * i));
+    }
+
+    enif_release_binary(&encoder_data->buffer);
+    encoder_data->buffer = out;
+    encoder_data->index  = out.size;
+
+    return 0;
+}
+
 static int init_encoder_data(EncoderData* encoder_data){
 
     if ( !enif_alloc_binary(BUF_SIZE, &encoder_data->buffer) ) {
@@ -946,6 +1106,9 @@ static int init_encoder_data(EncoderData* encoder_data){
     encoder_data->index   = 0;
     encoder_data->options = 0;
     encoder_data->zlib_level = encoder_data->snappy_level = -1;
+    encoder_data->zstd_level = -1;
+    encoder_data->checksum_mode = -1;
+    encoder_data->has_checksum_key = 0;
     encoder_data->version = SRL_ERLANG_PROTOCOL_VERSION;
     encoder_data->utf8_binaries = 0;
     encoder_data->bytes_per_iteration = DEFAULT_BYTES_PER_ITERATION;
