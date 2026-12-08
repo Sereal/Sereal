@@ -11,6 +11,10 @@ Revision history for Perl extension Sereal-Decoder
 ****************************************************************
 
 7.011
+    * On Windows, MSVC Release builds merged the get_sereal_checksum and
+      validate_sereal_checksum ops into one function, so B::Concise and
+      other op introspection showed both under the second name. Their code
+      now differs.
     * Copyright notices name Yves Orton alongside Steffen Mueller, with the
       years each has worked on Sereal.
     * Reject a Snappy body that ends inside the offset of a copy. Bundled
