@@ -268,6 +268,7 @@ declare namespace Sereal {
     class DataReader {
         constructor(data: any);
         view: DataView;
+        bytes: Uint8Array;
         pos: number;
         readString(length: number): string;
         readFloat(): number;
@@ -283,6 +284,7 @@ declare namespace Sereal {
         readByte(): number;
         readVarInt(): number;
         readInteger(): any;
+        private readLongInteger;
         readBytes(length?: number): Uint8Array;
         get absPos(): number;
         toHex(): string;

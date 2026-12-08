@@ -9,13 +9,27 @@ namespace Sereal {
 
         constructor(data: any) {
             this.view = DataReader.toDataView(data);
+            var view = this.view;
+            this.bytes = view == null ? new Uint8Array(0) : new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
             this.pos = 0;
         }
 
         view: DataView;
+        // The same bytes as view: indexing them is cheaper than getUint8.
+        // Reads past the end still go through view, which throws.
+        bytes: Uint8Array;
         pos: number;
 
         readString(length: number): string {
+            // Short strings are built in place rather than from a new view.
+            var pos = this.pos;
+            if (length < 12 && length >= 0 && length <= this.remaining()) {
+                var bytes = this.bytes, s = "";
+                for (var i = 0; i < length; i++)
+                    s += String.fromCharCode(bytes[pos + i]);
+                this.pos = pos + length;
+                return s;
+            }
             var arr = this.readBytes(length);
             var s = Utils.bytesToString(arr);
             return s;
@@ -59,8 +73,9 @@ namespace Sereal {
         }
 
         readByte(): number {
-            var value = this.view.getUint8(this.pos);
-            this.pos++;
+            var pos = this.pos;
+            var value = pos < this.bytes.length ? this.bytes[pos] : this.view.getUint8(pos);
+            this.pos = pos + 1;
             return value;
         }
 
@@ -72,13 +87,22 @@ namespace Sereal {
         }
 
         readInteger(): any {
+            var pos = this.pos;
+            if (pos < this.bytes.length && this.bytes[pos] < 128) {
+                this.pos = pos + 1;
+                return this.bytes[pos];
+            }
+            return this.readLongInteger();
+        }
+
+        private readLongInteger(): any {
             var start = this.pos;
-            var value = 0;
-            for (var shift = 0; shift <= 63; shift += 7) {
+            var value = 0, scale = 1;
+            for (var shift = 0; shift <= 63; shift += 7, scale *= 128) {
                 var byte = this.readByte();
                 if (shift === 63 && byte > 1)
                     throw new SerealException("varint exceeds 64 bits");
-                value += (byte & 127) * Math.pow(2, shift);
+                value += (byte & 127) * scale;
                 if (byte < 128) {
                     if (value <= Consts.MAX_SAFE_INTEGER)
                         return value;

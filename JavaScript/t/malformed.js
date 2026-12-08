@@ -528,5 +528,33 @@ ok(new Sereal.Decoder({maxDepth: 1}).decodeDocument(v3doc(scalarRefs)).body !== 
     check(frozen.Sereal, vm.runInContext("Uint8Array", frozen), "a frozen Object.prototype does not block shadowing keys",
         [["toString", 1], ["__proto__", 2], ["y", 3]], { toString: 1, ["__proto__"]: 2, y: 3 });
 })();
+
+// Varints, short and long strings, and reads past the end of the input.
+(function () {
+    var OOB = /^RangeError: Offset is outside the bounds of the DataView$/;
+    rejects("", OOB, "empty body reads past the end");
+    rejects("20", OOB, "VARINT without bytes reads past the end");
+    rejects("20ff", OOB, "truncated VARINT reads past the end");
+    rejects("2080", OOB, "VARINT with a continuation at the end reads past the end");
+    rejects("26", OOB, "BINARY without a length reads past the end");
+    rejects("65616263", /^byte length exceeds remaining input$/, "SHORT_BINARY past the end");
+    rejects("2605616263", /^byte length exceeds remaining input$/, "short BINARY past the end");
+    rejects("260d" + repeat("61", 12), /^byte length exceeds remaining input$/, "long BINARY past the end");
+    rejects("20ffffffffffffffffff02", /^varint exceeds 64 bits$/, "VARINT over 64 bits");
+    rejects("20ffffffffffffffffffff01", /^varint exceeds 64 bits$/, "VARINT over ten bytes");
+    rejects("26ffffffffffffff7f", /safe integer range/, "BINARY length beyond the safe integer range");
+    [["2000", 0], ["207f", 127], ["208001", 128], ["20ff7f", 16383], ["20808001", 16384],
+     ["20ffffffff0f", 4294967295], ["20ffffffffffffff0f", 9007199254740991]].forEach(function (c) {
+        ok(decode(c[0]) === c[1], "VARINT " + c[1]);
+    });
+    ok(decode("2080808080808080808001") === BigInt("9223372036854775808"), "VARINT 2^63 is a BigInt");
+    ok(decode("20" + repeat("80", 7) + "10") === BigInt("9007199254740992"), "VARINT 2^53 is a BigInt");
+    decodes("6a" + Buffer.from("abcdefghij").toString("hex"), "abcdefghij", "SHORT_BINARY of 10 bytes");
+    decodes("6b" + Buffer.from("abcdefghijk").toString("hex"), "abcdefghijk", "SHORT_BINARY of 11 bytes");
+    decodes("6c" + Buffer.from("abcdefghijkl").toString("hex"), "abcdefghijkl", "SHORT_BINARY of 12 bytes");
+    decodes("63e9ff00", "éÿ\u0000", "SHORT_BINARY is Latin-1");
+    decodes("2614" + repeat("e9", 20), repeat("é", 20), "long BINARY is Latin-1");
+    decodes("42" + "6161" + "20ff01", ["a", 255], "values after a short string");
+})();
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");
