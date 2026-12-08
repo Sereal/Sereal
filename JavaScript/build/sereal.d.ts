@@ -1,4 +1,4 @@
-declare module Sereal.Checksum {
+declare namespace Sereal.Checksum {
     enum Policy {
         Die = 0,
         VerifyIfAvailable = 1,
@@ -6,7 +6,7 @@ declare module Sereal.Checksum {
         IgnoreWarn = 3,
         RequireV1 = 4,
         RequireV2 = 5,
-        RequireV3 = 6,
+        RequireV3 = 6
     }
     function parsePolicy(name: string): Policy;
     function requiredMode(policy: Policy): number;
@@ -15,7 +15,7 @@ declare module Sereal.Checksum {
     function digest(key: Uint8Array, type: number, ...parts: Uint8Array[]): Uint8Array;
     function prepareKey(secret?: Uint8Array, salt?: Uint8Array): Uint8Array;
 }
-declare module Sereal {
+declare namespace Sereal {
     class SerealDocument {
         user_metadata: any;
         body: any;
@@ -59,7 +59,7 @@ declare module Sereal {
         constructor(obj: Object);
     }
     class SerealException extends Error {
-        msg: string;
+        msg?: string;
         constructor(msg?: string);
     }
     class WeakReference {
@@ -110,7 +110,7 @@ declare module Sereal {
         /** 127 0x7f 0b01111111 <BYTES> - binary/latin1 string, length encoded in low 5 bits of tag */
         SHORT_BINARY_HIGH = 127,
         /** 128 0x80 0b10000000 if this bit is set track the item */
-        TRACK_FLAG = 128,
+        TRACK_FLAG = 128
     }
     enum Tags {
         POS_0 = 0,
@@ -246,10 +246,10 @@ declare module Sereal {
         SHORT_BINARY_28 = 124,
         SHORT_BINARY_29 = 125,
         SHORT_BINARY_30 = 126,
-        SHORT_BINARY_31 = 127,
+        SHORT_BINARY_31 = 127
     }
 }
-declare module Sereal {
+declare namespace Sereal {
     class Compression {
         static DEFAULT_MAX_SIZE: number;
         private static native;
@@ -258,11 +258,10 @@ declare module Sereal {
         static inflate(data: Uint8Array, size: number, limit: number): Uint8Array;
         static zstdCompress(data: Uint8Array): Uint8Array;
         static zstdDecompress(data: Uint8Array, limit: number): Uint8Array;
-        private static zstdFrameSize(data, limit);
+        private static zstdFrameSize;
     }
 }
-declare function BigInt(value: number | string): any;
-declare module Sereal {
+declare namespace Sereal {
     /**
      * A wrapper for DataView that also handles its own position index
      */
@@ -285,14 +284,14 @@ declare module Sereal {
         readVarInt(): number;
         readInteger(): any;
         readBytes(length?: number): Uint8Array;
-        absPos: number;
+        get absPos(): number;
         toHex(): string;
         hasRemaining(): boolean;
         remaining(): number;
         static toDataView(data: any): DataView;
     }
 }
-declare module Sereal {
+declare namespace Sereal {
     interface DecoderOptions {
         checksumKey?: Uint8Array;
         checksumPolicy?: string;
@@ -329,19 +328,19 @@ declare module Sereal {
         constructor(options?: DecoderOptions);
         init(data: any): void;
         decodeDocument(data?: any): SerealDocument;
-        private _decodeDocument(data?);
-        private readChecksum(start);
-        private checkPayloadEnd(reader);
+        private _decodeDocument;
+        private readChecksum;
+        private checkPayloadEnd;
         decodeDocumentBody(data?: Uint8Array, headerLength?: number): any;
-        private decodePayload(body, isBody, offsetBase);
-        private readDeclaration();
-        private requireVersion(version, tag);
+        private decodePayload;
+        private readDeclaration;
+        private requireVersion;
         read(): any;
         deflate(): Uint8Array;
         read_weaken(): any;
         read_alias(): any;
         read_object_v(): PerlObject;
-        private perlObject(className, structure);
+        private perlObject;
         read_refp(): any;
         read_refn(): any;
         read_double(): number;
@@ -364,8 +363,8 @@ declare module Sereal {
         read_pad(): any;
         /** Read a short binary ISO-8859-1 (latin1) string, the lower bits of the tag hold the length */
         read_short_binary(tag: number): any;
-        private readBinaryBytes(length);
-        private readText(role);
+        private readBinaryBytes;
+        private readText;
         read_UTF8(): string;
         read_zigzag(): any;
         read_neg_varint(): any;
@@ -382,8 +381,7 @@ declare module Sereal {
         mapTagReaders(): void;
     }
 }
-declare var WeakMap: any;
-declare module Sereal {
+declare namespace Sereal {
     interface EncoderOptions {
         checksumKey?: Uint8Array;
         checksumPolicy?: string;
@@ -398,7 +396,7 @@ declare module Sereal {
         encode(value: any, metadata?: any): Uint8Array;
     }
 }
-declare module Zlib {
+declare namespace Zlib {
     class Deflate {
         constructor(arr: Uint8Array);
         compress(): Uint8Array;
@@ -425,7 +423,7 @@ interface String {
     padLeft(totalLength: number, paddingChar: string): string;
     last(): string;
 }
-declare module Sereal {
+declare namespace Sereal {
     /**
      * Snappy block format (https://github.com/google/snappy/blob/main/format_description.txt):
      * a varint holding the uncompressed length, then literal and copy elements.
@@ -437,13 +435,13 @@ declare module Sereal {
         static MAX_EXPANSION: number;
         static decompress(input: Uint8Array, limit?: number): Uint8Array;
         static compress(input: Uint8Array): Uint8Array;
-        private static compressBlock(input, start, end, output);
-        private static emitLiteral(input, from, to, output);
-        private static emitCopy(offset, len, output);
-        private static emitCopy2(offset, len, output);
-        private static load32(input, i);
+        private static compressBlock;
+        private static emitLiteral;
+        private static emitCopy;
+        private static emitCopy2;
+        private static load32;
         /** 32-bit multiplication without Math.imul, which ES5 lacks */
-        private static mul32(a, b);
+        private static mul32;
         static pushVarint(output: number[], value: number): void;
     }
 }
