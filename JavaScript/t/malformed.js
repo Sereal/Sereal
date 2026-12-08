@@ -556,5 +556,15 @@ ok(new Sereal.Decoder({maxDepth: 1}).decodeDocument(v3doc(scalarRefs)).body !== 
     decodes("2614" + repeat("e9", 20), repeat("é", 20), "long BINARY is Latin-1");
     decodes("42" + "6161" + "20ff01", ["a", 255], "values after a short string");
 })();
+
+// COPY reads only bytes before its own tag, wherever the target points.
+decodes("4264616261782f04", ["abax", "ax"], "COPY into an earlier string that ends before the COPY");
+decodes("4267616261260263782f06", ["aba&\u0002cx", "cx"], "COPY of an embedded BINARY that fits");
+decodes("42662702cebb61612f03", ["'\u0002\u00ce\u00bbaa", "\u03bb"], "COPY of an embedded STR_UTF8 that fits");
+rejects("426261652f04", /^byte length exceeds remaining input$/, "COPY whose SHORT_BINARY runs past the COPY tag");
+rejects("42636126052f04", /^byte length exceeds remaining input$/, "COPY whose BINARY runs past the COPY tag");
+rejects("426261262f04", /^RangeError: Offset is outside the bounds of the DataView$/, "COPY whose BINARY length is the COPY tag");
+rejects("4264612680802f04", /^RangeError: Offset is outside the bounds of the DataView$/, "COPY whose BINARY length runs into the COPY tag");
+rejects("42642702ce412f03", /^URIError: URI malformed$/, "COPY of malformed STR_UTF8");
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");

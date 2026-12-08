@@ -1277,6 +1277,17 @@ var Sereal;
             else
                 throw new Sereal.SerealException("COPY target " + offset + " is not a string");
             // A COPY reads only the earlier string, leaving tracking to the COPY tag itself.
+            // When the string ends before the COPY tag, read it in place.
+            if (Decoder.copyFits(original.bytes, copyPos + 1, tag, tagPos)) {
+                var resume = original.pos;
+                original.pos = copyPos + 1;
+                try {
+                    return readString.call(this, tag);
+                }
+                finally {
+                    original.pos = resume;
+                }
+            }
             this.reader = new Sereal.DataReader(original.asUint8Array().subarray(copyPos + 1, tagPos));
             try {
                 return readString.call(this, tag);
@@ -1284,6 +1295,20 @@ var Sereal;
             finally {
                 this.reader = original;
             }
+        }
+        // Whether the string body of a tag, starting at pos, with its length
+        // varint for BINARY and STR_UTF8, ends at or before end.
+        static copyFits(bytes, pos, tag, end) {
+            if (tag >= Sereal.Consts.SHORT_BINARY_LOW)
+                return pos + (tag & Sereal.Consts.MASK_SHORT_BINARY_LEN) <= end;
+            var length = 0, scale = 1;
+            for (var i = 0; i < 8 && pos < end; i++, scale *= 128) {
+                var byte = bytes[pos++];
+                length += (byte & 127) * scale;
+                if (byte < 128)
+                    return pos + length <= end;
+            }
+            return false;
         }
         getClassByName(name) {
             throw new Error();

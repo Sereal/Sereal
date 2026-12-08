@@ -380,6 +380,7 @@ declare namespace Sereal {
         track(pos: number, val: Object): void;
         getTracked(pos: number): any;
         read_copy(): any;
+        private static copyFits;
         getClassByName(name: string): Function;
         bless(ctor: Function, obj: Object): Object;
         mapTagReaders(): void;
