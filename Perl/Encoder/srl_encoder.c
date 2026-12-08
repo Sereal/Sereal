@@ -395,6 +395,13 @@ srl_callback_begin(pTHX_ srl_encoder_t *enc, SV *value, SV *reference)
         } else {
             HV *hash = (HV *)container;
             UV i;
+#if PERL_VERSION < 36 && !defined(XPERL_VERSION)
+            /* Older Perls can move the buckets the first time a hash is
+             * iterated. Initialize unused iterator state before recording
+             * the storage address so keys() in a callback can leave it alone. */
+            if (frame->sorted_count && !SvOOK((SV *)hash))
+                (void)hv_iterinit(hash);
+#endif
             frame->storage = HvARRAY(hash);
             frame->limit = HvMAX(hash);
             frame->count = HvUSEDKEYS(hash);
