@@ -487,9 +487,8 @@ module Sereal {
 
         // Rewrites a Perl pattern for JavaScript: with noCapture, unnamed
         // groups become (?:...) as under Perl's n; with asciiSpace, \s and \S
-        // match only the ASCII spaces Perl's a allows. Escapes and bracket
-        // classes are skipped over; inside a class \s becomes the ASCII list,
-        // while \S, which has no such spelling there, is left as it is.
+        // use Perl's ASCII space rules. Inside a class \s becomes the ASCII
+        // list and \S is rejected because it cannot be substituted there.
         static rewritePerlPattern(pattern: string, noCapture: boolean, asciiSpace: boolean): string {
             var SPACES = "\\t\\n\\v\\f\\r ";
             var out = "", i = 0, n = pattern.length, inClass = false;
@@ -499,9 +498,11 @@ module Sereal {
                     var e = pattern.charAt(i + 1);
                     if (asciiSpace && e === "s")
                         out += inClass ? SPACES : "[" + SPACES + "]";
-                    else if (asciiSpace && e === "S" && !inClass)
+                    else if (asciiSpace && e === "S") {
+                        if (inClass)
+                            throw new SerealException("Perl /a with \\S inside a character class is unsupported");
                         out += "[^" + SPACES + "]";
-                    else
+                    } else
                         out += pattern.substr(i, 2);
                     i += 2;
                     continue;

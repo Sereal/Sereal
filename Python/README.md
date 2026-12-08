@@ -94,20 +94,22 @@ or `ignore-warn` raises `ValueError`.
   `PerlReference` instances. The `value` attribute holds the referent.
   Repeated references share the wrapper. Lists and dictionaries continue
   to represent ordinary array and hash references.
-- The decoder normally compiles patterns with Python's `re` module, and
-  a Perl regexp, which Perl always blesses into `Regexp`, decodes to the
-  compiled pattern itself; an explicit `object_factory` still receives
-  it as `Regexp`. Perl's named groups `(?<name>...)` and `(?'name'...)`
-  become Python's `(?P<name>...)`, and `\k<name>`, `\k{name}` and
-  `\g{name}` become `(?P=name)`. Perl's `n` turns unnamed groups into
-  `(?:...)`, so numbered groups and backreferences count as in Perl. `d`
-  and `p` do not change what matches and are ignored, and `xx` becomes
-  `re.VERBOSE`, so blanks inside a bracket class stay literal. For exact
-  Perl syntax and modifiers, pass `preserve_regexps=True` to read a
-  `PerlRegexp(pattern, modifiers)` that the encoder can write back. Use
-  `bin_mode_classic=False` to preserve byte patterns. Other Perl-only
-  syntax, such as recursion or `\g` with a number, may not compile in
-  Python.
+- The decoder normally returns a compiled `re.Pattern` for a Perl
+  regexp. An explicit `object_factory` still receives the `Regexp` class
+  and its pattern. The decoder rewrites unnamed captures under Perl's
+  `n` as `(?:...)` and keeps named groups and group conditions. Perl's
+  named groups `(?<name>...)` and `(?'name'...)` become Python's
+  `(?P<name>...)`, and `\k<name>`, `\k{name}` and `\g{name}` become
+  `(?P=name)`. Other Perl-only syntax, such as recursion or `\g` with a
+  number, may not compile in Python.
+- Python uses its own default matching rules for Perl `d` and ignores
+  `p`. The `u` flag applies to text patterns and the locale flag `l`
+  applies to byte patterns. Perl `xx` becomes `re.VERBOSE`, so blanks
+  inside a bracket class stay literal. Patterns Python's engine cannot
+  compile raise `SrlError`.
+- Pass `preserve_regexps=True` to keep the Perl pattern and modifiers
+  as a `PerlRegexp(pattern, modifiers)` that the encoder can write back.
+  Use `bin_mode_classic=False` to preserve byte patterns.
 - Perl compatibility notes:
   - `BINARY` / `SHORT_BINARY` strings with non-UTF-8 bytes (such as raw bytes or Latin-1 Perl strings) require `bin_mode_classic=False`
   - `OBJECT` / `OBJECTV` / `OBJECT_FREEZE` / `OBJECTV_FREEZE` invoke `object_factory(classname, data)`

@@ -363,6 +363,9 @@ ok(noCapture.test("abb") && !noCapture.test("aba"), "Perl n counts groups as Per
 // Perl a keeps \s to ASCII spaces; JavaScript's \s also matches U+00A0.
 var asciiSpace = perlDoc("3df3726c03002c665265676578702831645e5c73246161");   // qr/^\s$/a
 ok(asciiSpace.test(" ") && asciiSpace.test("\u000b") && !asciiSpace.test("\u00a0"), "Perl a keeps \\s ASCII");
+// qr/^[\S]$/a from Perl. The class would reject U+00A0 under JavaScript's rules.
+rejectsWith(function () { perlDoc("3df3726c07002c665265676578702831665e5b5c535d246161"); },
+    /inside a character class/, "Perl a rejects \\S inside a character class");
 ok(Sereal.Decoder.rewritePerlPattern("[]a](b)", true, false) === "[\\]a](?:b)", "a leading ] stays literal in a class");
 if (failed) process.exitCode = 1;
 console.log(failed ? "# " + failed + " of " + count + " failed" : "# all " + count + " passed");

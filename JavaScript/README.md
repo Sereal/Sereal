@@ -53,15 +53,19 @@ regular expression patterns use JavaScript strings in both modes.
 
 The decoder rejects native `LONG_DOUBLE` values and opaque `LONG_DOUBLE`
 declarations. Floats use little-endian byte order in every version. This
-excludes v1 to v6 documents from big-endian producers. Perl regular
-expressions become plain `RegExp` objects, with Perl's `i`, `m` and `s`
-as the same flags. JavaScript's `\w` and `\d` are always ASCII, as under
-Perl's `a`, so a pattern marked `u` or `l` keeps ASCII rules; under `a`,
-`\s` and `\S` are narrowed to the ASCII spaces too, except for `\S`
-inside a bracket class. Perl's `n` turns unnamed groups into `(?:...)`,
-so numbered groups and backreferences count as in Perl. `d` and `p` are
-ignored. JavaScript has nothing like `x` or `xx`, so the decoder rejects
-them. Perl-only pattern syntax may match differently.
+excludes v1 to v6 documents from big-endian producers.
+
+Perl regular expressions become plain `RegExp` objects using JavaScript's
+matching rules. The decoder passes through `i`, `m` and `s` and rewrites
+unnamed captures under Perl's `n` as `(?:...)`. For Perl's `a`, it narrows
+`\s` to ASCII whitespace and adjusts `\S` to its complement. The decoder
+rejects `\S` inside a character class, where it cannot preserve the
+complement. JavaScript's `\w` and `\d` remain ASCII for Perl `u` and `l`
+patterns, and JavaScript uses its own whitespace rules without `a`.
+
+The decoder ignores `d` and `p`, and rejects `x` and `xx`. Perl-only
+syntax, Unicode case folding and locale-sensitive matches can differ
+between engines.
 
 ## Keyed checksums
 

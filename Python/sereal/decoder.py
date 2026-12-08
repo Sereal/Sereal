@@ -46,6 +46,7 @@ class PerlReference:
 
 
 _PERL_GROUP_NAME = re.compile(r"\(\?(?:<([A-Za-z_]\w*)>|'([A-Za-z_]\w*)')")
+_PERL_CONDITION_NAME = re.compile(r"\(\?\((?:<([A-Za-z_]\w*)>|'([A-Za-z_]\w*)')\)")
 _PERL_NAMED_BACKREF = re.compile(r"\\(?:k<([A-Za-z_]\w*)>|k'([A-Za-z_]\w*)'|[kg]\{([A-Za-z_]\w*)\})")
 
 
@@ -53,9 +54,10 @@ def _perl_to_python_pattern(pattern, no_capture=False):
     """Rewrite Perl pattern syntax Python spells differently: named groups
     (?<name>...) and (?'name'...) become (?P<name>...), and named
     backreferences \\k<name>, \\k'name', \\k{name} and \\g{name} become
-    (?P=name). With no_capture, as under Perl's /n, unnamed capturing groups
-    become (?:...). Escapes and bracket classes (POSIX classes included)
-    are copied unchanged. pattern may be str or bytes."""
+    (?P=name), and conditions (?(<name>)...) become (?(name)...). With
+    no_capture, as under Perl's /n, unnamed capturing groups become (?:...);
+    the parentheses of a group condition are not a group. Escapes and
+    bracket classes (POSIX classes included) are copied unchanged. pattern may be str or bytes."""
     text = isinstance(pattern, str)
     chars = pattern if text else pattern.decode('latin-1')
     out = []
@@ -86,6 +88,17 @@ def _perl_to_python_pattern(pattern, no_capture=False):
                     j += 1
             out.append(chars[i:j + 1])
             i = j + 1
+            continue
+        if chars.startswith('(?(', i):
+            # a group condition: its parentheses are not a capture; Perl
+            # names the group as (?(<name>)...) or (?('name')...)
+            m = _PERL_CONDITION_NAME.match(chars, i)
+            if m:
+                out.append('(?({})'.format(m.group(1) or m.group(2)))
+                i = m.end()
+            else:
+                out.append('(?(')
+                i += 3
             continue
         if c == '(':
             m = _PERL_GROUP_NAME.match(chars, i)
