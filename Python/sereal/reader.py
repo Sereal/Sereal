@@ -32,6 +32,9 @@ class SrlDocumentReader(object):
     def remaining(self):
         return self.length - self.stream.tell()
 
+    def contents(self):
+        return memoryview(self.stream.getvalue())
+
     def tell(self):
         return self.stream.tell()
 
