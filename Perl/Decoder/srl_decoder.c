@@ -188,9 +188,7 @@ static SRL_NOINLINE int srl_read_extend(pTHX_ srl_decoder_t *dec, SV* into);
     }                                                                          \
 } STMT_END
 
-#define IS_SRL_HDR_ARRAYREF(tag) (((tag) & SRL_HDR_ARRAYREF) == SRL_HDR_ARRAYREF)
-#define IS_SRL_HDR_HASHREF(tag) (((tag) & SRL_HDR_HASHREF) == SRL_HDR_HASHREF)
-#define IS_SRL_HDR_SHORT_BINARY(tag) (((tag) & SRL_HDR_SHORT_BINARY_LOW) == SRL_HDR_SHORT_BINARY_LOW)
+#define IS_SRL_HDR_SHORT_BINARY(tag) ((tag) >= SRL_HDR_SHORT_BINARY_LOW && (tag) <= SRL_HDR_SHORT_BINARY_HIGH)
 #define SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(tag) ((tag) & SRL_MASK_SHORT_BINARY_LEN)
 
 
@@ -2962,7 +2960,7 @@ srl_read_object(pTHX_ srl_decoder_t *dec, SV* into, U8 obj_tag, int read_class_n
 
     /* Now read the class name and cache it */
     storepos= SRL_RDR_BODY_POS_OFS(dec->pbuf);
-    tag= *dec->buf.pos++;
+    tag= *dec->buf.pos++ & ~SRL_HDR_TRACK_FLAG;
 
     if (IS_SRL_HDR_SHORT_BINARY(tag)) {
         key_len_uv= SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(tag);
@@ -3254,6 +3252,7 @@ srl_read_regexp(pTHX_ srl_decoder_t *dec, SV* into)
 {
     SV *sv_pat= sv_2mortal(FRESH_SV());
     U8 pat_tag;
+    U8 mod_tag;
     /* The pattern must be a string. Given a reference to an existing
      * regexp, CALLREGCOMP returns that regexp itself. A COPY may only
      * point at a string, which is checked after reading it. */
@@ -3269,7 +3268,8 @@ srl_read_regexp(pTHX_ srl_decoder_t *dec, SV* into)
     /* For now we will serialize the flags as ascii strings. Maybe we should use
      * something else but this is easy to debug and understand - since the modifiers
      * are tagged it doesn't matter much, we can add other tags later */
-    if ( expect_true( IS_SRL_HDR_SHORT_BINARY(*dec->buf.pos) ) ) {
+    mod_tag = *dec->buf.pos & ~SRL_HDR_TRACK_FLAG;
+    if ( expect_true( IS_SRL_HDR_SHORT_BINARY(mod_tag) ) ) {
         U8 mod_len= SRL_HDR_SHORT_BINARY_LEN_FROM_TAG(*dec->buf.pos++);
         U32 flags= 0;
         U8 seen_x = 0;
