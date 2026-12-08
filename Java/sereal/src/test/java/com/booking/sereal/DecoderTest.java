@@ -24,8 +24,17 @@ public class DecoderTest {
 
   @Test
   public void frozenObjects() throws SerealException {
+    assertFrozenObjects(FROZEN_POINTS);
+  }
+
+  @Test
+  public void frozenObjectsWithCompactArgumentArrays() throws SerealException {
+    assertFrozenObjects("42 32 65 506f696e74 42 0102 33 03 41 03");
+  }
+
+  private void assertFrozenObjects(String body) throws SerealException {
     for (String header : Arrays.asList("3d73726c0200", "3df3726c0700")) {
-      byte[] packet = TestUtils.hex(header + FROZEN_POINTS);
+      byte[] packet = TestUtils.hex(header + body);
       Decoder decoder = new Decoder();
       decoder.setData(packet);
       List<?> points = (List<?>) decoder.decode();

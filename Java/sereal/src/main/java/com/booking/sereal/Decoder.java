@@ -1093,16 +1093,19 @@ public class Decoder implements SerealHeader {
     if (version < 2) {
       throw new SerealException("Frozen objects require protocol version 2 or later");
     }
-    // FREEZE returns a list. The wire format wraps its arguments in REFN + ARRAY.
+    // Perl accepts a compact ARRAYREF as well as the REFN + ARRAY form it writes.
     int expected = SRL_HDR_REFN;
     while (pos < end) {
       int tag = data[pos++] & ~SRL_HDR_TRACK_FLAG;
       if (tag == SRL_HDR_PAD) continue;
+      if (expected == SRL_HDR_REFN && tag >= SRL_HDR_ARRAYREF_LOW && tag <= SRL_HDR_ARRAYREF_HIGH) {
+        return;
+      }
       if (tag != expected) break;
       if (tag == SRL_HDR_ARRAY) return;
       expected = SRL_HDR_ARRAY;
     }
-    throw new SerealException("Expected REFN and ARRAY for the arguments of a frozen object");
+    throw new SerealException("Expected an array reference for the arguments of a frozen object");
   }
 
   private String readString() throws SerealException {
