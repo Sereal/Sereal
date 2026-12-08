@@ -5,7 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
-import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import org.junit.Test;
 
@@ -46,6 +46,20 @@ public class HeaderTest {
 		assertEquals(203, decoder.headerSize());
 		assertEquals(largeString, decoder.decodeHeader());
 		assertEquals(1L, decoder.decode());
+	}
+
+	@Test
+	public void repeatedHeaderKeys() throws SerealException {
+		for (int version = 2; version <= 7; version++) {
+			Encoder encoder = new Encoder(new EncoderOptions().protocolVersion(version));
+			for (String key : List.of("item", largeString)) {
+				List<Map<String, Long>> records = List.of(Map.of(key, 1L), Map.of(key, 2L));
+				decoder.setData(encoder.write(records, records).getData());
+
+				assertEquals(records, decoder.decodeHeader());
+				assertEquals(records, decoder.decode());
+			}
+		}
 	}
 
 	@Test
@@ -106,10 +120,10 @@ public class HeaderTest {
 			byte[] padded = new byte[packet.length + 3];
 			System.arraycopy(packet, 0, padded, 3, packet.length);
 			decoder.setData(new ByteArray(padded, 3, packet.length));
-			assertEquals(Arrays.asList("metadata", "metadata", "metadata"), decoder.decodeHeader());
-			assertEquals(Arrays.asList(largeString, largeString), decoder.decode());
-			assertEquals(Arrays.asList("metadata", "metadata", "metadata"), decoder.decodeHeader());
-			assertEquals(Arrays.asList(largeString, largeString), decoder.decode());
+			assertEquals(List.of("metadata", "metadata", "metadata"), decoder.decodeHeader());
+			assertEquals(List.of(largeString, largeString), decoder.decode());
+			assertEquals(List.of("metadata", "metadata", "metadata"), decoder.decodeHeader());
+			assertEquals(List.of(largeString, largeString), decoder.decode());
 		}
 	}
 }
