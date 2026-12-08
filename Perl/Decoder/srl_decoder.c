@@ -318,7 +318,7 @@ srl_build_decoder_struct(pTHX_ HV *opt, sv_with_hash *options,
     SAVEDESTRUCTOR_X(&srl_decoder_destructor_hook, (void *)dec);
 
     dec->ref_seenhash = NULL;
-    dec->max_recursion_depth = DEFAULT_MAX_RECUR_DEPTH;
+    dec->max_recursion_depth = srl_stack_limited_depth(DEFAULT_MAX_RECUR_DEPTH);
      /* 0 == any number for array, hash & string */
     dec->max_num_hash_entries = 0;
     dec->max_num_array_entries = 0;
@@ -629,7 +629,7 @@ srl_build_decoder_struct(pTHX_ HV *opt, sv_with_hash *options,
 
         if (paranoid) {
             if (!max_recursion_depth_set)
-                dec->max_recursion_depth = PARANOID_MAX_RECUR_DEPTH;
+                dec->max_recursion_depth = srl_stack_limited_depth(PARANOID_MAX_RECUR_DEPTH);
             if (!max_uncompressed_size_set)
                 dec->max_uncompressed_size = PARANOID_MAX_UNCOMPRESSED_SIZE;
             if (!max_string_length_set)

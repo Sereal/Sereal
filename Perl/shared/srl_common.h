@@ -181,4 +181,57 @@ srl_handle_unknown_option_keys(pTHX_ AV *keys, SV *policy_value,
 # define OpLASTSIB_set(op, parent) ((op)->op_sibling = NULL)
 #endif
 
+
+/* Scale a default recursion limit to the stack of the calling thread.
+ *
+ * The encoder and decoder recurse once or more per nesting level, so a
+ * depth limit only prevents a crash when the stack can hold that many
+ * levels. Elsewhere the default stack (8 MB on Linux and macOS) holds the
+ * default limits, but a stock Windows perl.exe reserves 1 MB, which an
+ * MSVC Debug build exhausts after one to two thousand levels.
+ *
+ * On Windows, measure the thread's reserved stack and cap the limit at
+ * what it can hold, assuming SRL_STACK_BYTES_PER_LEVEL bytes per level and
+ * keeping SRL_STACK_RESERVE bytes for the caller and for callbacks. Only
+ * defaults go through here: an explicit max_recursion_depth is the
+ * caller's to size. */
+#ifndef SRL_STACK_BYTES_PER_LEVEL
+#   define SRL_STACK_BYTES_PER_LEVEL 1024
+#endif
+#ifndef SRL_STACK_RESERVE
+#   define SRL_STACK_RESERVE (128 * 1024)
+#endif
+#define SRL_STACK_MIN_DEPTH 64
+
+#if defined(_WIN32) && !defined(__CYGWIN__)
+/* perl.h has included <windows.h> through win32.h */
+
+static UV
+srl_stack_limited_depth(UV depth)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    char *top, *bottom;
+    UV size, fits;
+
+    /* StackBase is the top of the stack; the reservation's allocation base
+     * is its bottom, however much of it is committed so far. */
+    if (!tib || !VirtualQuery((LPCVOID)&mbi, &mbi, sizeof(mbi)))
+        return depth;
+    top = (char *)tib->StackBase;
+    bottom = (char *)mbi.AllocationBase;
+    if (top <= bottom)
+        return depth;
+    size = (UV)(top - bottom);
+    if (size <= SRL_STACK_RESERVE)
+        return SRL_STACK_MIN_DEPTH < depth ? SRL_STACK_MIN_DEPTH : depth;
+    fits = (size - SRL_STACK_RESERVE) / SRL_STACK_BYTES_PER_LEVEL;
+    if (fits < SRL_STACK_MIN_DEPTH)
+        fits = SRL_STACK_MIN_DEPTH;
+    return fits < depth ? fits : depth;
+}
+#else
+#define srl_stack_limited_depth(depth) (depth)
+#endif
+
 #endif

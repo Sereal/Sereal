@@ -11,6 +11,10 @@ Revision history for Perl extension Sereal-Decoder
 ****************************************************************
 
 7.011
+    * On Windows, lower the default and paranoid recursion limits to what
+      the creating thread's stack can hold, so deeply nested input reports
+      the depth error instead of crashing a stock perl.exe with a 1 MB
+      stack. An explicit max_recursion_depth is used as given.
     * Reject a COPY whose target is not a string. Encoders only ever COPY
       repeated strings; a COPY of a container let a small document build
       an enormous structure.

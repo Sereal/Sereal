@@ -885,7 +885,7 @@ srl_empty_encoder_struct(pTHX)
     }
 
     enc->protocol_version = SRL_PROTOCOL_VERSION;
-    enc->max_recursion_depth = DEFAULT_MAX_RECUR_DEPTH;
+    enc->max_recursion_depth = srl_stack_limited_depth(DEFAULT_MAX_RECUR_DEPTH);
     enc->zstd_cctx = NULL;
 
     return enc;
@@ -1202,7 +1202,7 @@ srl_build_encoder_struct(pTHX_ HV *opt, sv_with_hash *options,
 
     if (paranoid) {
         if (!max_recursion_depth_set)
-            enc->max_recursion_depth = PARANOID_MAX_RECUR_DEPTH;
+            enc->max_recursion_depth = srl_stack_limited_depth(PARANOID_MAX_RECUR_DEPTH);
         if (!use_standard_double_set && !native_float_requested)
             SRL_ENC_SET_OPTION(enc, SRL_F_USE_STANDARD_DOUBLE);
         if (!refuse_objects_set && !enc->allow_hash && !enc->allow_cb)
