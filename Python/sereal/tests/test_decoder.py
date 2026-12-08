@@ -99,13 +99,11 @@ class TestDecoderCompatibility(unittest.TestCase):
         self.assertEqual(SrlDecoder().decode(packet), ['a', 'a', 'a'])
 
     def test_zstd_missing_library_rejected(self):
-        # The mocks hide the Python zstd bindings, which only the pure
-        # Python decoder uses.
         packet = _wrap_packet(4, 4, b'\x01\x00')
         with mock.patch.object(decoder_mod, '_stdlib_zstd', None), \
                 mock.patch.object(decoder_mod, '_zstandard', None):
             with self.assertRaises(SrlError) as cm:
-                SrlDecoder(pure_python=True).decode(packet)
+                SrlDecoder().decode(packet)
             self.assertIn('zstd', str(cm.exception))
 
     def test_zlib_malformed_cases(self):

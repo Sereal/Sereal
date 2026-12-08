@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import warnings
 import zlib
 from collections import namedtuple
@@ -108,6 +109,70 @@ def _build_regexp(pattern, modifiers, preserve_regexps):
         raise exception.SrlError('bad regexp: {}'.format(e))
 
 
+# The codec helpers below are shared with the C decoder, which calls them
+# so that both decoders accept exactly the same zlib and zstd streams.
+
+def _check_uncompressed_limit(max_size, size, codec_name):
+    if max_size and size > max_size:
+        raise exception.SrlError(
+            'bad {} payload: uncompressed size {} exceeds limit {}'.format(codec_name, size, max_size)
+        )
+
+
+def _zlib_uncompress(compressed_data, uncompressed_len):
+    try:
+        decomp = zlib.decompressobj()
+        uncompressed = decomp.decompress(compressed_data, max_length=uncompressed_len)
+        if not decomp.eof or decomp.unconsumed_tail or decomp.unused_data:
+            raise exception.SrlError('bad zlib payload: stream length mismatch or trailing data')
+        uncompressed += decomp.flush()
+    except zlib.error as e:
+        raise exception.SrlError('bad zlib payload: {}'.format(e))
+    if len(uncompressed) != uncompressed_len:
+        raise exception.SrlError(
+            'bad zlib payload: declared {} bytes, got {} bytes'.format(uncompressed_len, len(uncompressed))
+        )
+    return uncompressed
+
+
+def _zstd_uncompress(compressed_data, max_size, protected):
+    if _stdlib_zstd is not None:
+        try:
+            expected_size = _stdlib_zstd.get_frame_info(compressed_data).decompressed_size
+        except _stdlib_zstd.ZstdError as e:
+            raise exception.SrlError('bad zstd payload: {}'.format(e))
+        if expected_size is None or expected_size == 0:
+            raise exception.SrlError('bad zstd payload: missing or empty frame content size')
+        _check_uncompressed_limit(max_size, expected_size, 'zstd')
+        try:
+            decomp = _stdlib_zstd.ZstdDecompressor()
+            uncompressed = decomp.decompress(compressed_data, max_length=expected_size)
+        except _stdlib_zstd.ZstdError as e:
+            raise exception.SrlError('bad zstd payload: {}'.format(e))
+        if not decomp.eof or decomp.unused_data or len(uncompressed) != expected_size:
+            raise exception.SrlError('bad zstd payload: uncompressed size mismatch')
+        return uncompressed
+
+    try:
+        expected_size = _zstandard.frame_content_size(compressed_data)
+    except _zstandard.ZstdError as e:
+        raise exception.SrlError('bad zstd payload: {}'.format(e))
+    if expected_size <= 0:
+        raise exception.SrlError('bad zstd payload: missing or empty frame content size')
+    _check_uncompressed_limit(max_size, expected_size, 'zstd')
+    try:
+        decomp = _zstandard.ZstdDecompressor()
+        if protected:
+            uncompressed = decomp.decompress(compressed_data, max_output_size=expected_size, allow_extra_data=False)
+        else:
+            uncompressed = decomp.decompress(compressed_data, max_output_size=expected_size)
+    except _zstandard.ZstdError as e:
+        raise exception.SrlError('bad zstd payload: {}'.format(e))
+    if len(uncompressed) != expected_size:
+        raise exception.SrlError('bad zstd payload: uncompressed size mismatch')
+    return uncompressed
+
+
 class SrlDecoder(object):
     def __init__(self, object_factory=None, *, preserve_regexps=False, preserve_references=False,
                  checksum_key=None, require_checksum=False, checksum_policy='die', pure_python=False,
@@ -154,19 +219,13 @@ class SrlDecoder(object):
 
     def decode(self, byte_str):
         if self._native is not None:
-            try:
-                return self._native(self, byte_str, False)
-            except _csereal.Fallback:
-                pass
+            return self._native(self, byte_str, False)
         self._start_document(byte_str, read_metadata=False)
         return self._decode_body()
 
     def decode_with_header(self, byte_str):
         if self._native is not None:
-            try:
-                return self._native(self, byte_str, True)
-            except _csereal.Fallback:
-                pass
+            return self._native(self, byte_str, True)
         metadata = self._start_document(byte_str, read_metadata=True)
         return metadata, self._decode_body()
 
@@ -284,11 +343,7 @@ class SrlDecoder(object):
         return self.reader.read_bin(compressed_len)
 
     def _check_uncompressed_limit(self, size, codec_name):
-        max_size = self.settings[const.SETTING_MAX_UNCOMPRESSED_SIZE]
-        if max_size and size > max_size:
-            raise exception.SrlError(
-                'bad {} payload: uncompressed size {} exceeds limit {}'.format(codec_name, size, max_size)
-            )
+        _check_uncompressed_limit(self.settings[const.SETTING_MAX_UNCOMPRESSED_SIZE], size, codec_name)
 
     def _decompress_zlib(self):
         """Decompress a type-3 Sereal zlib payload (<uncompressed_len><compressed_len><blob>)."""
@@ -298,59 +353,14 @@ class SrlDecoder(object):
         compressed_data = self._read_compressed_slice(compressed_len, 'zlib')
         if uncompressed_len == 0:
             raise exception.SrlError('bad zlib payload: empty uncompressed size')
-        try:
-            decomp = zlib.decompressobj()
-            uncompressed = decomp.decompress(compressed_data, max_length=uncompressed_len)
-            if not decomp.eof or decomp.unconsumed_tail or decomp.unused_data:
-                raise exception.SrlError('bad zlib payload: stream length mismatch or trailing data')
-            uncompressed += decomp.flush()
-        except zlib.error as e:
-            raise exception.SrlError('bad zlib payload: {}'.format(e))
-        if len(uncompressed) != uncompressed_len:
-            raise exception.SrlError(
-                'bad zlib payload: declared {} bytes, got {} bytes'.format(uncompressed_len, len(uncompressed))
-            )
-        return uncompressed
+        return _zlib_uncompress(compressed_data, uncompressed_len)
 
     def _decompress_zstd(self):
         """Decompress a type-4 Sereal zstd payload (<compressed_len><blob>)."""
         compressed_len = self.reader.read_varint()
         compressed_data = self._read_compressed_slice(compressed_len, 'zstd')
-        if _stdlib_zstd is not None:
-            try:
-                expected_size = _stdlib_zstd.get_frame_info(compressed_data).decompressed_size
-            except _stdlib_zstd.ZstdError as e:
-                raise exception.SrlError('bad zstd payload: {}'.format(e))
-            if expected_size is None or expected_size == 0:
-                raise exception.SrlError('bad zstd payload: missing or empty frame content size')
-            self._check_uncompressed_limit(expected_size, 'zstd')
-            try:
-                decomp = _stdlib_zstd.ZstdDecompressor()
-                uncompressed = decomp.decompress(compressed_data, max_length=expected_size)
-            except _stdlib_zstd.ZstdError as e:
-                raise exception.SrlError('bad zstd payload: {}'.format(e))
-            if not decomp.eof or decomp.unused_data or len(uncompressed) != expected_size:
-                raise exception.SrlError('bad zstd payload: uncompressed size mismatch')
-            return uncompressed
-
-        try:
-            expected_size = _zstandard.frame_content_size(compressed_data)
-        except _zstandard.ZstdError as e:
-            raise exception.SrlError('bad zstd payload: {}'.format(e))
-        if expected_size <= 0:
-            raise exception.SrlError('bad zstd payload: missing or empty frame content size')
-        self._check_uncompressed_limit(expected_size, 'zstd')
-        try:
-            decomp = _zstandard.ZstdDecompressor()
-            if self.protected:
-                uncompressed = decomp.decompress(compressed_data, max_output_size=expected_size, allow_extra_data=False)
-            else:
-                uncompressed = decomp.decompress(compressed_data, max_output_size=expected_size)
-        except _zstandard.ZstdError as e:
-            raise exception.SrlError('bad zstd payload: {}'.format(e))
-        if len(uncompressed) != expected_size:
-            raise exception.SrlError('bad zstd payload: uncompressed size mismatch')
-        return uncompressed
+        return _zstd_uncompress(compressed_data, self.settings[const.SETTING_MAX_UNCOMPRESSED_SIZE],
+                                self.protected)
 
     def _decompress_snappy(self, doc_type):
         if doc_type == const.SRL_ENCODING_SNAPPY:
@@ -700,5 +710,6 @@ class SrlDecoder(object):
 
 
 if _csereal is not None:
-    _csereal.setup(exception.SrlError, PerlObject, PerlReference, Float128,
-                   _build_regexp, _build_vstring, SrlDecoder._default_object_factory)
+    _csereal.setup(sys.modules[__name__], exception.SrlError, PerlObject, PerlReference, Float128,
+                   _build_regexp, _build_vstring, SrlDecoder._default_object_factory,
+                   _zlib_uncompress, _zstd_uncompress)
