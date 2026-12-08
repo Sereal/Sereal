@@ -1,5 +1,5 @@
 "use strict";
-declare module Zlib {
+declare namespace Zlib {
     class Deflate {
         constructor(arr: Uint8Array);
         compress(): Uint8Array;

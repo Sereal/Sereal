@@ -1,8 +1,6 @@
 "use strict";
 
-declare function BigInt(value: number | string): any;
-
-module Sereal {
+namespace Sereal {
 
     /**
      * A wrapper for DataView that also handles its own position index

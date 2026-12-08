@@ -1,6 +1,6 @@
 "use strict";
 
-module Sereal {
+namespace Sereal {
 
     /**
      * Snappy block format (https://github.com/google/snappy/blob/main/format_description.txt):
