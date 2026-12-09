@@ -804,8 +804,13 @@ srl_destroy_encoder(pTHX_ srl_encoder_t *enc)
 
     if (enc->ref_seenhash != NULL)
         srl_inthash_free(enc->ref_seenhash);
-    if (enc->freezeobj_svhash != NULL)
+    if (enc->freezeobj_svhash != NULL) {
+        /* The table owns the FREEZE replacement values. A reusable
+         * encoder releases them when it is cleared after each encode;
+         * a one-shot encoder comes straight here. */
+        srl_clear_freezeobj_svhash(aTHX_ enc->freezeobj_svhash);
         srl_inthash_free(enc->freezeobj_svhash);
+    }
     if (enc->str_seenhash != NULL)
         srl_inthash_free(enc->str_seenhash);
     if (enc->weak_seenhash != NULL)
