@@ -16,6 +16,10 @@ from the the Encoder and Decoder changelogs:
 * require a version 7 Decoder.                                 *
 ****************************************************************
 
+Unreleased
+    * Encoder, Decoder: build with the bundled csnappy when the installed one
+      mishandles truncated input. Thanks to Paul Howarth (GH #364).
+
 7.011
     * Encoder, Decoder: a bundled open-addressed table replaces the
       chained pointer table, making encoding and decoding faster, and a

@@ -88,6 +88,27 @@ sub generate_constant_includes {
     # no-op
 }
 
+# csnappy releases up to at least its 2021 snapshot take the missing offset
+# bytes of a truncated copy from stale input, so a malformed stream can
+# decode as data; the bundled copy rejects it. Decompress such a stream,
+# the one Decoder/t/959_regr_snappy_truncated_copy.t uses, and keep an
+# installed library only if it fails. A probe that cannot run, as when
+# cross-compiling, also falls back to the bundled code.
+sub csnappy_rejects_truncated_copy {
+    my $ok = Devel::CheckLib::check_lib(
+        lib      => 'csnappy',
+        header   => 'csnappy.h',
+        function => <<'EOF_C',
+static const char in[] = "\x04\x64\x00\x0a\x01";
+char out[8];
+uint32_t olen = sizeof(out);
+return csnappy_decompress_noheader(in, 5, out, &olen) == CSNAPPY_E_DATA_MALFORMED ? 0 : 1;
+EOF_C
+    );
+    print "Installed csnappy accepts a truncated copy offset\n" unless $ok;
+    return $ok;
+}
+
 # Prefer external csnappy and miniz libraries over the bundled ones.
 sub check_external_libraries {
     my ( $libs, $defines, $objects, $subdirs ) = @_;
@@ -107,7 +128,8 @@ sub check_external_libraries {
         && Devel::CheckLib::check_lib(
             lib    => 'csnappy',
             header => 'csnappy.h'
-        ) )
+        )
+        && csnappy_rejects_truncated_copy() )
     {
         print "Using installed csnappy library\n";
         $$libs    .= ' -lcsnappy';

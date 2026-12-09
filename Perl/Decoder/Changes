@@ -10,6 +10,11 @@ Revision history for Perl extension Sereal-Decoder
 * require a version 7 Decoder.                                 *
 ****************************************************************
 
+Unreleased
+    * Build with the bundled csnappy when the installed one accepts a Snappy
+      copy with a truncated offset, as csnappy releases up to at least 2021
+      do. Thanks to Paul Howarth for the report (GH #364).
+
 7.011
     * Replace the chained pointer table with a bundled open-addressed
       table (srl_inthash.h). Decoding takes 14-29% fewer cycles, and a
