@@ -478,7 +478,7 @@ run_until(pTHX_ srl_path_t *path, UV expected_depth, U32 expected_idx)
 
     idx = srl_iterator_stack_index(aTHX_ iter);
     if (expected_idx < idx) {
-        croak("run_until: expected_idx < idx (%"UVuf" < %u)", (UV)expected_idx, idx);
+        croak("run_until: expected_idx < idx (%"UVuf" < %"UVuf")", (UV)expected_idx, (UV)idx);
     }
 
     srl_iterator_next(aTHX_ iter, expected_idx - idx);

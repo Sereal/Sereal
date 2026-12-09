@@ -1,6 +1,8 @@
 Revision history for Perl extension Sereal-Merger
 
 7.011
+  * report the recursion limit and a bad target offset correctly in
+    errors on 32-bit perls with 64-bit integers
   * share the version number of the Sereal::Encoder and Sereal::Decoder
     release the tests require
   * keep tracked offsets in the bundled srl_inthash.h table that

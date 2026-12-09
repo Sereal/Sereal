@@ -709,7 +709,7 @@ srl_merge_single_value(pTHX_ srl_merger_t *mrg)
 
     /* once per call: the tags that goto read_again are not decremented again */
     if (expect_false(++mrg->recursion_depth > mrg->max_recursion_depth))
-        SRL_RDR_ERRORf1(mrg->pibuf, "Reached recursion limit (%lu) during merging", mrg->max_recursion_depth);
+        SRL_RDR_ERRORf1(mrg->pibuf, "Reached recursion limit (%"UVuf") during merging", mrg->max_recursion_depth);
 
 read_again:
     assert(mrg->recursion_depth >= 0);
@@ -1227,7 +1227,7 @@ srl_lookup_tracked_offset(pTHX_ srl_merger_t *mrg, UV offset)
     UV len;
     void *res = srl_inthash_fetch(SRL_GET_TRACKED_OFFSETS_TBL(mrg), offset);
     if (expect_false(!res))
-        SRL_RDR_ERRORf1(mrg->pibuf, "bad target offset %lu", offset);
+        SRL_RDR_ERRORf1(mrg->pibuf, "bad target offset %"UVuf, offset);
 
     len = PTR2UV(res);
     SRL_MERGER_TRACE("srl_lookup_tracked_offset: %lu -> %lu", offset, len);

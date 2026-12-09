@@ -1,6 +1,7 @@
 Revision history for Perl extension Sereal-Path
 
 7.011
+  * build without a format warning on 32-bit perls
   * share the version number of the Sereal::Encoder and Sereal::Decoder
     release the tests require
   * free the embedded decoder's tables in Iterator with the bundled
