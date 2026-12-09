@@ -711,11 +711,11 @@ srl_clear_freezeobj_svhash(pTHX_ SRL_INTHASH_t *table)
 {
     SRL_INTHASH_ITER_t it;
     SRL_INTHASH_ENTRY_t *entry;
-    if (!srl_inthash_count(table))
-        return;
-    srl_inthash_iter_init(table, &it);
-    while ((entry = srl_inthash_iter_next(&it)))
-        SvREFCNT_dec((SV *)entry->value);
+    if (srl_inthash_count(table)) {
+        srl_inthash_iter_init(table, &it);
+        while ((entry = srl_inthash_iter_next(&it)))
+            SvREFCNT_dec((SV *)entry->value);
+    }
     srl_inthash_clear(table);
 }
 
