@@ -2347,7 +2347,8 @@ srl_dump_hv_unsorted_mg(pTHX_ srl_encoder_t *enc, HV *src, const UV n)
     const int do_share_keys = HvSHAREKEYS((SV *)src);
     /* Tied hashes keep their iterator in Perl (FIRSTKEY/NEXTKEY). */
     const int keep_iter = !mg_find((SV *)src, PERL_MAGIC_tied);
-    srl_hv_iter_state_t iter_state;
+    /* Read only when keep_iter is set; zeroed to quiet -Wmaybe-uninitialized. */
+    srl_hv_iter_state_t iter_state = { 0 };
     srl_encoder_frame frame;
     srl_frame_push(enc, &frame, (SV *)src);
     frame.cursor = &he;
@@ -2589,7 +2590,8 @@ srl_collect_hv_sv_tied(pTHX_ srl_encoder_t *enc, HV *src, const UV n, const size
     UV i = 0;
     /* Tied hashes keep their iterator in Perl (FIRSTKEY/NEXTKEY). */
     const int keep_iter = !mg_find((SV *)src, PERL_MAGIC_tied);
-    srl_hv_iter_state_t iter_state;
+    /* Read only when keep_iter is set; zeroed to quiet -Wmaybe-uninitialized. */
+    srl_hv_iter_state_t iter_state = { 0 };
     HE_SV * const array = enc->sort_buf + base;
 
     enc->frames->cursor = &he;

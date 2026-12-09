@@ -40,7 +40,7 @@ set(path, src)
   CODE:
     srl_path_set(aTHX_ path, src);
 
-SV *
+void
 results(path)
     srl_path_t *path;
   PPCODE:
@@ -60,7 +60,7 @@ _traverse(path, expr, route)
 
 MODULE = Sereal::Path               PACKAGE = Sereal::Path::_tests
 
-SV *
+void
 is_range(src)
     SV *src;
   PREINIT:

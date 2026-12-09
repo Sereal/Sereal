@@ -143,6 +143,7 @@ THX_ck_entersub_args_sereal_encode_with_object(pTHX_ OP *entersubop, GV *namegv,
 
 #ifdef op_sibling_splice
   /* op_sibling_splice is new in 5.31 and we have to do things differenly */
+  PERL_UNUSED_VAR(lastargop); /* only the older-perl branch needs it */
 
   /* cut out all ops between the pushmark and the RV2CV */
   op_sibling_splice(NULL, pushop, arity, NULL);
