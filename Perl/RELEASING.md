@@ -120,3 +120,8 @@ changelog before packaging. Keep the nested Path, Iterator and Tie module
 versions consistent. For the current build and packaging changes, publish
 developer releases first and review
 CPAN Testers results before stable releases.
+
+Release 7.011 is an exception. It brings every Sereal implementation, in
+every language, in line with protocol v7, so every Perl distribution,
+the ancillary ones included, takes version 7.011 and tests against the
+matching Encoder and Decoder.

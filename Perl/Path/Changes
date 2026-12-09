@@ -1,9 +1,13 @@
 Revision history for Perl extension Sereal-Path
 
-Unreleased
+7.011
+  * share the version number of the Sereal::Encoder and Sereal::Decoder
+    release the tests require
+  * free the embedded decoder's tables in Iterator with the bundled
+    srl_inthash.h table that Sereal::Decoder now uses
   * use standard variadic trace macros, including format-only calls,
     without evaluating disabled trace arguments
-  * support protocol 7 input with Encoder/Decoder 7.009 test coverage;
+  * support protocol 7 input with Encoder/Decoder 7.011 test coverage;
     require Perl 5.14, matching the shared reader
   * fix parallel bundled builds of Path, Iterator and Tie, including
     standalone Tie configuration and incremental builds

@@ -1,9 +1,11 @@
 Revision history for Perl extension Sereal-Splitter
 
-Unreleased
+7.011
+  * share the version number of the Sereal::Encoder and Sereal::Decoder
+    release the tests require
   * use standard variadic trace macros accepted by MSVC (PR #172)
   * support protocol 7 input, including portable floats, declarations and
-    compressed chunks; test against Encoder/Decoder 7.009
+    compressed chunks; test against Encoder/Decoder 7.011
   * require Perl 5.14 to match the shared reader
   * emit literal regexp modifier tags, even when strings are deduplicated
   * skip native splitter handles when cloning ithreads

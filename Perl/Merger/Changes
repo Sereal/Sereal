@@ -1,8 +1,10 @@
 Revision history for Perl extension Sereal-Merger
 
-Unreleased
+7.011
+  * share the version number of the Sereal::Encoder and Sereal::Decoder
+    release the tests require
   * use standard variadic trace macros accepted by MSVC
-  * test against Encoder/Decoder 7.009; require Perl 5.14 to match the
+  * test against Encoder/Decoder 7.011; require Perl 5.14 to match the
     shared reader; keep default and maximum output protocol at 6
   * preserve the final byte in v1 output and make finish() repeatable;
     allow append() after finish() without corrupting the document

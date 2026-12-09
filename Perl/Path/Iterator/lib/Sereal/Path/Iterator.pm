@@ -5,7 +5,7 @@ use warnings;
 use Carp qw/croak/;
 use XSLoader;
 
-our $VERSION = '6.000_001';
+our $VERSION = '7.011';
 our $XS_VERSION = $VERSION; $VERSION= eval $VERSION;
 
 # TODO autogenerate constants from srl_iterator.h
