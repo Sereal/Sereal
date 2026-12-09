@@ -16,7 +16,7 @@ perl author_tools/update_decoder_flag_consts.pl
 popd
 {
     find . -maxdepth 1 -type f \( -name '*.pm' -o -name '*.pl' -o -name '*.PL' -o -name '*.t' \) -print0
-    find Decoder Encoder Sereal shared cpantesters author_tools -type f \
+    find Decoder Encoder Sereal Path Merger Splitter shared cpantesters author_tools -type f \
         \( -name '*.pm' -o -name '*.pl' -o -name '*.PL' -o -name '*.t' \) -print0
 } | while IFS= read -r -d '' file
 do
