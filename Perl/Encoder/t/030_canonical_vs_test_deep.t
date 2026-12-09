@@ -10,7 +10,7 @@ BEGIN {
 }
 use Sereal::TestSet;
 use Test::More;
-use Test2::Compare qw(compare strict_convert);
+use Test2::Compare  qw(compare strict_convert);
 use Sereal::Encoder qw(encode_sereal);
 use version;
 my %tests = (

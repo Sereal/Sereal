@@ -47,6 +47,7 @@ for my $file (@changes_files) {
         next unless $line =~ /^(\d+\.\d{3})\s*$/;
         my $version = $1;
         next if $version eq $to;
+
         # A skipped version, such as 7.010, has an entry saying so.
         my $entry = <$fh> // '';
         next if $entry =~ /^\s*\*\s*Not released\b/;

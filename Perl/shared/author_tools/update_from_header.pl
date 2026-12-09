@@ -134,7 +134,7 @@ sub open_swap {
 
 sub replace_block {
     my ( $file, $blob, %opt ) = @_;
-    my ( $in,   $out )  = open_swap($file);
+    my ( $in, $out ) = open_swap($file);
     my $gotit;
     READ: {
 
@@ -204,17 +204,18 @@ sub update_constants {
         my $file = "Perl/$mod_suffix/lib/Sereal/$mod_suffix/Constants.pm";
         replace_block(
             $file,
-            ( join "\n",
-            "BEGIN {",
-            $defines,
-            "}",
-            "",
-            "use constant \\%DEFINE;",
-            "push \@EXPORT_OK, keys %DEFINE;",
-            $dump,
-            "\$TAG_INFO_HASH{chr \$_}= \$TAG_INFO_ARRAY[\$_] for 0 .. 127;",
-            $names,
-            "push \@EXPORT_OK, qw(%TAG_INFO_HASH \@TAG_INFO_ARRAY %EXT_TAG_NAME %DECLARATION_NAME);",
+            (
+                join "\n",
+                "BEGIN {",
+                $defines,
+                "}",
+                "",
+                "use constant \\%DEFINE;",
+                "push \@EXPORT_OK, keys %DEFINE;",
+                $dump,
+                "\$TAG_INFO_HASH{chr \$_}= \$TAG_INFO_ARRAY[\$_] for 0 .. 127;",
+                $names,
+                "push \@EXPORT_OK, qw(%TAG_INFO_HASH \@TAG_INFO_ARRAY %EXT_TAG_NAME %DECLARATION_NAME);",
             ),
             no_tidy => 1,
         );

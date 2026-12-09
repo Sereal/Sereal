@@ -268,8 +268,9 @@ my %meta         = (
         init => sub {
             $enc_csum = Sereal::Encoder->new( {
                 %opt,
-                protocol_version => ( ( $opt{protocol_version} || 0 ) >= 6 ? $opt{protocol_version} : 6 ),
-                checksum_key     => '0123456789abcdef',
+                protocol_version =>
+                    ( ( $opt{protocol_version} || 0 ) >= 6 ? $opt{protocol_version} : 6 ),
+                checksum_key => '0123456789abcdef',
             } );
             $dec_csum = Sereal::Decoder->new( {
                 checksum_key => '0123456789abcdef',
@@ -283,8 +284,9 @@ my %meta         = (
         init => sub {
             $csum_enc_opt = {
                 %opt,
-                protocol_version => ( ( $opt{protocol_version} || 0 ) >= 6 ? $opt{protocol_version} : 6 ),
-                checksum_key     => '0123456789abcdef',
+                protocol_version =>
+                    ( ( $opt{protocol_version} || 0 ) >= 6 ? $opt{protocol_version} : 6 ),
+                checksum_key => '0123456789abcdef',
             };
             $csum_dec_opt = {
                 checksum_key => '0123456789abcdef',
@@ -298,7 +300,8 @@ my %meta         = (
         init => sub {
             $enc_csum_zstd = Sereal::Encoder->new( {
                 %opt,
-                protocol_version   => ( ( $opt{protocol_version} || 0 ) >= 6 ? $opt{protocol_version} : 6 ),
+                protocol_version =>
+                    ( ( $opt{protocol_version} || 0 ) >= 6 ? $opt{protocol_version} : 6 ),
                 checksum_key       => '0123456789abcdef',
                 compress           => Sereal::Encoder::SRL_ZSTD,
                 compress_threshold => 0,

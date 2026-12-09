@@ -14,6 +14,7 @@ BEGIN {
         exit(0);
     }
     elsif ( grep { /unbreak-locale-initialization/ } eval { Config::local_patches() } ) {
+
         # Debian and Ubuntu builds of perl revert upstream commit 7af2d20373
         # ("locale.c: Do uselocale() earlier in init process", Debian bug
         # 1060679). With that revert, perl crashes in freelocale() during

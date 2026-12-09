@@ -17,10 +17,15 @@ use Sereal::Decoder;
 my $dec = Sereal::Decoder->new;
 
 for my $case (
+
     # [ OBJECT "Foo" REFN ARRAY(0), COPY(4) ] - offset 4 is the OBJECT tag
     [ 'COPY of an OBJECT tag', '3df3726c0300282b022c63466f6f282b002f04' ],
+
     # [ OBJECT "Foo" REFN ARRAY(0), COPY(4), OBJECTV(5) REFN ARRAY(0) ]
-    [ 'COPY of an OBJECT tag before an OBJECTV', '3df3726c0300282b032c63466f6f282b002f042d05282b00' ],
+    [
+        'COPY of an OBJECT tag before an OBJECTV',
+        '3df3726c0300282b032c63466f6f282b002f042d05282b00'
+    ],
     )
 {
     my ( $name, $hex ) = @$case;

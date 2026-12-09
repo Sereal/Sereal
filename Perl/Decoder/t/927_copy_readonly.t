@@ -17,9 +17,13 @@ for my $version ( 1 .. 6 ) {
         {
             my $packet = $header . "\x42" . $case->[1] . "\x2f" . chr($offset);
             if ( $case->[0] ne 'string' ) {
+
                 # COPY may only repeat a string.
                 eval { $dec->decode($packet); 1 };
-                like( $@, qr/COPY target $offset is not a string/, "$label COPY of $case->[0] is rejected" );
+                like(
+                    $@, qr/COPY target $offset is not a string/,
+                    "$label COPY of $case->[0] is rejected"
+                );
                 next;
             }
             my $out      = $dec->decode($packet);

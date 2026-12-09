@@ -72,10 +72,14 @@ for my $cut ( 6 .. length($frozen_doc) - 1 ) {
     $swept++;
 
     my $out;
-    is_deeply( warnings {
-        eval { $out = $decoder->decode($good_doc); 1 }
-            or diag("reuse after a failed decode threw: $@");
-    }, [], "cut=$cut: reusing the decoder produces no warnings" );
+    is_deeply(
+        warnings {
+            eval { $out = $decoder->decode($good_doc); 1 }
+                or diag("reuse after a failed decode threw: $@");
+        },
+        [],
+        "cut=$cut: reusing the decoder produces no warnings"
+    );
 
     check_good( $out, "cut=$cut" );
 }

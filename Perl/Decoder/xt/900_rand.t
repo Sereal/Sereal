@@ -2,7 +2,7 @@ use strict;
 use warnings;
 
 use Test::More;
-use Test2::Tools::Warnings qw(warnings);
+use Test2::Tools::Warnings     qw(warnings);
 use Sereal::Decoder            qw(:all);
 use Sereal::Decoder::Constants qw(:all);
 use lib ( 't/lib', 'lib' );
@@ -25,31 +25,35 @@ for my $i ( 1 .. $iterations ) {
     #my $content_len = int( rand() * 200 );
     $content .= chr( int( rand() * 256 ) ) for 1 .. $content_len;
 
-    is_deeply( warnings {
-        foreach my $hdr (
-            [ 'v1', $header ],
-            [ 'v2', $header_v2 ],
+    is_deeply(
+        warnings {
+            foreach my $hdr (
+                [ 'v1', $header ],
+                [ 'v2', $header_v2 ],
 
-            #                 ['snappy', $header_snappy] # snappy not safe to random crapola (pity)
-            )
-        {
-            my $out;
-            my $ok;
-            my $data = "$hdr->[1]$content";
-            my $len  = $content_len;
-            while ( $len-- > 0 ) {
-                if ( $ENV{DEBUG_SEREAL} ) {
+                #                 ['snappy', $header_snappy] # snappy not safe to random crapola (pity)
+                )
+            {
+                my $out;
+                my $ok;
+                my $data = "$hdr->[1]$content";
+                my $len  = $content_len;
+                while ( $len-- > 0 ) {
+                    if ( $ENV{DEBUG_SEREAL} ) {
 
-                    #note("'$data'");
-                    Dump($data);
+                        #note("'$data'");
+                        Dump($data);
 
-                    #hobodecode($data);
+                        #hobodecode($data);
+                    }
+                    eval { $decoder->decode($data) };
+                    chop $data;
                 }
-                eval { $decoder->decode($data) };
-                chop $data;
             }
-        }
-    }, [], "Alive and no warnings ($i)" );
+        },
+        [],
+        "Alive and no warnings ($i)"
+    );
 }
 
 pass("Alive");

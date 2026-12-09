@@ -155,8 +155,8 @@ isnt( $undef_packet, $header . $tag, 'compliant encoder never emits the sentinel
     *HOBOSTDOUT = $out;
     *HOBOSTDERR = $err;
     my $pid = open3(
-        '<&HOBOSTDIN', '>&HOBOSTDOUT', '>&HOBOSTDERR',
-        $^X, perl_lib_args(), 'author_tools/hobodecoder.pl'
+        '<&HOBOSTDIN', '>&HOBOSTDOUT',  '>&HOBOSTDERR',
+        $^X,           perl_lib_args(), 'author_tools/hobodecoder.pl'
     );
     waitpid( $pid, 0 );
     seek( $out, 0, 0 ) or die "seek stdout: $!";

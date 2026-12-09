@@ -33,8 +33,10 @@ is(
 {
     my $d = Sereal::Decoder->new;
     sereal_decode_with_object( $d, $empty_array_as_sereal );
-    is_deeply( [ $d->flag_names_volatile ], [],
-        "the custom op leaves no cleanup hook pending on the caller's scope" );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        "the custom op leaves no cleanup hook pending on the caller's scope"
+    );
 }
 
 pass("did not segfault!");

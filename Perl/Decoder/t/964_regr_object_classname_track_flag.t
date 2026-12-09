@@ -20,9 +20,9 @@ my $H   = Header(4);
 
 my @cases = (
     [ 'SHORT_BINARY|TRACK', $H . "\x2c" . chr( 0x63 | 0x80 ) . 'Foo' . "\x28\x2b\x00", 'Foo' ],
-    [ 'BINARY|TRACK',       $H . "\x2c" . chr( 0x26 | 0x80 ) . "\x03Bar\x28\x2b\x00", 'Bar' ],
-    [ 'STR_UTF8|TRACK',     $H . "\x2c" . chr( 0x27 | 0x80 ) . "\x03Baz\x28\x2b\x00", 'Baz' ],
-    [ 'COPY|TRACK',         $H . "\x42\x63Qux\x2c" . chr( 0x2f | 0x80 ) . "\x02\x28\x2b\x00", 'Qux' ],
+    [ 'BINARY|TRACK',       $H . "\x2c" . chr( 0x26 | 0x80 ) . "\x03Bar\x28\x2b\x00",  'Bar' ],
+    [ 'STR_UTF8|TRACK',     $H . "\x2c" . chr( 0x27 | 0x80 ) . "\x03Baz\x28\x2b\x00",  'Baz' ],
+    [ 'COPY|TRACK', $H . "\x42\x63Qux\x2c" . chr( 0x2f | 0x80 ) . "\x02\x28\x2b\x00",  'Qux' ],
 );
 
 for my $c (@cases) {

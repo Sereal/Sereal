@@ -42,7 +42,10 @@ for my $mode ( 1, 2, 3 ) {
     for my $mode ( 1, 2, 3 ) {
         my $enc = Sereal::Encoder->new( { sort_keys => $mode } );
         my $pkt = $enc->encode( \%locked );
-        is_deeply( $dec->decode($pkt), { present => 1, extra => 2 }, "sort_keys=$mode skips PL_sv_placeholder entries" );
+        is_deeply(
+            $dec->decode($pkt), { present => 1, extra => 2 },
+            "sort_keys=$mode skips PL_sv_placeholder entries"
+        );
     }
 }
 
@@ -50,11 +53,11 @@ for my $mode ( 1, 2, 3 ) {
 {
     my $k_lat1 = "\xe9";
     my $k_u8   = "\x{e9}";
-    utf8::upgrade($k_u8); # Perl HV stores this with HeKWASUTF8 on
+    utf8::upgrade($k_u8);    # Perl HV stores this with HeKWASUTF8 on
 
-    my $k_raw2 = "\xc3\xa9"; # 2 raw bytes matching UTF-8 encoding of "\x{e9}"
-    my $k_raw3 = "\xe2\x98\x83"; # 3 raw bytes matching UTF-8 encoding of "\x{2603}"
-    my $k_sym3 = "\x{2603}"; # HeKUTF8, 3 bytes
+    my $k_raw2 = "\xc3\xa9";        # 2 raw bytes matching UTF-8 encoding of "\x{e9}"
+    my $k_raw3 = "\xe2\x98\x83";    # 3 raw bytes matching UTF-8 encoding of "\x{2603}"
+    my $k_sym3 = "\x{2603}";        # HeKUTF8, 3 bytes
 
     for my $dedupe ( 0, 1 ) {
         for my $no_shared ( 0, 1 ) {
@@ -74,15 +77,33 @@ for my $mode ( 1, 2, 3 ) {
                 my %h_tie2;
                 $h_tie2{$_} = $h_tie1{$_} for reverse keys %h_tie1;
 
-                my $p1 = $enc->encode( [ \%h_tie1, { %h_tie1 } ] );
-                my $p2 = $enc->encode( [ \%h_tie2, { %h_tie2 } ] );
-                is( $p1, $p2, "sort_keys=$mode dedupe=$dedupe no_shared=$no_shared raw-vs-UTF8 tie-break + HeKWASUTF8 parity" );
+                my $p1 = $enc->encode( [ \%h_tie1, {%h_tie1} ] );
+                my $p2 = $enc->encode( [ \%h_tie2, {%h_tie2} ] );
+                is(
+                    $p1, $p2,
+                    "sort_keys=$mode dedupe=$dedupe no_shared=$no_shared raw-vs-UTF8 tie-break + HeKWASUTF8 parity"
+                );
                 my $dec_arr = $dec->decode($p1);
-                is_deeply( $dec_arr, [ \%h_tie1, \%h_tie1 ], "sort_keys=$mode dedupe=$dedupe no_shared=$no_shared raw-vs-UTF8 roundtrip" );
-                is( $dec_arr->[0]{$k_lat1}, 'was_utf8', "HeKWASUTF8 key survived sort_keys=$mode no_shared=$no_shared" );
-                is( $dec_arr->[0]{$k_raw2}, 'raw_2bytes', "raw 2-byte key distinct from HeKWASUTF8 sort_keys=$mode" );
-                is( $dec_arr->[0]{$k_raw3}, 'raw_3bytes', "raw 3-byte key distinct from UTF8 key sort_keys=$mode" );
-                is( $dec_arr->[0]{$k_sym3}, 'utf8_3bytes', "UTF8 3-byte key distinct from raw sort_keys=$mode" );
+                is_deeply(
+                    $dec_arr, [ \%h_tie1, \%h_tie1 ],
+                    "sort_keys=$mode dedupe=$dedupe no_shared=$no_shared raw-vs-UTF8 roundtrip"
+                );
+                is(
+                    $dec_arr->[0]{$k_lat1}, 'was_utf8',
+                    "HeKWASUTF8 key survived sort_keys=$mode no_shared=$no_shared"
+                );
+                is(
+                    $dec_arr->[0]{$k_raw2}, 'raw_2bytes',
+                    "raw 2-byte key distinct from HeKWASUTF8 sort_keys=$mode"
+                );
+                is(
+                    $dec_arr->[0]{$k_raw3}, 'raw_3bytes',
+                    "raw 3-byte key distinct from UTF8 key sort_keys=$mode"
+                );
+                is(
+                    $dec_arr->[0]{$k_sym3}, 'utf8_3bytes',
+                    "UTF8 3-byte key distinct from raw sort_keys=$mode"
+                );
             }
         }
     }
@@ -96,13 +117,16 @@ for my $mode ( 1, 2, 3 ) {
         my ($k) = each %iter;
         push @before, $k;
     }
-    delete $iter{ $before[-1] }; # active HvLAZYDEL entry on current eiter!
+    delete $iter{ $before[-1] };    # active HvLAZYDEL entry on current eiter!
     my %expected_rem = map { ( "key_$_" => $_ ) } grep { "key_$_" ne $before[-1] } ( 1 .. 10 );
 
     for my $mode ( 1, 2, 3 ) {
         my $enc = Sereal::Encoder->new( { sort_keys => $mode } );
         my $pkt = $enc->encode( \%iter );
-        is_deeply( $dec->decode($pkt), \%expected_rem, "sort_keys=$mode roundtrips during active HvLAZYDEL each()" );
+        is_deeply(
+            $dec->decode($pkt), \%expected_rem,
+            "sort_keys=$mode roundtrips during active HvLAZYDEL each()"
+        );
     }
 
     my @after;
@@ -110,14 +134,21 @@ for my $mode ( 1, 2, 3 ) {
         push @after, $k;
     }
     my @remaining_before = @before[ 0 .. $#before - 1 ];
-    is( scalar(@remaining_before) + scalar(@after), 9, 'active HvLAZYDEL each() iterator yields remaining keys without reset' );
-    is_deeply( [ sort @remaining_before, @after ], [ sort keys %expected_rem ], 'active HvLAZYDEL each() yielded every non-deleted key exactly once' );
+    is(
+        scalar(@remaining_before) + scalar(@after), 9,
+        'active HvLAZYDEL each() iterator yields remaining keys without reset'
+    );
+    is_deeply(
+        [ sort @remaining_before, @after ], [ sort keys %expected_rem ],
+        'active HvLAZYDEL each() yielded every non-deleted key exactly once'
+    );
 }
 
 # 5. Deeply nested sorted hashes (depth 4000 on POSIX, 1000 on small-stack OSes)
 {
     my $deep_depth = ( $^O eq 'cygwin' || $^O eq 'MSWin32' ) ? 1000 : 4000;
     if ( $^O eq 'MSWin32' ) {
+
         # The default limit follows the thread's stack: stay below it.
         my $probe = {};
         $probe = { next => $probe } for 1 .. 10_000;
@@ -139,40 +170,50 @@ for my $mode ( 1, 2, 3 ) {
 
 # 6. Tied hashes, overloaded UTF-8 tied keys, and FREEZE hash-mutation detection
 {
+
     package Local::SortKeysTiedHash;
     require Tie::Hash;
     our @ISA = ('Tie::StdHash');
 }
 {
+
     package Local::SortKeysTiedIterKeyObj;
     use overload '""' => sub { $_[0]->{s} }, fallback => 1;
     sub new { bless { s => $_[1] }, $_[0] }
 }
 {
+
     package Local::SortKeysTiedOverloadHash;
-    sub TIEHASH { bless { keys => [ $_[1], 'plain' ], vals => [ 10, 20 ] }, $_[0] }
+    sub TIEHASH  { bless { keys => [ $_[1], 'plain' ], vals => [ 10, 20 ] }, $_[0] }
     sub FIRSTKEY { $_[0]->{idx} = 0; return $_[0]->{keys}[0] }
-    sub NEXTKEY  { my $i = ++$_[0]->{idx}; return $i < @{ $_[0]->{keys} } ? $_[0]->{keys}[$i] : undef }
-    sub FETCH    {
+
+    sub NEXTKEY {
+        my $i = ++$_[0]->{idx}; return $i < @{ $_[0]->{keys} } ? $_[0]->{keys}[$i] : undef;
+    }
+
+    sub FETCH {
         my ( $self, $k ) = @_;
         for my $i ( 0 .. $#{ $self->{keys} } ) {
             return $self->{vals}[$i] if "$self->{keys}[$i]" eq "$k";
         }
         return undef;
     }
-    sub EXISTS   { defined $_[0]->FETCH( $_[1] ) }
-    sub SCALAR   { scalar @{ $_[0]->{keys} } }
+    sub EXISTS { defined $_[0]->FETCH( $_[1] ) }
+    sub SCALAR { scalar @{ $_[0]->{keys} } }
 }
 {
+
     package Local::SortKeysFreezeMutate;
     our $TARGET;
+
     sub FREEZE {
         my ($self) = @_;
         if ($TARGET) {
             if ( $self->{swap_key} ) {
                 delete $TARGET->{ $self->{swap_key} };
                 $TARGET->{ $self->{new_key} } = 99;
-            } else {
+            }
+            else {
                 $TARGET->{injected} = 99;
             }
         }
@@ -187,7 +228,10 @@ for my $mode ( 1, 2, 3 ) {
     for my $mode ( 1, 2, 3 ) {
         my $enc = Sereal::Encoder->new( { sort_keys => $mode } );
         my $pkt = $enc->encode( \%tied );
-        is_deeply( $dec->decode($pkt), { a => 1, b => 2, c => 3 }, "sort_keys=$mode tied hash roundtrips" );
+        is_deeply(
+            $dec->decode($pkt), { a => 1, b => 2, c => 3 },
+            "sort_keys=$mode tied hash roundtrips"
+        );
     }
 
     # Tied hash returning an overloaded reference whose "" returns UTF-8 string
@@ -198,7 +242,10 @@ for my $mode ( 1, 2, 3 ) {
         my $enc = Sereal::Encoder->new( { sort_keys => $mode } );
         my $pkt = $enc->encode( \%tied_u8 );
         my $got = $dec->decode($pkt);
-        is_deeply( $got, { "caf\x{e9}_\x{2603}" => 10, plain => 20 }, "sort_keys=$mode tied overloaded UTF-8 key roundtrips" );
+        is_deeply(
+            $got, { "caf\x{e9}_\x{2603}" => 10, plain => 20 },
+            "sort_keys=$mode tied overloaded UTF-8 key roundtrips"
+        );
         my ($got_u8_key) = grep { /caf/ } keys %$got;
         ok( utf8::is_utf8($got_u8_key), "sort_keys=$mode tied overloaded key preserves SvUTF8" );
     }
@@ -211,27 +258,41 @@ for my $mode ( 1, 2, 3 ) {
         );
         local $Local::SortKeysFreezeMutate::TARGET = \%mut;
         eval { $enc->encode( \%mut ); 1 };
-        like( $@, qr/modified during encoding/i, "sort_keys=$mode detects hash grow inside FREEZE callback" );
+        like(
+            $@, qr/modified during encoding/i,
+            "sort_keys=$mode detects hash grow inside FREEZE callback"
+        );
 
         # Same-size mutation (delete + insert preserving HvUSEDKEYS / HvMAX / HvARRAY)
         my %mut_same = (
-            a => bless( { id => 1, swap_key => 'b', new_key => 'c' }, 'Local::SortKeysFreezeMutate' ),
+            a => bless(
+                { id => 1, swap_key => 'b', new_key => 'c' }, 'Local::SortKeysFreezeMutate'
+            ),
             b => 2,
         );
         local $Local::SortKeysFreezeMutate::TARGET = \%mut_same;
         eval { $enc->encode( \%mut_same ); 1 };
-        like( $@, qr/modified during encoding/i, "sort_keys=$mode detects same-size hash swap inside FREEZE callback" );
+        like(
+            $@, qr/modified during encoding/i,
+            "sort_keys=$mode detects same-size hash swap inside FREEZE callback"
+        );
 
         # Same-size mutation on OUTER hash triggered from NESTED hash (remaining outer key swaps)
         my %mut_outer = (
             aa_nested => {
-                trigger => bless( { id => 1, swap_key => 'zzzzzzzzzz', new_key => 'yyyyyyyyyy' }, 'Local::SortKeysFreezeMutate' ),
+                trigger => bless(
+                    { id => 1, swap_key => 'zzzzzzzzzz', new_key => 'yyyyyyyyyy' },
+                    'Local::SortKeysFreezeMutate'
+                ),
             },
             zzzzzzzzzz => 2,
         );
         local $Local::SortKeysFreezeMutate::TARGET = \%mut_outer;
         eval { $enc->encode( \%mut_outer ); 1 };
-        like( $@, qr/modified during encoding/i, "sort_keys=$mode detects outer hash same-size swap from nested FREEZE" );
+        like(
+            $@, qr/modified during encoding/i,
+            "sort_keys=$mode detects outer hash same-size swap from nested FREEZE"
+        );
     }
 }
 
@@ -239,9 +300,9 @@ for my $mode ( 1, 2, 3 ) {
 {
     use Scalar::Util qw(weaken);
     for my $mode ( 1, 2, 3 ) {
-        my $enc = Sereal::Encoder->new( { sort_keys => $mode } );
-        my $nul1 = { "a\0c" => 3, "a" => 1, "a\0b" => 2 };
-        my $nul2 = { "a\0b" => 2, "a\0c" => 3, "a" => 1 };
+        my $enc  = Sereal::Encoder->new( { sort_keys => $mode } );
+        my $nul1 = { "a\0c" => 3, "a"    => 1, "a\0b" => 2 };
+        my $nul2 = { "a\0b" => 2, "a\0c" => 3, "a"    => 1 };
         my $p1   = $enc->encode($nul1);
         my $p2   = $enc->encode($nul2);
         is( $p1, $p2, "sort_keys=$mode embedded NUL keys deterministic" );
@@ -252,25 +313,34 @@ for my $mode ( 1, 2, 3 ) {
         my $wr = $wh;
         weaken($wr);
         my $wpkt = $enc->encode( [ $wh, $wr ] );
-        is_deeply( $dec->decode($wpkt), [ $wh, $wh ], "sort_keys=$mode weakref'd SvMAGICAL hash roundtrips" );
+        is_deeply(
+            $dec->decode($wpkt), [ $wh, $wh ],
+            "sort_keys=$mode weakref'd SvMAGICAL hash roundtrips"
+        );
 
         # All-placeholder empty locked hash (HvUSEDKEYS == 0, buckets contain PL_sv_placeholder)
         my %all_ph;
         lock_keys( %all_ph, qw(only_a only_b only_c) );
         my $phpkt = $enc->encode( \%all_ph );
-        is_deeply( $dec->decode($phpkt), {}, "sort_keys=$mode all-placeholder locked hash encodes as empty hash" );
+        is_deeply(
+            $dec->decode($phpkt), {},
+            "sort_keys=$mode all-placeholder locked hash encodes as empty hash"
+        );
     }
 }
 
 # 8. Tied hashes returning >= 2 non-PV keys (IVs, NVs, undef) under sort_keys => 1, 2, 3
 {
+
     package Local::SortKeysNonPVTiedHash;
+
     sub TIEHASH {
         my ( $class, $keys ) = @_;
         return bless { k => [@$keys], i => 0 }, $class;
     }
     sub FIRSTKEY { $_[0]->{i} = 0; return $_[0]->{k}[0] }
-    sub NEXTKEY  {
+
+    sub NEXTKEY {
         my $i = ++$_[0]->{i};
         return $i < @{ $_[0]->{k} } ? $_[0]->{k}[$i] : undef;
     }
@@ -306,17 +376,25 @@ for my $mode ( 1, 2, 3 ) {
     my %tied_mix;
     tie %tied_mix, 'Local::SortKeysNonPVTiedHash', [ 9, 'alpha', 100 ];
     my $plain_mix = { 9 => 'val_9', alpha => 'val_alpha', 100 => 'val_100' };
-    my $enc1 = Sereal::Encoder->new( { sort_keys => 1 } );
-    is_deeply( $dec->decode( $enc1->encode( \%tied_mix ) ), $plain_mix, 'sort_keys=1 tied mixed IV/PV keys roundtrip' );
+    my $enc1      = Sereal::Encoder->new( { sort_keys => 1 } );
+    is_deeply(
+        $dec->decode( $enc1->encode( \%tied_mix ) ), $plain_mix,
+        'sort_keys=1 tied mixed IV/PV keys roundtrip'
+    );
     my $enc1c = Sereal::Encoder->new( { sort_keys => 1, canonical_refs => 1 } );
-    is( $enc1c->encode( \%tied_mix ), $enc1c->encode($plain_mix), 'sort_keys=1 tied non-PV keys match canonical plain hash bytes' );
+    is(
+        $enc1c->encode( \%tied_mix ), $enc1c->encode($plain_mix),
+        'sort_keys=1 tied non-PV keys match canonical plain hash bytes'
+    );
 }
 
 # 9. Fresh anonymous hashes where FREEZE calls keys %$h (hv_auxinit Renews HvARRAY on Perl <= 5.34)
 {
+
     package Local::SortKeysFreezeKeysIter;
     our $TARGET;
     our $MODE = 'none';
+
     sub FREEZE {
         my ($self) = @_;
         if ($TARGET) {
@@ -324,7 +402,8 @@ for my $mode ( 1, 2, 3 ) {
             if ( $MODE eq 'delete' ) {
                 my ($victim) = grep { $_ ne $self->{key} } sort @k;
                 delete $TARGET->{$victim};
-            } elsif ( $MODE eq 'replace' ) {
+            }
+            elsif ( $MODE eq 'replace' ) {
                 my ($victim) = grep { $_ ne $self->{key} } sort @k;
                 delete $TARGET->{$victim};
                 $TARGET->{'z_replacement'} = 99;
@@ -332,6 +411,7 @@ for my $mode ( 1, 2, 3 ) {
         }
         return $self->{key};
     }
+
     sub THAW {
         my ( $class, undef, $key ) = @_;
         return bless { key => $key }, $class;
@@ -356,8 +436,14 @@ for my $mode ( 1, 2, 3 ) {
             local $Local::SortKeysFreezeKeysIter::TARGET = $fresh;
             local $Local::SortKeysFreezeKeysIter::MODE   = 'none';
             my $pkt = eval { $enc->encode($fresh) };
-            is( $@, '', "sort_keys=$mode fresh anon hash calling keys %\$h in FREEZE encodes cleanly" );
-            is_deeply( $thaw_dec->decode($pkt), $fresh, "sort_keys=$mode fresh anon hash roundtrips after keys %\$h" );
+            is(
+                $@, '',
+                "sort_keys=$mode fresh anon hash calling keys %\$h in FREEZE encodes cleanly"
+            );
+            is_deeply(
+                $thaw_dec->decode($pkt), $fresh,
+                "sort_keys=$mode fresh anon hash roundtrips after keys %\$h"
+            );
         }
 
         {
@@ -365,7 +451,10 @@ for my $mode ( 1, 2, 3 ) {
             local $Local::SortKeysFreezeKeysIter::TARGET = $fresh_del;
             local $Local::SortKeysFreezeKeysIter::MODE   = 'delete';
             eval { $enc->encode($fresh_del); 1 };
-            like( $@, qr/modified during encoding/i, "sort_keys=$mode fresh anon hash detects delete after keys %\$h" );
+            like(
+                $@, qr/modified during encoding/i,
+                "sort_keys=$mode fresh anon hash detects delete after keys %\$h"
+            );
         }
 
         {
@@ -373,7 +462,10 @@ for my $mode ( 1, 2, 3 ) {
             local $Local::SortKeysFreezeKeysIter::TARGET = $fresh_rep;
             local $Local::SortKeysFreezeKeysIter::MODE   = 'replace';
             eval { $enc->encode($fresh_rep); 1 };
-            like( $@, qr/modified during encoding/i, "sort_keys=$mode fresh anon hash detects replace after keys %\$h" );
+            like(
+                $@, qr/modified during encoding/i,
+                "sort_keys=$mode fresh anon hash detects replace after keys %\$h"
+            );
         }
     }
 }

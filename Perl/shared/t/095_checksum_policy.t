@@ -168,12 +168,15 @@ sub capture_warnings {
         ( my $swapped = $name ) =~ tr/-_/_-/;
         for my $spelling ( $name, $swapped ) {
             my $dec = eval {
-                Sereal::Decoder->new( { checksum_policy => $spelling, checksum_key => $misspelled_key } );
+                Sereal::Decoder->new(
+                    { checksum_policy => $spelling, checksum_key => $misspelled_key } );
             };
             ok( $dec, "Decoder accepts checksum_policy '$spelling'" ) or diag($@);
             my $ok = eval { $dec->decode($unsigned); 1 } ? 1 : 0;
-            is( $ok, ( $name =~ /^require/ ? 0 : 1 ),
-                "'$spelling' handles an unsigned packet like '$name'" );
+            is(
+                $ok, ( $name =~ /^require/ ? 0 : 1 ),
+                "'$spelling' handles an unsigned packet like '$name'"
+            );
         }
     }
     for my $spelling (qw(require_key require-key require_v3 require-v3)) {

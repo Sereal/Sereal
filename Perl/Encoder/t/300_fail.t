@@ -83,8 +83,8 @@ SCOPE: {
 
 # test that code refs with warn_unknown do warn
 SCOPE: {
-    my $e   = Sereal::Encoder->new( { stringify_unknown => 1, warn_unknown => 1 } );
-    my $sub = sub { };
+    my $e        = Sereal::Encoder->new( { stringify_unknown => 1, warn_unknown => 1 } );
+    my $sub      = sub { };
     my $warnings = warnings {
         $ok = eval { $out = $e->encode($sub); 1 };
     };
@@ -154,7 +154,7 @@ SCOPE: {
     );
 
     # Test that we do NOT get a warning with warn_unknown set to -1
-    $e   = Sereal::Encoder->new( { stringify_unknown => 1, warn_unknown => -1 } );
+    $e = Sereal::Encoder->new( { stringify_unknown => 1, warn_unknown => -1 } );
     is_deeply(
         warnings { $out = $e->encode($sub) }, [],
         'overloaded code does not warn with warn_unknown -1'

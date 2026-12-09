@@ -78,65 +78,101 @@ my $with_hdr = "=\xf3rl\x05\x0b\x01Ran\x07chdraHCdbody\x05 \xac\x02";
 # Hence the deliberate repetition below. Do not factor it out.
 # ---------------------------------------------------------------------------
 
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     sereal_decode_with_object( $d, $body_only );
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'sereal_decode_with_object releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'sereal_decode_with_object releases decoder state before returning'
+    );
 }
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     $d->decode($body_only);
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'decode releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'decode releases decoder state before returning'
+    );
 }
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     sereal_decode_only_header_with_object( $d, $with_hdr );
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'sereal_decode_only_header_with_object releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'sereal_decode_only_header_with_object releases decoder state before returning'
+    );
 }
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     $d->decode_only_header($with_hdr);
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'decode_only_header releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'decode_only_header releases decoder state before returning'
+    );
 }
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     sereal_decode_with_header_with_object( $d, $with_hdr );
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'sereal_decode_with_header_with_object releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'sereal_decode_with_header_with_object releases decoder state before returning'
+    );
 }
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     $d->decode_with_header($with_hdr);
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'decode_with_header releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'decode_with_header releases decoder state before returning'
+    );
 }
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     sereal_decode_with_offset_with_object( $d, $body_only, 0 );
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'sereal_decode_with_offset_with_object releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'sereal_decode_with_offset_with_object releases decoder state before returning'
+    );
 }
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     $d->decode_with_offset( $body_only, 0 );
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'decode_with_offset releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'decode_with_offset releases decoder state before returning'
+    );
 }
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     sereal_decode_only_header_with_offset_with_object( $d, $with_hdr, 0 );
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'sereal_decode_only_header_with_offset_with_object releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'sereal_decode_only_header_with_offset_with_object releases decoder state before returning'
+    );
 }
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     $d->decode_only_header_with_offset( $with_hdr, 0 );
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'decode_only_header_with_offset releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'decode_only_header_with_offset releases decoder state before returning'
+    );
 }
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     sereal_decode_with_header_and_offset_with_object( $d, $with_hdr, 0 );
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'sereal_decode_with_header_and_offset_with_object releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'sereal_decode_with_header_and_offset_with_object releases decoder state before returning'
+    );
 }
-{   my $d = Sereal::Decoder->new;
+{
+    my $d = Sereal::Decoder->new;
     $d->decode_with_header_and_offset( $with_hdr, 0 );
-    is_deeply( [ $d->flag_names_volatile ], [],
-        'decode_with_header_and_offset releases decoder state before returning' );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        'decode_with_header_and_offset releases decoder state before returning'
+    );
 }
 
 # ---------------------------------------------------------------------------
@@ -153,15 +189,19 @@ for my $opt (qw(set_readonly set_readonly_scalars)) {
         my $h = sereal_decode_only_header_with_object( $d, $with_hdr );
         my $b = sereal_decode_with_object( $d, $body_only );
         is( ref($b), 'HASH', "$opt: functional body decode after header decode works" );
-        ok( Internals::SvREADONLY( $b->{c} ),
-            "$opt survives a preceding functional header-only decode in the same scope" );
+        ok(
+            Internals::SvREADONLY( $b->{c} ),
+            "$opt survives a preceding functional header-only decode in the same scope"
+        );
     }
     {
         my $d = Sereal::Decoder->new( { $opt => 1 } );
         my $h = sereal_decode_only_header_with_object( $d, $with_hdr );
         my $b = $d->decode($body_only);
-        ok( Internals::SvREADONLY( $b->{c} ),
-            "$opt survives it for a following OO decode too" );
+        ok(
+            Internals::SvREADONLY( $b->{c} ),
+            "$opt survives it for a following OO decode too"
+        );
     }
 }
 
@@ -174,16 +214,22 @@ for my $opt (qw(set_readonly set_readonly_scalars)) {
 
 {
     my $d = Sereal::Decoder->new;
-    is_deeply( sereal_decode_with_object( $d, $body_only ), $d->decode($body_only),
-        'body: functional matches OO' );
+    is_deeply(
+        sereal_decode_with_object( $d, $body_only ), $d->decode($body_only),
+        'body: functional matches OO'
+    );
 
-    is_deeply( [ sereal_decode_with_header_with_object( $d, $with_hdr ) ],
-               [ $d->decode_with_header($with_hdr) ],
-        'body+header: functional matches OO' );
+    is_deeply(
+        [ sereal_decode_with_header_with_object( $d, $with_hdr ) ],
+        [ $d->decode_with_header($with_hdr) ],
+        'body+header: functional matches OO'
+    );
 
-    is_deeply( sereal_decode_only_header_with_object( $d, $with_hdr ),
-               $d->decode_only_header($with_hdr),
-        'header only: functional matches OO' );
+    is_deeply(
+        sereal_decode_only_header_with_object( $d, $with_hdr ),
+        $d->decode_only_header($with_hdr),
+        'header only: functional matches OO'
+    );
 
     # "pass-in" style: the caller supplies the target SV rather than getting a
     # mortal back. Exercises the OPOPT_OUTARG_* arms of the same op.
@@ -205,64 +251,80 @@ for my $opt (qw(set_readonly set_readonly_scalars)) {
 
 my $want = { c => "plain", b => "nofreeze" };
 
-is_deeply( warnings {
-    {   # anonymous temporary, functional
-        is_deeply( sereal_decode_with_object( Sereal::Decoder->new, $body_only ),
-            $want, 'temporary invocant, functional' );
-    }
-    {   # anonymous temporary, header-only (worse case: srl_decode_header_into
-        # never clears, so the deferred hook did the full cleanup on freed memory)
-        is_deeply(
-            sereal_decode_only_header_with_object( Sereal::Decoder->new, $with_hdr ),
-            { hdr => "H", n => 7 }, 'temporary invocant, header-only functional' );
-    }
-    {   # OO name called as a plain function, so it still uses the custom op
-        is_deeply( Sereal::Decoder::decode( Sereal::Decoder->new, $body_only ),
-            $want, 'temporary invocant via the decode() alias' );
-    }
-    {   # named lexical, released before the scope ends
-        my $d = Sereal::Decoder->new;
-        my $out = sereal_decode_with_object( $d, $body_only );
-        undef $d;
-        is_deeply( $out, $want, 'named lexical, undef-ed before scope exit' );
-    }
-    {   # named lexical, reassigned
-        my $d = Sereal::Decoder->new;
-        my $out = sereal_decode_with_object( $d, $body_only );
-        $d = Sereal::Decoder->new;
-        is_deeply( $out, $want, 'named lexical, reassigned before scope exit' );
-    }
-    {   # last reference held by a container that is then emptied
-        my %h = ( d => Sereal::Decoder->new );
-        my $out = sereal_decode_with_object( $h{d}, $body_only );
-        delete $h{d};
-        is_deeply( $out, $want, 'hash-held decoder, deleted before scope exit' );
-    }
-    {   # inside a sub: pp_leavesub frees the tmps before leaving the scope
-        my $out = sub { sereal_decode_with_object( Sereal::Decoder->new, $_[0] ) }
-            ->($body_only);
-        is_deeply( $out, $want, 'temporary invocant inside a sub' );
-    }
+is_deeply(
+    warnings {
+        {    # anonymous temporary, functional
+            is_deeply(
+                sereal_decode_with_object( Sereal::Decoder->new, $body_only ),
+                $want, 'temporary invocant, functional'
+            );
+        }
+        {    # anonymous temporary, header-only (worse case: srl_decode_header_into
+             # never clears, so the deferred hook did the full cleanup on freed memory)
+            is_deeply(
+                sereal_decode_only_header_with_object( Sereal::Decoder->new, $with_hdr ),
+                { hdr => "H", n => 7 }, 'temporary invocant, header-only functional'
+            );
+        }
+        {    # OO name called as a plain function, so it still uses the custom op
+            is_deeply(
+                Sereal::Decoder::decode( Sereal::Decoder->new, $body_only ),
+                $want, 'temporary invocant via the decode() alias'
+            );
+        }
+        {    # named lexical, released before the scope ends
+            my $d   = Sereal::Decoder->new;
+            my $out = sereal_decode_with_object( $d, $body_only );
+            undef $d;
+            is_deeply( $out, $want, 'named lexical, undef-ed before scope exit' );
+        }
+        {    # named lexical, reassigned
+            my $d   = Sereal::Decoder->new;
+            my $out = sereal_decode_with_object( $d, $body_only );
+            $d = Sereal::Decoder->new;
+            is_deeply( $out, $want, 'named lexical, reassigned before scope exit' );
+        }
+        {    # last reference held by a container that is then emptied
+            my %h   = ( d => Sereal::Decoder->new );
+            my $out = sereal_decode_with_object( $h{d}, $body_only );
+            delete $h{d};
+            is_deeply( $out, $want, 'hash-held decoder, deleted before scope exit' );
+        }
+        {    # inside a sub: pp_leavesub frees the tmps before leaving the scope
+            my $out = sub { sereal_decode_with_object( Sereal::Decoder->new, $_[0] ) }
+                ->($body_only);
+            is_deeply( $out, $want, 'temporary invocant inside a sub' );
+        }
 
-    # Controls: these were always safe and must stay safe.
-    {
-        is_deeply( Sereal::Decoder->new->decode($body_only), $want,
-            'control: temporary invocant, OO method' );
-    }
-    {
-        my $m = 'decode';
-        is_deeply( Sereal::Decoder->new->$m($body_only), $want,
-            'control: temporary invocant, dynamic method name' );
-    }
-    {
-        my $d = Sereal::Decoder->new;
-        is_deeply( sereal_decode_with_object( $d, $body_only ), $want,
-            'control: named lexical, functional' );
-        is_deeply( $d->decode($body_only), $want,
-            'control: named lexical, OO' );
-    }
-},
-[], 'no warnings from any of the release-before-scope-exit forms' );
+        # Controls: these were always safe and must stay safe.
+        {
+            is_deeply(
+                Sereal::Decoder->new->decode($body_only), $want,
+                'control: temporary invocant, OO method'
+            );
+        }
+        {
+            my $m = 'decode';
+            is_deeply(
+                Sereal::Decoder->new->$m($body_only), $want,
+                'control: temporary invocant, dynamic method name'
+            );
+        }
+        {
+            my $d = Sereal::Decoder->new;
+            is_deeply(
+                sereal_decode_with_object( $d, $body_only ), $want,
+                'control: named lexical, functional'
+            );
+            is_deeply(
+                $d->decode($body_only), $want,
+                'control: named lexical, OO'
+            );
+        }
+    },
+    [],
+    'no warnings from any of the release-before-scope-exit forms'
+);
 
 # A THAW callback that drops the only other owner of a caller-supplied output
 # scalar. The decode's own hold on that scalar is released when the op leaves
@@ -270,28 +332,33 @@ is_deeply( warnings {
 # Packets from Sereal::Encoder with freeze_callbacks, protocol 5: [Thing] in
 # the body, and the same in the header with a body of "body".
 {
+
     package Thing;
     sub THAW { %main::scope_owner = (); bless {}, $_[0] }
 }
 our %scope_owner;
 my $frozen_body = pack "H*", "3df3726c05004132655468696e67282b016178";
 my $frozen_hdr  = pack "H*", "3df3726c050e014132655468696e67282b01617864626f6479";
-for (1 .. 50) {
+for ( 1 .. 50 ) {
     %scope_owner = ( out => undef );
-    my $r = sereal_decode_with_object( Sereal::Decoder->new, $frozen_body,
+    my $r = sereal_decode_with_object(
+        Sereal::Decoder->new, $frozen_body,
         $scope_owner{out} );
     die "body output lost" unless ref $r eq 'ARRAY' && ref $r->[0] eq 'Thing';
 
     %scope_owner = ( out => undef );
-    $r = sereal_decode_only_header_with_object( Sereal::Decoder->new,
+    $r           = sereal_decode_only_header_with_object(
+        Sereal::Decoder->new,
         $frozen_hdr, $scope_owner{out} );
     die "header output lost" unless ref $r eq 'ARRAY' && ref $r->[0] eq 'Thing';
 
     %scope_owner = ( h => undef, b => undef );
-    $r = sereal_decode_with_header_with_object( Sereal::Decoder->new,
+    $r           = sereal_decode_with_header_with_object(
+        Sereal::Decoder->new,
         $frozen_hdr, @scope_owner{qw(h b)} );
     die "pair output lost"
-        unless ref $r->[0] eq 'ARRAY' && ref $r->[0][0] eq 'Thing'
+        unless ref $r->[0] eq 'ARRAY'
+        && ref $r->[0][0] eq 'Thing'
         && $r->[1] eq 'body';
 }
 pass('outputs survive a THAW callback dropping their owner');
@@ -301,11 +368,17 @@ pass('outputs survive a THAW callback dropping their owner');
 # later decode ran on a copy.
 for my $form (qw(OO functional)) {
     my $d = Sereal::Decoder->new;
-    if ($form eq 'OO') { eval { $d->decode("") } }
-    else               { eval { sereal_decode_with_object( $d, "" ) } }
+    if ( $form eq 'OO' ) {
+        eval { $d->decode("") }
+    }
+    else {
+        eval { sereal_decode_with_object( $d, "" ) }
+    }
     ok( $@, "$form decode of empty input fails" );
-    is_deeply( [ $d->flag_names_volatile ], [],
-        "$form decode of empty input leaves the decoder clean" );
+    is_deeply(
+        [ $d->flag_names_volatile ], [],
+        "$form decode of empty input leaves the decoder clean"
+    );
 }
 
 pass("Alive");

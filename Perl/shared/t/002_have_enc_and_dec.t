@@ -19,6 +19,7 @@ if (  !$problem
 else {
     plan skip_all => 'Must have both encoder and decoder to run this test.';
 }
+
 # Report the versions under test, but keep a Perl core test run quiet.
 my $report = $ENV{PERL_CORE} ? \&note : \&diag;
 $report->("Testing with both encoder and decoder.");

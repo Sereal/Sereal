@@ -38,8 +38,10 @@ is_deeply( \@warnings, [], 'custom op balances stack references' );
 {
     my $e = Sereal::Encoder->new;
     sereal_encode_with_object( $e, [] );
-    is( $e->operational_flags & 1, 0,    # SRL_OF_ENCODER_DIRTY
-        "the custom op leaves no cleanup hook pending on the caller's scope" );
+    is(
+        $e->operational_flags & 1, 0,    # SRL_OF_ENCODER_DIRTY
+        "the custom op leaves no cleanup hook pending on the caller's scope"
+    );
 }
 
 done_testing;

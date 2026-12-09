@@ -57,20 +57,29 @@ my $compressible = [ map { "abcdefghij" x 20 } 1 .. 50 ];
 # same scope, with no sub boundary in between.
 # ---------------------------------------------------------------------------
 
-{   my $e = Sereal::Encoder->new;
+{
+    my $e = Sereal::Encoder->new;
     sereal_encode_with_object( $e, [] );
-    is( $e->operational_flags & SRL_OF_ENCODER_DIRTY, 0,
-        'sereal_encode_with_object releases encoder state before returning' );
+    is(
+        $e->operational_flags & SRL_OF_ENCODER_DIRTY, 0,
+        'sereal_encode_with_object releases encoder state before returning'
+    );
 }
-{   my $e = Sereal::Encoder->new;
+{
+    my $e = Sereal::Encoder->new;
     sereal_encode_with_object( $e, [], { hdr => 1 } );
-    is( $e->operational_flags & SRL_OF_ENCODER_DIRTY, 0,
-        'sereal_encode_with_object with header releases encoder state before returning' );
+    is(
+        $e->operational_flags & SRL_OF_ENCODER_DIRTY, 0,
+        'sereal_encode_with_object with header releases encoder state before returning'
+    );
 }
-{   my $e = Sereal::Encoder->new;
+{
+    my $e = Sereal::Encoder->new;
     $e->encode( [] );
-    is( $e->operational_flags & SRL_OF_ENCODER_DIRTY, 0,
-        'encode releases encoder state before returning' );
+    is(
+        $e->operational_flags & SRL_OF_ENCODER_DIRTY, 0,
+        'encode releases encoder state before returning'
+    );
 }
 
 # ---------------------------------------------------------------------------
@@ -86,7 +95,8 @@ for my $case (
     [ 'zlib',  Sereal::Encoder::SRL_ZLIB(), 9 ],
     [ 'zlib1', Sereal::Encoder::SRL_ZLIB(), 1 ],
     [ 'zstd',  Sereal::Encoder::SRL_ZSTD(), 1 ],
-) {
+    )
+{
     my ( $name, $algo, $level ) = @$case;
     my $opt = {
         compress           => $algo,
@@ -105,8 +115,10 @@ for my $case (
 
         # Canary: without this the section would also pass if compression were
         # simply off for every call.
-        ok( length($a) < length( Sereal::Encoder->new->encode($compressible) ),
-            "$name: compression is actually active" );
+        ok(
+            length($a) < length( Sereal::Encoder->new->encode($compressible) ),
+            "$name: compression is actually active"
+        );
     }
     {
         # Same for the 3-arg (header) form.
@@ -118,7 +130,7 @@ for my $case (
     {
         # The OO form is the oracle: it always had pp_entersub's scope, so it
         # never lost compress_level. The fixed functional form must match it.
-        my $e = Sereal::Encoder->new($opt);
+        my $e  = Sereal::Encoder->new($opt);
         my $oo = $e->encode($compressible);
         my $fn = sereal_encode_with_object( Sereal::Encoder->new($opt), $compressible );
         ok( $fn eq $oo, "$name: functional output matches OO output" );
@@ -133,62 +145,76 @@ for my $case (
 # A flat payload leaves them NULL and corrupts nothing.
 # ---------------------------------------------------------------------------
 
-my $inner = { s => "repeated string value" };
+my $inner  = { s => "repeated string value" };
 my $shared = [ $inner, $inner, "repeated string value", { deep => [ 1 .. 20 ] } ];
 my $dedupe = { dedupe_strings => 1 };
 my $expect = Sereal::Encoder->new($dedupe)->encode($shared);
 
-is_deeply( warnings {
-    {   # anonymous temporary, functional
-        is( sereal_encode_with_object( Sereal::Encoder->new($dedupe), $shared ),
-            $expect, 'temporary invocant, functional' );
-    }
-    {   # anonymous temporary, 3-arg form
-        ok( length( sereal_encode_with_object(
-                Sereal::Encoder->new($dedupe), $shared, { h => 1 } ) ),
-            'temporary invocant, functional with header' );
-    }
-    {   # OO name called as a plain function, so it still uses the custom op
-        is( Sereal::Encoder::encode( Sereal::Encoder->new($dedupe), $shared ),
-            $expect, 'temporary invocant via the encode() alias' );
-    }
-    {   # named lexical, released before the scope ends
-        my $e = Sereal::Encoder->new($dedupe);
-        my $out = sereal_encode_with_object( $e, $shared );
-        undef $e;
-        is( $out, $expect, 'named lexical, undef-ed before scope exit' );
-    }
-    {   # named lexical, reassigned
-        my $e = Sereal::Encoder->new($dedupe);
-        my $out = sereal_encode_with_object( $e, $shared );
-        $e = Sereal::Encoder->new($dedupe);
-        is( $out, $expect, 'named lexical, reassigned before scope exit' );
-    }
-    {   # last reference held by a container that is then emptied
-        my %h = ( e => Sereal::Encoder->new($dedupe) );
-        my $out = sereal_encode_with_object( $h{e}, $shared );
-        delete $h{e};
-        is( $out, $expect, 'hash-held encoder, deleted before scope exit' );
-    }
-    {   # inside a sub: pp_leavesub frees the tmps before leaving the scope
-        my $out = sub { sereal_encode_with_object( Sereal::Encoder->new($dedupe), $_[0] ) }
-            ->($shared);
-        is( $out, $expect, 'temporary invocant inside a sub' );
-    }
+is_deeply(
+    warnings {
+        {    # anonymous temporary, functional
+            is(
+                sereal_encode_with_object( Sereal::Encoder->new($dedupe), $shared ),
+                $expect, 'temporary invocant, functional'
+            );
+        }
+        {    # anonymous temporary, 3-arg form
+            ok(
+                length(
+                    sereal_encode_with_object( Sereal::Encoder->new($dedupe), $shared, { h => 1 } )
+                ),
+                'temporary invocant, functional with header'
+            );
+        }
+        {    # OO name called as a plain function, so it still uses the custom op
+            is(
+                Sereal::Encoder::encode( Sereal::Encoder->new($dedupe), $shared ),
+                $expect, 'temporary invocant via the encode() alias'
+            );
+        }
+        {    # named lexical, released before the scope ends
+            my $e   = Sereal::Encoder->new($dedupe);
+            my $out = sereal_encode_with_object( $e, $shared );
+            undef $e;
+            is( $out, $expect, 'named lexical, undef-ed before scope exit' );
+        }
+        {    # named lexical, reassigned
+            my $e   = Sereal::Encoder->new($dedupe);
+            my $out = sereal_encode_with_object( $e, $shared );
+            $e = Sereal::Encoder->new($dedupe);
+            is( $out, $expect, 'named lexical, reassigned before scope exit' );
+        }
+        {    # last reference held by a container that is then emptied
+            my %h   = ( e => Sereal::Encoder->new($dedupe) );
+            my $out = sereal_encode_with_object( $h{e}, $shared );
+            delete $h{e};
+            is( $out, $expect, 'hash-held encoder, deleted before scope exit' );
+        }
+        {    # inside a sub: pp_leavesub frees the tmps before leaving the scope
+            my $out = sub { sereal_encode_with_object( Sereal::Encoder->new($dedupe), $_[0] ) }
+                ->($shared);
+            is( $out, $expect, 'temporary invocant inside a sub' );
+        }
 
-    # Controls: these were always safe and must stay safe.
-    {
-        is( Sereal::Encoder->new($dedupe)->encode($shared), $expect,
-            'control: temporary invocant, OO method' );
-    }
-    {
-        my $e = Sereal::Encoder->new($dedupe);
-        is( sereal_encode_with_object( $e, $shared ), $expect,
-            'control: named lexical, functional' );
-        is( $e->encode($shared), $expect, 'control: named lexical, OO' );
-    }
-},
-[], 'no warnings from any of the release-before-scope-exit forms' );
+        # Controls: these were always safe and must stay safe.
+        {
+            is(
+                Sereal::Encoder->new($dedupe)->encode($shared), $expect,
+                'control: temporary invocant, OO method'
+            );
+        }
+        {
+            my $e = Sereal::Encoder->new($dedupe);
+            is(
+                sereal_encode_with_object( $e, $shared ), $expect,
+                'control: named lexical, functional'
+            );
+            is( $e->encode($shared), $expect, 'control: named lexical, OO' );
+        }
+    },
+    [],
+    'no warnings from any of the release-before-scope-exit forms'
+);
 
 pass("Alive");
 done_testing();

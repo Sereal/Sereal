@@ -41,12 +41,12 @@ WriteMakefile1(
         'meta-spec' => { version => 2 },
     },
     TEST_REQUIRES => {
-        'Data::Dumper'      => '0',
-        'File::Spec'        => '0',
-        'Scalar::Util'      => '0',
-        'Sereal::Decoder'   => $VERSION,
-        'Sereal::Encoder'   => $VERSION,
-        'Test::More'        => '0.88',
+        'Data::Dumper'    => '0',
+        'File::Spec'      => '0',
+        'Scalar::Util'    => '0',
+        'Sereal::Decoder' => $VERSION,
+        'Sereal::Encoder' => $VERSION,
+        'Test::More'      => '0.88',
     },
     NAME         => 'Sereal',
     VERSION_FROM => 'lib/Sereal.pm',    # finds $VERSION

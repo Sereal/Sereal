@@ -91,6 +91,7 @@ my $deep = [];
 $deep = [$deep] for 1 .. 2050;
 eval { $encoder->encode($deep) };
 if ( $^O eq 'MSWin32' ) {
+
     # Windows lowers the default to what the thread's stack can hold.
     my ($limit) = $@ =~ /maximum recursion depth \((\d+)\)/i;
     ok( $limit && $limit <= 2048, 'paranoid uses at most the 2048 recursion limit' );

@@ -25,6 +25,7 @@ eval {
     Sereal::Decoder->new->decode( "=\xF3rl\x03\x00" . ( "\x51\x61k" x $default_limit ) . "\x00" );
 };
 if ( $^O eq 'MSWin32' ) {
+
     # Windows lowers the default to what the thread's stack can hold.
     my ($limit) = $@ =~ /Reached recursion limit \((\d+)\)/;
     ok( $limit && $limit <= $default_limit, "default limit rejects $default_limit levels" )

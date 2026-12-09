@@ -35,20 +35,19 @@ my $body_only = "=\xf3rl\x05\x00Raceplainabhnofreeze";
 my $with_hdr = "=\xf3rl\x05\x0b\x01Ran\x07chdraHCdbody\x05 \xac\x02";
 
 if ($have_dec) {
-    Sereal::Decoder->import(
-        qw(sereal_decode_with_object sereal_decode_only_header_with_object));
+    Sereal::Decoder->import(qw(sereal_decode_with_object sereal_decode_only_header_with_object));
 
-    {   # the form from the original report
+    {    # the form from the original report
         my $out = sereal_decode_with_object( Sereal::Decoder->new, $body_only );
         print "decoder body: $out->{c}\n";
     }
-    {   # worse: srl_decode_header_into never clears, so the deferred hook ran
-        # the full cleanup rather than hitting an early return
+    {    # worse: srl_decode_header_into never clears, so the deferred hook ran
+         # the full cleanup rather than hitting an early return
         my $hdr = sereal_decode_only_header_with_object( Sereal::Decoder->new, $with_hdr );
         print "decoder header: $hdr->{hdr}\n";
     }
-    {   # not only temporaries -- any release before the scope ends
-        my $d = Sereal::Decoder->new;
+    {    # not only temporaries -- any release before the scope ends
+        my $d   = Sereal::Decoder->new;
         my $out = sereal_decode_with_object( $d, $body_only );
         undef $d;
         print "decoder undef-ed handle: $out->{b}\n";
@@ -64,16 +63,16 @@ if ($have_enc) {
     # A shared ref plus dedupe_strings populates the ptables and the dedupe HV.
     # A flat payload leaves them NULL and corrupts nothing, which is why the
     # encoder half of this bug went unnoticed for so long.
-    my $inner = { s => "repeated string value" };
+    my $inner  = { s => "repeated string value" };
     my $shared = [ $inner, $inner, "repeated string value" ];
 
     {
-        my $enc = sereal_encode_with_object(
-            Sereal::Encoder->new( { dedupe_strings => 1 } ), $shared );
+        my $enc =
+            sereal_encode_with_object( Sereal::Encoder->new( { dedupe_strings => 1 } ), $shared );
         print "encoder: ", length($enc), " bytes\n";
     }
     {
-        my $e = Sereal::Encoder->new( { dedupe_strings => 1 } );
+        my $e   = Sereal::Encoder->new( { dedupe_strings => 1 } );
         my $enc = sereal_encode_with_object( $e, $shared );
         undef $e;
         print "encoder undef-ed handle: ", length($enc), " bytes\n";
