@@ -133,7 +133,7 @@ sub open_swap {
 }
 
 sub replace_block {
-    my ( $file, $blob ) = @_;
+    my ( $file, $blob, %opt ) = @_;
     my ( $in,   $out )  = open_swap($file);
     my $gotit;
     READ: {
@@ -151,6 +151,10 @@ sub replace_block {
         $blob =~ s/[ \t]+$//mg;
         $blob =~ s/\s+\z//;
 
+        # Generated Perl is kept out of perltidy's reach, so the committed
+        # block is exactly what this script writes and a regen that changes
+        # it means the source header changed, or someone edited the output.
+        $blob = "#start-no-tidy\n$blob\n#end-no-tidy" if $opt{no_tidy};
         print $out "\n$blob\n\n";
 
         while (<$in>) {
@@ -200,7 +204,7 @@ sub update_constants {
         my $file = "Perl/$mod_suffix/lib/Sereal/$mod_suffix/Constants.pm";
         replace_block(
             $file,
-            join "\n",
+            ( join "\n",
             "BEGIN {",
             $defines,
             "}",
@@ -211,13 +215,9 @@ sub update_constants {
             "\$TAG_INFO_HASH{chr \$_}= \$TAG_INFO_ARRAY[\$_] for 0 .. 127;",
             $names,
             "push \@EXPORT_OK, qw(%TAG_INFO_HASH \@TAG_INFO_ARRAY %EXT_TAG_NAME %DECLARATION_NAME);",
+            ),
+            no_tidy => 1,
         );
-        if (1) {
-            system(   qq[perltidy -w -ple -bbb -bbc -bbs -nolq -l=100 -noll -nola -nwls='=' ]
-                    . qq[-isbc -nolc -otr -kis -ci=4 -se -sot -sct -nsbl -fs -fsb='#start-no-tidy' ]
-                    . qq[-fse='#end-no-tidy' -mft=1 $file] );
-            -e "$file.tdy" and rename "$file.tdy", $file;
-        }
     }
 }
 
