@@ -121,7 +121,8 @@ versions consistent. For the current build and packaging changes, publish
 developer releases first and review
 CPAN Testers results before stable releases.
 
-Release 7.011 is an exception. It brings every Sereal implementation, in
-every language, in line with protocol v7, so every Perl distribution,
-the ancillary ones included, takes version 7.011 and tests against the
-matching Encoder and Decoder.
+Release 7.011 is an exception. It makes every Sereal implementation, in every
+language, able to read protocol v7, so every Perl distribution, the ancillary
+ones included, takes version 7.011 and tests against the matching Encoder and
+Decoder. Not every implementation writes v7: Objective-C still writes v2, and
+Merger writes v6.

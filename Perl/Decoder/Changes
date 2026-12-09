@@ -17,10 +17,10 @@ Revision history for Perl extension Sereal-Decoder
       few smaller ones, instead of keeping it for good.
     * Find a class's stash and its pending objects with a single lookup,
       so decoding blessed objects costs slightly less than before.
-    * Mask the tracking flag on the class name of an OBJECT and on a
-      regexp's pattern, so names written as BINARY, STR_UTF8 or COPY
-      with the flag set decode instead of failing. Thanks to Steffen
-      Mueller.
+    * Mask the tracking flag on the class name of an OBJECT and on a regexp's
+      modifiers. A class name written as BINARY, STR_UTF8 or COPY with the flag
+      set now decodes instead of failing, as do tracked modifiers. Thanks to
+      Steffen Mueller.
     * Skip t/800_threads.t on Debian and Ubuntu builds of perl that
       carry the unbreak-locale-initialization patch. Those perls crash
       at exit once Test::More, threads and Thread::Semaphore are loaded
