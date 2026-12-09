@@ -78,8 +78,9 @@ typedef struct srl_inthash {
                                  * without an index, the size reserved */
     UV          seed;
     U32         mask;           /* index slots - 1 */
+    U32         high;           /* ~mask, the tag bits of a slot */
     U32         bits;           /* log2 of the index slots */
-    U32         shift;          /* 32 - bits, which picks the home slot */
+    U32         shift;          /* picks the home slot from the hash */
     U32         generation;     /* counts added and removed keys */
     U8          small_clears;   /* clears in a row that used little of the index */
 } SRL_INTHASH_t;
@@ -171,10 +172,10 @@ srl_inthash_corrupt(void)
 
 /* Linear probing needs a hash that spreads nearby keys, since addresses
  * share their low bits and cluster. One multiply by the golden ratio
- * spreads each key bit upwards, so the top 32 bits of the product are
- * the hash, and the home slot comes from the top of those. Fibonacci
- * hashing, as this is, spreads runs and strides of keys almost evenly
- * there, where the low bits of the product would cluster.
+ * spreads each key bit upwards, and the home slot comes from the top
+ * bits of the product. Fibonacci hashing, as this is, spreads runs and
+ * strides of keys almost evenly there, where the low bits of the product
+ * would cluster.
  *
  * A perl with 64-bit integers but 32-bit pointers folds the key to 32
  * bits first, since a 64-bit multiply is slow there and addresses fit in
@@ -185,13 +186,20 @@ srl_inthash_corrupt(void)
  * not protect a table from keys chosen to collide; a single multiply is
  * too weak for that whatever the seed. Code that takes keys from
  * untrusted input must bound them, as decoders do by input length. */
-SRL_INTHASH_INLINE U32
+#if UVSIZE == 8 && PTRSIZE == 8
+typedef UV SRL_INTHASH_HASH_t;
+#  define SRL_INTHASH_HASH_BITS 64
+#else
+typedef U32 SRL_INTHASH_HASH_t;
+#  define SRL_INTHASH_HASH_BITS 32
+#endif
+
+SRL_INTHASH_INLINE SRL_INTHASH_HASH_t
 srl_inthash_hash(const SRL_INTHASH_t *table, UV key)
 {
     UV x = key ^ table->seed;
 #if UVSIZE == 8 && PTRSIZE == 8
-    x *= SRL_INTHASH_GOLDEN_UV;
-    return (U32)(x >> 32);
+    return x * SRL_INTHASH_GOLDEN_UV;
 #else
     U32 y;
 #  if UVSIZE == 8
@@ -241,19 +249,26 @@ srl_inthash_bits_for(UV size)
 }
 
 /* A multiplicative hash mixes best into the top bits of its product, so
- * those choose the home slot. The tag is the bits below them, shifted
- * above the entry number. The shift is stored so a lookup does not
- * compute it. */
+ * those choose the home slot. The tag needs other bits of the hash, in
+ * the bits of a slot above the entry number. A 64-bit product has the
+ * low half to spare, so its tag bits come straight from there under a
+ * stored mask. A 32-bit hash has none, so the bits below the home slot
+ * are shifted up into place. Each lookup computes both, so the table
+ * stores the shift and the mask rather than derive them from bits. */
 SRL_INTHASH_INLINE U32
-srl_inthash_home(const SRL_INTHASH_t *table, U32 hash)
+srl_inthash_home(const SRL_INTHASH_t *table, SRL_INTHASH_HASH_t hash)
 {
-    return hash >> table->shift;
+    return (U32)(hash >> table->shift);
 }
 
 SRL_INTHASH_INLINE U32
-srl_inthash_tag(const SRL_INTHASH_t *table, U32 hash)
+srl_inthash_tag(const SRL_INTHASH_t *table, SRL_INTHASH_HASH_t hash)
 {
+#if SRL_INTHASH_HASH_BITS == 64
+    return (U32)hash & table->high;
+#else
     return hash << table->bits;
+#endif
 }
 
 SRL_INTHASH_INLINE UV
@@ -267,7 +282,7 @@ srl_inthash_slot_entry(const SRL_INTHASH_t *table, U32 slot)
  * probe may have been cleared, so the search cannot stop at an empty
  * one, and it is bounded so a corrupt index panics instead of looping. */
 SRL_INTHASH_INLINE U32
-srl_inthash_index_locate(const SRL_INTHASH_t *table, U32 hash, U32 slot)
+srl_inthash_index_locate(const SRL_INTHASH_t *table, SRL_INTHASH_HASH_t hash, U32 slot)
 {
     U32 pos = srl_inthash_home(table, hash);
     U32 left = table->mask;
@@ -280,7 +295,7 @@ srl_inthash_index_locate(const SRL_INTHASH_t *table, U32 hash, U32 slot)
 }
 
 SRL_INTHASH_INLINE void
-srl_inthash_index_insert(SRL_INTHASH_t *table, U32 hash, UV entry)
+srl_inthash_index_insert(SRL_INTHASH_t *table, SRL_INTHASH_HASH_t hash, UV entry)
 {
     U32 pos = srl_inthash_home(table, hash);
     while (table->index[pos])
@@ -302,8 +317,9 @@ srl_inthash_index_build(SRL_INTHASH_t *table, U32 bits)
     Safefree(table->index);
     table->index = index;
     table->bits = bits;
-    table->shift = 32 - bits;
+    table->shift = SRL_INTHASH_HASH_BITS - bits;
     table->mask = (U32)(((UV)1 << bits) - 1);
+    table->high = ~table->mask;
     table->limit = srl_inthash_limit_for(bits);
     for (i = 0; i < table->items; ++i)
         srl_inthash_index_insert(table, srl_inthash_hash(table, table->entries[i].key), i);
@@ -364,9 +380,12 @@ srl_inthash_scan(const SRL_INTHASH_t *table, UV key)
  * when the tags match, and a value above the mask when they differ. An
  * empty slot leaves the tag itself, which could pass for an entry number
  * only if the tag were 0, and then it is 0, which no entry number plus
- * one is. So one compare both rejects other tags and decodes the entry. */
+ * one is. So one compare both rejects other tags and decodes the entry.
+ * It has to compare against the mask: testing that no tag bits remain
+ * would accept an empty slot whose tag is just the bit above the mask,
+ * since one less than that is the mask itself. */
 SRL_INTHASH_INLINE SRL_INTHASH_ENTRY_t *
-srl_inthash_index_probe(const SRL_INTHASH_t *table, UV key, U32 hash, U32 *posp)
+srl_inthash_index_probe(const SRL_INTHASH_t *table, UV key, SRL_INTHASH_HASH_t hash, U32 *posp)
 {
     const U32 tag = srl_inthash_tag(table, hash);
     const U32 mask = table->mask;
@@ -416,7 +435,7 @@ srl_inthash_fetch(SRL_INTHASH_t *table, UV key)
 SRL_INTHASH_INLINE SRL_INTHASH_ENTRY_t *
 srl_inthash_lvalue(SRL_INTHASH_t *table, UV key, bool *is_new)
 {
-    U32 hash = 0;
+    SRL_INTHASH_HASH_t hash = 0;
     U32 pos = 0;
     SRL_INTHASH_ENTRY_t *entry;
 
@@ -552,7 +571,7 @@ srl_inthash_delete(SRL_INTHASH_t *table, UV key, void **valuep)
     last = table->items - 1;
     if (entry != last) {
         if (table->index) {
-            const U32 hash = srl_inthash_hash(table, table->entries[last].key);
+            const SRL_INTHASH_HASH_t hash = srl_inthash_hash(table, table->entries[last].key);
             const U32 tag = srl_inthash_tag(table, hash);
             const U32 pos = srl_inthash_index_locate(table, hash, tag | (U32)(last + 1));
             table->index[pos] = tag | (U32)(entry + 1);
@@ -564,13 +583,15 @@ srl_inthash_delete(SRL_INTHASH_t *table, UV key, void **valuep)
     return TRUE;
 }
 
-/* Empties a table that has entries, for srl_inthash_clear below. */
+/* Empties a table that has entries or a large index, for srl_inthash_clear
+ * below. */
 SRL_INTHASH_INLINE void
 srl_inthash_clear_used(SRL_INTHASH_t *table)
 {
     /* Two, so a walk cannot mistake a clear for deleting its current
-     * entry. */
-    table->generation += 2;
+     * entry. An empty table has nothing a walk could notice. */
+    if (table->items)
+        table->generation += 2;
     if (table->index) {
         const UV slots = (UV)table->mask + 1;
         const bool small = slots > SRL_INTHASH_KEEP_SLOTS && table->items <= slots / 16;
@@ -582,14 +603,14 @@ srl_inthash_clear_used(SRL_INTHASH_t *table)
             table->index = NULL;
             table->entries = NULL;
             table->allocated = 0;
-            table->bits = table->mask = table->shift = 0;
+            table->bits = table->mask = table->high = table->shift = 0;
             table->limit = 0;
         }
         else if (table->items < slots / 32) {
             /* Each entry's slot holds its tag and number. */
             UV i;
             for (i = 0; i < table->items; ++i) {
-                const U32 hash = srl_inthash_hash(table, table->entries[i].key);
+                const SRL_INTHASH_HASH_t hash = srl_inthash_hash(table, table->entries[i].key);
                 table->index[srl_inthash_index_locate(table, hash,
                     srl_inthash_tag(table, hash) | (U32)(i + 1))] = 0;
             }
@@ -606,14 +627,19 @@ srl_inthash_clear_used(SRL_INTHASH_t *table)
  * use; this only frees memory. Otherwise the arrays are kept, and only
  * the index slots in use are cleared when few are.
  *
+ * An empty clear of a large table counts towards freeing it too, so a
+ * table that once held many keys and afterwards is only cleared empty
+ * does not keep its arrays for good.
+ *
  * Callers often clear tables they never used, so the test for that sits
  * here, small enough to inline, while compilers tend to call the rest
- * out of line. Clearing an empty table changes nothing a walk could
+ * out of line. Without an index the mask is 0, so an unused table costs
+ * two compares. Clearing an empty table changes nothing a walk could
  * notice, so it does not count as a change. */
 SRL_INTHASH_INLINE void
 srl_inthash_clear(SRL_INTHASH_t *table)
 {
-    if (table->items)
+    if (table->items || table->mask >= SRL_INTHASH_KEEP_SLOTS)
         srl_inthash_clear_used(table);
 }
 
