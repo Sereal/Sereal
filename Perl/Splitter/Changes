@@ -1,6 +1,7 @@
 Revision history for Perl extension Sereal-Splitter
 
-Unreleased
+7.012
+  * Build fixes for NetBSD, Windows and distributions using an installed csnappy
   * build with the bundled csnappy when the installed one mishandles
     truncated input (GH #364)
   * build again with BSD make: the bundled zstd Makefile no longer uses GNU

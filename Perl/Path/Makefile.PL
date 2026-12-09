@@ -42,8 +42,8 @@ inc::Sereal::BuildTools::WriteMakefile(
         'Test::Differences' => 0,
         'Scalar::Util' => 0,
         'Data::Dumper' => 0,
-        'Sereal::Encoder' => '7.011',
-        'Sereal::Decoder' => '7.011',
+        'Sereal::Encoder' => '7.012',
+        'Sereal::Decoder' => '7.012',
     },
     BUILD_REQUIRES => {
         'File::Find' => 0,
