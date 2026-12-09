@@ -53,4 +53,38 @@ for my $version ( 2 .. 6 ) {
         }
     }
 }
+
+# The cache owns the values FREEZE returns. A reusable encoder releases
+# them after each encode; the functional interface and an encoder that is
+# not reused must release them too.
+our $frozen;
+{
+
+    package SerealFreezeCacheValue;
+
+    sub FREEZE {
+        my $value = bless {}, 'SerealFreezeCacheArgument';
+        $main::frozen = $value;
+        Scalar::Util::weaken($main::frozen);
+        return $value;
+    }
+}
+my $object = bless {}, 'SerealFreezeCacheValue';
+for my $case (
+    [ 'reused encoder', sub { Sereal::Encoder->new( $_[0] )->encode( $_[1] ) } ],
+    [ 'encode_sereal',  sub { Sereal::Encoder::encode_sereal( $_[1], $_[0] ) } ],
+    [
+        'sereal_encode_with_object',
+        sub {
+            Sereal::Encoder::sereal_encode_with_object( Sereal::Encoder->new( $_[0] ), $_[1] );
+        }
+    ],
+    )
+{
+    my ( $label, $encode ) = @$case;
+    undef $frozen;
+    my $packet = $encode->( { freeze_callbacks => 1 }, $object );
+    ok( defined $packet,  "$label encodes the frozen object" );
+    ok( !defined $frozen, "$label releases the value FREEZE returned" );
+}
 done_testing;
