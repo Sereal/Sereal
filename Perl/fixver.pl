@@ -45,8 +45,12 @@ for my $file (@changes_files) {
     my $found;
     while ( my $line = <$fh> ) {
         next unless $line =~ /^(\d+\.\d{3})\s*$/;
-        next if $1 eq $to;
-        $previous{$1} = 1;
+        my $version = $1;
+        next if $version eq $to;
+        # A skipped version, such as 7.010, has an entry saying so.
+        my $entry = <$fh> // '';
+        next if $entry =~ /^\s*\*\s*Not released\b/;
+        $previous{$version} = 1;
         $found = 1;
         last;
     }

@@ -58,4 +58,20 @@ ok( !close($failed), 'mismatched distribution histories block release preparatio
 chdir $cwd or die $!;
 open my $unchanged, '<', "$dir/Decoder/Changes" or die $!;
 is( do { local $/; <$unchanged> }, $notes, 'failed preparation leaves other changelogs unchanged' );
+
+my $skipped = tempdir( CLEANUP => 1 );
+for my $file (@files) {
+    make_path( dirname("$skipped/$file") );
+    open my $fh, '>', "$skipped/$file" or die $!;
+    print {$fh} $file =~ /Changes$/
+        ? "Unreleased\n    * Fixes\n\n7.009\n    * Not released.\n\n7.008\n    * Prior release\n"
+        : "our \$VERSION = '7.008';\n";
+    close $fh or die $!;
+}
+chdir $skipped or die $!;
+open my $skip, '-|', $^X, $script, '7.011', 'test skipped version' or die $!;
+my $skip_commands = do { local $/; <$skip> };
+ok( close($skip), 'prepare a release after a skipped version' );
+chdir $cwd or die $!;
+like( $skip_commands, qr/--version '7\.008' --check/, 'review the last released version, not the skipped one' );
 done_testing;
