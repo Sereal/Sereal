@@ -61,7 +61,7 @@ extern "C" {
 #include "srl_encoder.h"
 #include "srl_common.h"
 #include "srl_float.h"
-#include "ptable.h"
+#include "srl_inthash.h"
 #include "srl_buffer.h"
 #include "srl_compress.h"
 #include "qsort.h"
@@ -202,10 +202,10 @@ static SRL_NOINLINE SV *srl_get_frozen_object(pTHX_ srl_encoder_t *enc, SV *src,
 static SRL_NOINLINE void srl_handle_unsupported_svtype(pTHX_ srl_encoder_t *enc, SV *src, svtype svt, SV *refsv, SSize_t ref_rewrite_pos, UV weak_rewrite_ofs);
 SRL_STATIC_INLINE int srl_class_allowed(pTHX_ srl_encoder_t *enc, HV *allow_hash,
     SV *allow_cb, HV *stash, SV *src, SV *referent, int with_object);
-SRL_STATIC_INLINE PTABLE_t *srl_init_string_hash(srl_encoder_t *enc);
-SRL_STATIC_INLINE PTABLE_t *srl_init_ref_hash(srl_encoder_t *enc);
-SRL_STATIC_INLINE PTABLE_t *srl_init_freezeobj_svhash(srl_encoder_t *enc);
-SRL_STATIC_INLINE PTABLE_t *srl_init_weak_hash(srl_encoder_t *enc);
+SRL_STATIC_INLINE SRL_INTHASH_t *srl_init_string_hash(srl_encoder_t *enc);
+SRL_STATIC_INLINE SRL_INTHASH_t *srl_init_ref_hash(srl_encoder_t *enc);
+SRL_STATIC_INLINE SRL_INTHASH_t *srl_init_freezeobj_svhash(srl_encoder_t *enc);
+SRL_STATIC_INLINE SRL_INTHASH_t *srl_init_weak_hash(srl_encoder_t *enc);
 
 /* Note: This returns an encoder struct pointer because it will
  *       clone the current encoder struct if it's dirty. That in
@@ -247,80 +247,25 @@ srl_frame_push(srl_encoder_t *enc, srl_encoder_frame *frame, SV *container)
     enc->frames = frame;
 }
 
-/* Callback-heavy encodes add many entries to this table on every run.
- * Recycle at most 4096 entries (about 96 KiB on 64-bit platforms) across
- * runs of a reusable Encoder. The spare entries contain no live SV refs. */
-#define SRL_CALLBACK_SPARE_LIMIT 4096
-
+/* Records value as kept alive for the rest of this encode. The table
+ * allocates nothing per entry, so a reused Encoder keeps only its
+ * arrays between runs. */
 SRL_STATIC_INLINE void
 srl_callback_hold(pTHX_ srl_encoder_t *enc, SV *value)
 {
-    PTABLE_t *table;
-    PTABLE_ENTRY_t *entry;
-    UV bucket;
+    bool is_new;
 
     if (!value)
         return;
-    table = enc->callback_seen;
-    if (PTABLE_find(table, value))
+    (void)srl_inthash_lvalue(enc->callback_seen, PTR2UV(value), &is_new);
+    if (!is_new)
         return;
-    if (enc->callback_spare) {
-        entry = enc->callback_spare;
-        enc->callback_spare = entry->next;
-        enc->callback_spare_count--;
-    } else {
-        Newx(entry, 1, PTABLE_ENTRY_t);
-    }
-    bucket = PTABLE_HASH(value) & table->tbl_max;
-    entry->key = value;
-    entry->value = INT2PTR(void *, 1);
-    entry->next = table->tbl_ary[bucket];
-    table->tbl_ary[bucket] = entry;
-    table->tbl_items++;
-    if (entry->next && table->tbl_items > table->tbl_max)
-        PTABLE_grow(table);
     av_push(enc->callback_keepalive, SvREFCNT_inc(value));
-}
-
-SRL_STATIC_INLINE void
-srl_callback_clear_seen(srl_encoder_t *enc)
-{
-    PTABLE_t *table = enc->callback_seen;
-    UV i;
-    if (!table || !table->tbl_items)
-        return;
-    for (i = 0; i <= table->tbl_max; i++) {
-        PTABLE_ENTRY_t *entry = table->tbl_ary[i];
-        while (entry) {
-            PTABLE_ENTRY_t *next = entry->next;
-            if (enc->callback_spare_count < SRL_CALLBACK_SPARE_LIMIT) {
-                entry->next = enc->callback_spare;
-                enc->callback_spare = entry;
-                enc->callback_spare_count++;
-            } else {
-                Safefree(entry);
-            }
-            entry = next;
-        }
-        table->tbl_ary[i] = NULL;
-    }
-    table->tbl_items = 0;
-}
-
-SRL_STATIC_INLINE void
-srl_callback_free_spare(srl_encoder_t *enc)
-{
-    while (enc->callback_spare) {
-        PTABLE_ENTRY_t *entry = enc->callback_spare;
-        enc->callback_spare = entry->next;
-        Safefree(entry);
-    }
-    enc->callback_spare_count = 0;
 }
 
 /* Both SVs and HEKs are aligned. Tag SV identities so one offset table can
  * distinguish class/object identities from shared hash-key identities. */
-#define SRL_CLASS_ID(value) INT2PTR(void *, PTR2UV(value) | (UV)1)
+#define SRL_CLASS_ID(value) (PTR2UV(value) | (UV)1)
 
 SRL_STATIC_INLINE void
 srl_callback_hold_key(pTHX_ srl_encoder_t *enc, HEK *hek)
@@ -351,28 +296,28 @@ srl_callback_begin(pTHX_ srl_encoder_t *enc, SV *value, SV *reference)
         if (!enc->callback_keepalive)
             enc->callback_keepalive = newAV();
         if (!enc->callback_seen)
-            enc->callback_seen = PTABLE_new_size(3);
+            enc->callback_seen = srl_inthash_new();
         srl_callback_hold(aTHX_ enc, enc->root_src);
         srl_callback_hold(aTHX_ enc, enc->header_src);
         /* Keep previously tracked identities alive before user code can
          * release them and recycle their addresses. */
         if (enc->ref_seenhash) {
-            PTABLE_ITER_t *it = PTABLE_iter_new(enc->ref_seenhash);
-            PTABLE_ENTRY_t *entry;
-            while ((entry = PTABLE_iter_next(it)))
-                srl_callback_hold(aTHX_ enc, (SV *)entry->key);
-            PTABLE_iter_free(it);
+            SRL_INTHASH_ITER_t it;
+            SRL_INTHASH_ENTRY_t *entry;
+            srl_inthash_iter_init(enc->ref_seenhash, &it);
+            while ((entry = srl_inthash_iter_next(&it)))
+                srl_callback_hold(aTHX_ enc, INT2PTR(SV *, entry->key));
         }
         if (enc->str_seenhash) {
-            PTABLE_ITER_t *it = PTABLE_iter_new(enc->str_seenhash);
-            PTABLE_ENTRY_t *entry;
-            while ((entry = PTABLE_iter_next(it))) {
-                if (PTR2UV(entry->key) & (UV)1)
-                    srl_callback_hold(aTHX_ enc, INT2PTR(SV *, PTR2UV(entry->key) & ~(UV)1));
+            SRL_INTHASH_ITER_t it;
+            SRL_INTHASH_ENTRY_t *entry;
+            srl_inthash_iter_init(enc->str_seenhash, &it);
+            while ((entry = srl_inthash_iter_next(&it))) {
+                if (entry->key & (UV)1)
+                    srl_callback_hold(aTHX_ enc, INT2PTR(SV *, entry->key & ~(UV)1));
                 else
-                    srl_callback_hold_key(aTHX_ enc, (HEK *)entry->key);
+                    srl_callback_hold_key(aTHX_ enc, INT2PTR(HEK *, entry->key));
             }
-            PTABLE_iter_free(it);
         }
         SRL_ENC_SET_OPER_FLAG(enc, SRL_OF_ENCODER_HAS_CALLBACKS);
     }
@@ -759,17 +704,32 @@ srl_destructor_hook(pTHX_ void *p)
     }
 }
 
+/* freezeobj_svhash owns a reference to each FREEZE replacement it holds,
+ * which the table itself does not release. */
+SRL_STATIC_INLINE void
+srl_clear_freezeobj_svhash(pTHX_ SRL_INTHASH_t *table)
+{
+    SRL_INTHASH_ITER_t it;
+    SRL_INTHASH_ENTRY_t *entry;
+    if (!srl_inthash_count(table))
+        return;
+    srl_inthash_iter_init(table, &it);
+    while ((entry = srl_inthash_iter_next(&it)))
+        SvREFCNT_dec((SV *)entry->value);
+    srl_inthash_clear(table);
+}
+
 SRL_STATIC_INLINE void
 srl_clear_seen_hashes(pTHX_ srl_encoder_t *enc)
 {
     if (enc->ref_seenhash != NULL)
-        PTABLE_clear(enc->ref_seenhash);
+        srl_inthash_clear(enc->ref_seenhash);
     if (enc->freezeobj_svhash != NULL)
-        PTABLE_clear_dec(aTHX_ enc->freezeobj_svhash);
+        srl_clear_freezeobj_svhash(aTHX_ enc->freezeobj_svhash);
     if (enc->str_seenhash != NULL)
-        PTABLE_clear(enc->str_seenhash);
+        srl_inthash_clear(enc->str_seenhash);
     if (enc->weak_seenhash != NULL)
-        PTABLE_clear(enc->weak_seenhash);
+        srl_inthash_clear(enc->weak_seenhash);
     srl_str_dedupe_clear(aTHX_ &enc->str_dedupe_tbl);
 }
 
@@ -805,7 +765,7 @@ srl_clear_encoder(pTHX_ srl_encoder_t *enc)
     }
     enc->root_src = enc->header_src = NULL;
     if (enc->callback_seen)
-        srl_callback_clear_seen(enc);
+        srl_inthash_clear(enc->callback_seen);
     srl_clear_seen_hashes(aTHX_ enc);
     if (enc->callback_keepalive)
         av_clear(enc->callback_keepalive);
@@ -828,8 +788,7 @@ srl_destroy_encoder(pTHX_ srl_encoder_t *enc)
     }
     SvREFCNT_dec(enc->callback_keepalive);
     if (enc->callback_seen)
-        PTABLE_free(enc->callback_seen);
-    srl_callback_free_spare(enc);
+        srl_inthash_free(enc->callback_seen);
     if (enc->buf.start != NULL)
         srl_buf_free_buffer(aTHX_ &enc->buf);
 
@@ -844,13 +803,13 @@ srl_destroy_encoder(pTHX_ srl_encoder_t *enc)
     }
 
     if (enc->ref_seenhash != NULL)
-        PTABLE_free(enc->ref_seenhash);
+        srl_inthash_free(enc->ref_seenhash);
     if (enc->freezeobj_svhash != NULL)
-        PTABLE_free(enc->freezeobj_svhash);
+        srl_inthash_free(enc->freezeobj_svhash);
     if (enc->str_seenhash != NULL)
-        PTABLE_free(enc->str_seenhash);
+        srl_inthash_free(enc->str_seenhash);
     if (enc->weak_seenhash != NULL)
-        PTABLE_free(enc->weak_seenhash);
+        srl_inthash_free(enc->weak_seenhash);
     srl_str_dedupe_free(aTHX_ &enc->str_dedupe_tbl);
     if (enc->freeze_allow_hash != NULL)
         SvREFCNT_dec((SV*)enc->freeze_allow_hash);
@@ -1386,31 +1345,31 @@ srl_build_encoder_struct_alike(pTHX_ srl_encoder_t *proto)
     return enc;
 }
 
-SRL_STATIC_INLINE PTABLE_t *
+SRL_STATIC_INLINE SRL_INTHASH_t *
 srl_init_string_hash(srl_encoder_t *enc)
 {
-    enc->str_seenhash = PTABLE_new_size(4);
+    enc->str_seenhash = srl_inthash_new();
     return enc->str_seenhash;
 }
 
-SRL_STATIC_INLINE PTABLE_t *
+SRL_STATIC_INLINE SRL_INTHASH_t *
 srl_init_ref_hash(srl_encoder_t *enc)
 {
-    enc->ref_seenhash = PTABLE_new_size(4);
+    enc->ref_seenhash = srl_inthash_new();
     return enc->ref_seenhash;
 }
 
-SRL_STATIC_INLINE PTABLE_t *
+SRL_STATIC_INLINE SRL_INTHASH_t *
 srl_init_weak_hash(srl_encoder_t *enc)
 {
-    enc->weak_seenhash = PTABLE_new_size(3);
+    enc->weak_seenhash = srl_inthash_new();
     return enc->weak_seenhash;
 }
 
-SRL_STATIC_INLINE PTABLE_t *
+SRL_STATIC_INLINE SRL_INTHASH_t *
 srl_init_freezeobj_svhash(srl_encoder_t *enc)
 {
-    enc->freezeobj_svhash = PTABLE_new_size(3);
+    enc->freezeobj_svhash = srl_inthash_new();
     return enc->freezeobj_svhash;
 }
 
@@ -1717,7 +1676,7 @@ srl_get_frozen_object(pTHX_ srl_encoder_t *enc, SV *src, SV *referent)
 
         if (expect_false( method != NULL )) {
             SV *replacement= NULL;
-            PTABLE_t *freezeobj_svhash;
+            SRL_INTHASH_t *freezeobj_svhash;
             CV *freeze_cv = GvCV(method);
             /* Weak RVs do not contribute to the referent's refcount. Capture
              * this before a predicate can clear the last ordinary owner or
@@ -1746,7 +1705,7 @@ srl_get_frozen_object(pTHX_ srl_encoder_t *enc, SV *src, SV *referent)
 
             freezeobj_svhash = SRL_GET_FREEZEOBJ_SVHASH(enc);
             if (may_have_frozen) {
-                replacement= (SV *) PTABLE_fetch(freezeobj_svhash, referent);
+                replacement= (SV *) srl_inthash_fetch(freezeobj_svhash, PTR2UV(referent));
             }
             if (!replacement) {
                 int count;
@@ -1760,7 +1719,7 @@ srl_get_frozen_object(pTHX_ srl_encoder_t *enc, SV *src, SV *referent)
                 PUSHs(src);
                 PUSHs(enc->sereal_string_sv); /* not NULL if SRL_F_ENABLE_FREEZE_SUPPORT is set */
                 replacement= (SV*)newAV();
-                PTABLE_store(freezeobj_svhash, referent, replacement);
+                srl_inthash_store(freezeobj_svhash, PTR2UV(referent), replacement);
 
                 PUTBACK;
                 srl_callback_begin(aTHX_ enc, src, referent);
@@ -1829,12 +1788,12 @@ srl_dump_classname(pTHX_ srl_encoder_t *enc, SV *referent, SV *replacement)
         return 0;
     } else {
         const HV *stash = SvSTASH(referent);
-        PTABLE_t *string_seenhash = SRL_GET_STR_PTR_SEENHASH(enc);
+        SRL_INTHASH_t *string_seenhash = SRL_GET_STR_PTR_SEENHASH(enc);
         svtype svt= SvTYPE(referent);
         int is_av_or_hv= (svt == SVt_PVAV || svt== SVt_PVHV);
         ptrdiff_t oldoffset= is_av_or_hv
                            ? 0
-                           : (ptrdiff_t)PTABLE_fetch(string_seenhash, SRL_CLASS_ID(referent));
+                           : (ptrdiff_t)srl_inthash_fetch(string_seenhash, SRL_CLASS_ID(referent));
 
         if (oldoffset) {
             return 0;
@@ -1843,7 +1802,7 @@ srl_dump_classname(pTHX_ srl_encoder_t *enc, SV *referent, SV *replacement)
             if (SRL_UNSUPPORTED_SvTYPE(svt)) {
                 return 0;
             }
-            oldoffset= (ptrdiff_t)PTABLE_fetch(string_seenhash, SRL_CLASS_ID(stash));
+            oldoffset= (ptrdiff_t)srl_inthash_fetch(string_seenhash, SRL_CLASS_ID(stash));
         }
 
         if (oldoffset != 0) {
@@ -1866,7 +1825,7 @@ srl_dump_classname(pTHX_ srl_encoder_t *enc, SV *referent, SV *replacement)
             srl_buf_cat_char(&enc->buf, expect_false(replacement) ? SRL_HDR_OBJECT_FREEZE : SRL_HDR_OBJECT);
 
             /* remember current offset before advancing it */
-            PTABLE_store(string_seenhash, SRL_CLASS_ID(stash), INT2PTR(void *, BODY_POS_OFS(&enc->buf)));
+            srl_inthash_store(string_seenhash, SRL_CLASS_ID(stash), INT2PTR(void *, BODY_POS_OFS(&enc->buf)));
             if (SRL_ENC_HAVE_OPER_FLAG(enc, SRL_OF_ENCODER_HAS_CALLBACKS))
                 srl_callback_hold(aTHX_ enc, (SV *)stash);
 
@@ -1879,13 +1838,13 @@ srl_dump_classname(pTHX_ srl_encoder_t *enc, SV *referent, SV *replacement)
         }
         /* A repeated aggregate may have had this header written only to be
          * replaced with REFP when its referent is reached below. */
-        if (!enc->ref_seenhash || !PTABLE_fetch(enc->ref_seenhash, referent))
+        if (!enc->ref_seenhash || !srl_inthash_fetch(enc->ref_seenhash, PTR2UV(referent)))
             srl_track_class(aTHX_ enc, stash);
         if (is_av_or_hv) {
             return 0;
         } else {
             /* use the string_seenhash to track which items we have seen before */
-            PTABLE_store(string_seenhash, SRL_CLASS_ID(referent), INT2PTR(void *, BODY_POS_OFS(&enc->buf)));
+            srl_inthash_store(string_seenhash, SRL_CLASS_ID(referent), INT2PTR(void *, BODY_POS_OFS(&enc->buf)));
             if (SRL_ENC_HAVE_OPER_FLAG(enc, SRL_OF_ENCODER_HAS_CALLBACKS))
                 srl_callback_hold(aTHX_ enc, referent);
             return 1;
@@ -2055,19 +2014,20 @@ srl_dump_data_structure_mortal_sv(pTHX_ srl_encoder_t *enc, SV *src, SV *user_he
 SRL_STATIC_INLINE void
 srl_fixup_weakrefs(pTHX_ srl_encoder_t *enc)
 {
-    PTABLE_t *weak_seenhash = SRL_GET_WEAK_SEENHASH_OR_NULL(enc);
+    SRL_INTHASH_t *weak_seenhash = SRL_GET_WEAK_SEENHASH_OR_NULL(enc);
     if (!weak_seenhash)
         return;
 
     {
-        PTABLE_ITER_t *it = PTABLE_iter_new(weak_seenhash);
-        PTABLE_ENTRY_t *ent;
+        SRL_INTHASH_ITER_t it;
+        SRL_INTHASH_ENTRY_t *ent;
 
         /* we now walk the weak_seenhash and set any tags it points
          * at to the PAD opcode, this basically turns the first weakref
          * we encountered into a normal ref when there is only a weakref
          * pointing at the structure. */
-        while ( NULL != (ent = PTABLE_iter_next(it)) ) {
+        srl_inthash_iter_init(weak_seenhash, &it);
+        while ( NULL != (ent = srl_inthash_iter_next(&it)) ) {
             const ptrdiff_t offset = (ptrdiff_t)ent->value;
             if ( offset ) {
                 srl_buffer_char *pos = enc->buf.body_pos + offset;
@@ -2076,8 +2036,6 @@ srl_fixup_weakrefs(pTHX_ srl_encoder_t *enc)
                 *pos = (srl_buffer_char)((*pos & SRL_HDR_TRACK_FLAG) | SRL_HDR_PAD);
             }
         }
-
-        PTABLE_iter_free(it);
     }
 }
 
@@ -2918,15 +2876,15 @@ srl_dump_hv(pTHX_ srl_encoder_t *enc, HV *src, U32 refcount)
 SRL_STATIC_INLINE int
 srl_dump_shared_hk(pTHX_ srl_encoder_t *enc, HEK *hek)
 {
-    PTABLE_t *seen = SRL_GET_STR_PTR_SEENHASH(enc);
-    const ptrdiff_t offset = (ptrdiff_t)PTABLE_fetch(seen, hek);
+    SRL_INTHASH_t *seen = SRL_GET_STR_PTR_SEENHASH(enc);
+    const ptrdiff_t offset = (ptrdiff_t)srl_inthash_fetch(seen, PTR2UV(hek));
     if (HEK_FLAGS(hek) & SRL_HVhek_NOTSHARED)
         return 0;
     if (offset) {
         srl_buf_cat_varint(aTHX_ &enc->buf, SRL_HDR_COPY, (UV)offset);
         return 1;
     }
-    PTABLE_store(seen, hek, INT2PTR(void *, BODY_POS_OFS(&enc->buf)));
+    srl_inthash_store(seen, PTR2UV(hek), INT2PTR(void *, BODY_POS_OFS(&enc->buf)));
     if (SRL_ENC_HAVE_OPER_FLAG(enc, SRL_OF_ENCODER_HAS_CALLBACKS))
         srl_callback_hold_key(aTHX_ enc, hek);
     return 0;
@@ -3194,13 +3152,13 @@ srl_handle_unsupported_svtype(pTHX_ srl_encoder_t *enc, SV *src, svtype svt, SV 
         if (ref_rewrite_pos) {
             /* make sure we don't keep a reference to the thing that we do not
              * want to serialize around for REFP and ALIAS output */
-            PTABLE_t *ref_seenhash= SRL_GET_REF_SEENHASH(enc);
-            PTABLE_delete(ref_seenhash, src);
+            SRL_INTHASH_t *ref_seenhash= SRL_GET_REF_SEENHASH(enc);
+            srl_inthash_delete(ref_seenhash, PTR2UV(src), NULL);
             if (weak_rewrite_ofs) {
                 srl_buffer_char *weak_pos= enc->buf.body_pos + weak_rewrite_ofs;
                 *weak_pos= (srl_buffer_char)((*weak_pos & SRL_HDR_TRACK_FLAG) |
                                              SRL_HDR_PAD);
-                PTABLE_delete(SRL_GET_WEAK_SEENHASH(enc), src);
+                srl_inthash_delete(SRL_GET_WEAK_SEENHASH(enc), PTR2UV(src), NULL);
             }
             enc->buf.pos= enc->buf.body_pos + ref_rewrite_pos;
         }
@@ -3232,13 +3190,13 @@ srl_handle_unsupported_svtype(pTHX_ srl_encoder_t *enc, SV *src, svtype svt, SV 
         if (ref_rewrite_pos) {
             /* make sure we don't keep a reference to the thing that we do not
              * want to serialize around for REFP and ALIAS output */
-            PTABLE_t *ref_seenhash= SRL_GET_REF_SEENHASH(enc);
-            PTABLE_delete(ref_seenhash, src);
+            SRL_INTHASH_t *ref_seenhash= SRL_GET_REF_SEENHASH(enc);
+            srl_inthash_delete(ref_seenhash, PTR2UV(src), NULL);
             if (weak_rewrite_ofs) {
                 srl_buffer_char *weak_pos= enc->buf.body_pos + weak_rewrite_ofs;
                 *weak_pos= (srl_buffer_char)((*weak_pos & SRL_HDR_TRACK_FLAG) |
                                              SRL_HDR_PAD);
-                PTABLE_delete(SRL_GET_WEAK_SEENHASH(enc), src);
+                srl_inthash_delete(SRL_GET_WEAK_SEENHASH(enc), PTR2UV(src), NULL);
             }
             enc->buf.pos= enc->buf.body_pos + ref_rewrite_pos;
         }
@@ -3295,7 +3253,7 @@ redo_dump:
         /* An aliased magical value already has its wire representation.
          * Do not FETCH it again merely to emit an ALIAS/REFP to that value. */
         if (SvGMAGICAL(src) && enc->ref_seenhash) {
-            const ptrdiff_t offset = (ptrdiff_t)PTABLE_fetch(enc->ref_seenhash, src);
+            const ptrdiff_t offset = (ptrdiff_t)srl_inthash_fetch(enc->ref_seenhash, PTR2UV(src));
             if (offset) {
                 if (ref_rewrite_pos) {
                     enc->buf.pos = enc->buf.body_pos + ref_rewrite_pos;
@@ -3322,13 +3280,13 @@ redo_dump:
     }
 #endif
     if (expect_false( mg || backrefs )) {
-        PTABLE_t *weak_seenhash= SRL_GET_WEAK_SEENHASH(enc);
-        PTABLE_ENTRY_t *pe= PTABLE_find(weak_seenhash, src);
+        SRL_INTHASH_t *weak_seenhash= SRL_GET_WEAK_SEENHASH(enc);
+        SRL_INTHASH_ENTRY_t *pe= srl_inthash_find(weak_seenhash, PTR2UV(src));
         if (!pe) {
             /* not seen it before */
             if (DEBUGHACK) warn("scalar %p - is weak referent, storing %"UVuf, src, weakref_ofs);
             /* if weakref_ofs is false we got here some way that holds a refcount on this item */
-            PTABLE_store(weak_seenhash, src, INT2PTR(void *, weakref_ofs));
+            srl_inthash_store(weak_seenhash, PTR2UV(src), INT2PTR(void *, weakref_ofs));
         } else {
             if (DEBUGHACK) warn("scalar %p - is weak referent, seen before value:%"UVuf" weakref_ofs:%"UVuf,
                     src, (UV)pe->value, (UV)weakref_ofs);
@@ -3360,8 +3318,8 @@ redo_dump:
             return;
         }
         else {
-            PTABLE_t *ref_seenhash= SRL_GET_REF_SEENHASH(enc);
-            const ptrdiff_t oldoffset = (ptrdiff_t)PTABLE_fetch(ref_seenhash, src);
+            SRL_INTHASH_t *ref_seenhash= SRL_GET_REF_SEENHASH(enc);
+            const ptrdiff_t oldoffset = (ptrdiff_t)srl_inthash_fetch(ref_seenhash, PTR2UV(src));
             if (expect_false(oldoffset)) {
                 /* we have seen it before, so we do not need to bless it again */
                 if (ref_rewrite_pos) {
@@ -3377,7 +3335,7 @@ redo_dump:
                 return;
             }
             if (DEBUGHACK) warn("storing %p as %"UVuf, src, (UV)BODY_POS_OFS(&enc->buf));
-            PTABLE_store(ref_seenhash, src, INT2PTR(void *, BODY_POS_OFS(&enc->buf)));
+            srl_inthash_store(ref_seenhash, PTR2UV(src), INT2PTR(void *, BODY_POS_OFS(&enc->buf)));
             if (SRL_ENC_HAVE_OPER_FLAG(enc, SRL_OF_ENCODER_HAS_CALLBACKS))
                 srl_callback_hold(aTHX_ enc, src);
         }

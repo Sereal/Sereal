@@ -11,6 +11,6 @@ BEGIN {
 use Sereal::TestSet;
 use Sereal::Encoder;
 $| = 1;
-print "1..43\n";
+print "1..48\n";
 Sereal::Encoder::_ptabletest::test();
 

@@ -24,6 +24,7 @@ snappy
 srl_common.h
 srl_checksum_policy.h
 srl_inline.h
+srl_inthash.h
 srl_protocol.h
 srl_siphash.h
 srl_taginfo.h
