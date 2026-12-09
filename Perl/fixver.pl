@@ -85,9 +85,13 @@ foreach my $file (@changes_files) {
 
     next if $changes =~ /^\Q$to\E\s*$/m;
 
-    my $entry = "$to\n    * $reason\n\n";
+    # Match the file's own bullet indent: the ancillary changelogs use two
+    # spaces, the core ones four.
+    my ($indent) = $changes =~ /^(?:Unreleased|\d+\.\d{3}(?:_\d{3})?)[ \t]*\r?\n( +)\* /m;
+    $indent //= '    ';
+    my $entry = "$to\n$indent* $reason\n\n";
     if ( $changes =~ /^Unreleased[ \t]*\r?$/m ) {
-        $changes =~ s/^Unreleased[ \t]*\r?\n/$to\n    * $reason\n/m;
+        $changes =~ s/^Unreleased[ \t]*\r?\n/$to\n$indent* $reason\n/m;
     }
     elsif ( $changes =~ /^\d+\.\d{3}(?:_\d{3})?\s*$/m ) {
         substr $changes, $-[0], 0, $entry;
