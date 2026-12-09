@@ -19,6 +19,7 @@ from the the Encoder and Decoder changelogs:
 Unreleased
     * Encoder, Decoder: build with the bundled csnappy when the installed one
       mishandles truncated input. Thanks to Paul Howarth (GH #364).
+    * Encoder, Decoder, Path: build without compiler warnings under -Wall.
 
 7.011
     * Encoder, Decoder: a bundled open-addressed table replaces the

@@ -14,6 +14,8 @@ Unreleased
     * Build with the bundled csnappy when the installed one accepts a Snappy
       copy with a truncated offset, as csnappy releases up to at least 2021
       do. Thanks to Paul Howarth for the report (GH #364).
+    * Build without compiler warnings under -Wall, as distribution builds
+      such as Fedora's use.
 
 7.011
     * Replace the chained pointer table with a bundled open-addressed

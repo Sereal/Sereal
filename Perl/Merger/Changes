@@ -1,5 +1,9 @@
 Revision history for Perl extension Sereal-Merger
 
+Unreleased
+  * build with the bundled csnappy when the installed one mishandles
+    truncated input (GH #364)
+
 7.011
   * report the recursion limit and a bad target offset correctly in
     errors on 32-bit perls with 64-bit integers

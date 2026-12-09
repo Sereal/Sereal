@@ -1,5 +1,9 @@
 Revision history for Perl extension Sereal-Splitter
 
+Unreleased
+  * build with the bundled csnappy when the installed one mishandles
+    truncated input (GH #364)
+
 7.011
   * share the version number of the Sereal::Encoder and Sereal::Decoder
     release the tests require
