@@ -176,7 +176,7 @@
 
 /* Bits in the header bitfield */
 #define SRL_PROTOCOL_HDR_USER_DATA      ( 1 )
-#define SRL_PROTOCOL_HDR_CONTINUE       ( 8 ) /* TODO Describe in spec - not urgent since not meaningful yet */
+#define SRL_PROTOCOL_HDR_CONTINUE       ( 8 ) /* unused; bits 1-7 are reserved in the spec */
 
 /* Useful constants */
 /* See also range constants below for the header byte */
