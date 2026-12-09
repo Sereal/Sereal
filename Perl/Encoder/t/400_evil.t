@@ -23,8 +23,8 @@ if ( my $reason = check_for_dependency_issues() ) {
     exit 0;
 }
 
-Sereal::Encoder->import(":all");
-Sereal::Decoder->import(":all");
+Sereal::Encoder->import("encode_sereal");
+Sereal::Decoder->import("decode_sereal");
 
 # First, test tied hashes. Expected behaviour: We don't segfault, we don't
 # throw exceptions (unless the tied hash is not iterable repeatedly),
