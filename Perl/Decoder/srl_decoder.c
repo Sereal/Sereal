@@ -162,7 +162,7 @@ SRL_STATIC_INLINE void srl_read_objectv(pTHX_ srl_decoder_t *dec, SV* into, U8 o
 SRL_STATIC_INLINE void srl_track_sv(pTHX_ srl_decoder_t *dec, const U8 *track_pos, SV *sv);
 SRL_STATIC_INLINE void srl_read_frozen_object(pTHX_ srl_decoder_t *dec, HV *class_stash, SV *into);
 SRL_STATIC_INLINE SV * srl_follow_refp_alias_reference(pTHX_ srl_decoder_t *dec, UV offset, int is_refn_referent);
-SRL_STATIC_INLINE AV * srl_follow_objectv_reference(pTHX_ srl_decoder_t *dec, UV offset);
+SRL_STATIC_INLINE srl_class_slot_t * srl_follow_objectv_reference(pTHX_ srl_decoder_t *dec, UV offset);
 SRL_STATIC_INLINE SV *srl_thaw_object(pTHX_ srl_decoder_t *dec, HV *class_stash, SV *sv);
 SRL_STATIC_INLINE int srl_class_allowed(pTHX_ HV *allow_hash, SV *allow_cb, HV *class_stash);
 SRL_STATIC_INLINE void srl_track_class(pTHX_ srl_decoder_t *dec, SV *class_entry);
@@ -193,11 +193,42 @@ static SRL_NOINLINE int srl_read_extend(pTHX_ srl_decoder_t *dec, SV* into);
 
 
 #define SRL_ASSERT_REF_PTR_TABLES(dec) STMT_START {     \
-            if (expect_false( !(dec)->ref_stashes )) {  \
-                (dec)->ref_stashes = srl_inthash_new();      \
-                (dec)->ref_bless_av = srl_inthash_new();     \
-            }                                           \
+            if (expect_false( !(dec)->ref_classes ))    \
+                (dec)->ref_classes = srl_inthash_new(); \
         } STMT_END
+
+/* Each class named in the document has one slot, holding both its stash
+ * and the objects to bless into it, so an OBJECTV needs one lookup for
+ * both. Returns the slot for the class name at offset ofs, or NULL. The
+ * pointer is valid only until the next class is added, as adding one can
+ * move the slots: code that decodes nested values in between must look
+ * the slot up again. */
+SRL_STATIC_INLINE srl_class_slot_t *
+srl_class_slot(srl_decoder_t *dec, UV ofs)
+{
+    void *found;
+    if (expect_false( !dec->ref_classes ))
+        return NULL;
+    found = srl_inthash_fetch(dec->ref_classes, ofs);
+    return found ? &dec->class_slots[PTR2UV(found) - 1] : NULL;
+}
+
+SRL_STATIC_INLINE srl_class_slot_t *
+srl_add_class_slot(pTHX_ srl_decoder_t *dec, UV ofs, SV *class_entry)
+{
+    srl_class_slot_t *slot;
+    if (dec->class_slots_used == dec->class_slots_size) {
+        const UV size = dec->class_slots_size ? dec->class_slots_size * 2 : 8;
+        Renew(dec->class_slots, size, srl_class_slot_t);
+        dec->class_slots_size = size;
+    }
+    slot = &dec->class_slots[dec->class_slots_used];
+    slot->class_entry = class_entry;
+    slot->objects = (AV *)sv_2mortal((SV *)newAV());
+    dec->class_slots_used++;
+    srl_inthash_store(dec->ref_classes, ofs, INT2PTR(void *, dec->class_slots_used));
+    return slot;
+}
 
 #define SRL_sv_set_rv_to(into,referent)             \
     STMT_START {                                    \
@@ -794,10 +825,13 @@ srl_destroy_decoder(pTHX_ srl_decoder_t *dec)
         SvREFCNT_dec(dec->copy_strings_av);
         dec->copy_strings_av = NULL;
     }
-    if (dec->ref_stashes) {
-        srl_inthash_free(dec->ref_stashes);
-        srl_inthash_free(dec->ref_bless_av);
+    if (dec->ref_classes) {
+        srl_inthash_free(dec->ref_classes);
+        dec->ref_classes = NULL;
     }
+    Safefree(dec->class_slots);
+    dec->class_slots = NULL;
+    dec->class_slots_used = dec->class_slots_size = 0;
     if (dec->weakref_av) {
         SvREFCNT_dec(dec->weakref_av);
         dec->weakref_av = NULL;
@@ -1070,9 +1104,16 @@ srl_clear_decoder_body_state(pTHX_ srl_decoder_t *dec)
         srl_inthash_clear(dec->copy_strings);
         av_clear(dec->copy_strings_av);
     }
-    if (dec->ref_stashes) {
-        srl_inthash_clear(dec->ref_stashes);
-        srl_inthash_clear(dec->ref_bless_av);
+    if (dec->ref_classes)
+        srl_inthash_clear(dec->ref_classes);
+    /* The slots hold only mortals, released with the decode's temporaries.
+     * Keep the array for the next document unless one with many classes
+     * grew it. */
+    dec->class_slots_used = 0;
+    if (dec->class_slots_size > 1024) {
+        Safefree(dec->class_slots);
+        dec->class_slots = NULL;
+        dec->class_slots_size = 0;
     }
 
     srl_clear_thaw_state(aTHX_ dec);
@@ -1627,45 +1668,35 @@ srl_finalize_structure(pTHX_ srl_decoder_t *dec)
      * normal cache mechanism to handle multiple references.
      */
 
-    if (dec->ref_stashes) {
-        /* The iterator lives on the C stack, so an error here leaks nothing. */
-        SRL_INTHASH_ITER_t it;
-        SRL_INTHASH_ENTRY_t *ent;
-
-        srl_inthash_iter_init(dec->ref_stashes, &it);
+    if (dec->class_slots_used) {
+        /* Slots are read by index on each pass, since releasing an object
+         * below can run DESTROY code. */
+        UV i;
 
         /* On modern Perl, check every class before blessing any ordinary
          * object. The 5.8 workaround checked when it blessed during parsing. */
 #if !USE_588_WORKAROUND
         if (!nobless && (dec->allow_hash || dec->allow_cb)) {
-            while (NULL != (ent = srl_inthash_iter_next(&it))) {
-                SV *class_entry = (SV *)ent->value;
-                HV *stash;
-                if (expect_false(!class_entry)) {
-                    SRL_RDR_ERROR(dec->pbuf, "missing class entry!");
-                }
-                stash = SvTYPE(class_entry) == SVt_PVHV
+            for (i = 0; i < dec->class_slots_used; i++) {
+                SV *class_entry = dec->class_slots[i].class_entry;
+                HV *stash = SvTYPE(class_entry) == SVt_PVHV
                     ? (HV *)class_entry : gv_stashsv(class_entry, GV_ADD);
                 if (!srl_class_allowed(aTHX_ dec->allow_hash, dec->allow_cb, stash)) {
                     SRL_RDR_ERRORf1(dec->pbuf,
                         "Object class '%s' is not in allow_classes", HvNAME(stash));
                 }
             }
-            srl_inthash_iter_init(dec->ref_stashes, &it);
         }
 #endif
 
         /* We have gotten here without error, so bless all the objects.
          * We defer to the end like this so that we only bless data structures
          * if the entire deserialization completes. */
-        while ( NULL != (ent = srl_inthash_iter_next(&it)) ) {
-            SV *class_entry = (SV *)ent->value; /* see srl_class_stash() */
+        for (i = 0; i < dec->class_slots_used; i++) {
+            SV *class_entry = dec->class_slots[i].class_entry; /* see srl_class_stash() */
             HV *stash = NULL;
-            AV *ref_bless_av  = (AV *) srl_inthash_fetch(dec->ref_bless_av, ent->key);
+            AV *ref_bless_av = dec->class_slots[i].objects;
             SSize_t len;
-            if (expect_false( !class_entry || !ref_bless_av )) {
-                SRL_RDR_ERROR(dec->pbuf, "missing stash or ref_bless_av!");
-            }
             for( len= av_len(ref_bless_av) ; len >= 0 ; len-- ) {
                 SV* obj= av_pop(ref_bless_av); /*note that av_pop does NOT refcnt dec the sv*/
                 if (expect_false(!obj)) {
@@ -1692,12 +1723,13 @@ srl_finalize_structure(pTHX_ srl_decoder_t *dec)
                     /* was blessed early, don't rebless */
 #else
                     if (!nobless) {
-                        if (!stash) {
-                            /* updating the current entry's value is safe while iterating */
-                            if (SvTYPE(class_entry) != SVt_PVHV)
-                                ent->value = (void *)gv_stashsv(class_entry, GV_ADD);
-                            stash = (HV *)ent->value;
-                        }
+                        /* Keep the stash in a local, not the slot: releasing
+                         * an object above can run DESTROY, and a Path
+                         * iterator lets that code decode with this decoder,
+                         * which may free or replace the slots. */
+                        if (!stash)
+                            stash = SvTYPE(class_entry) == SVt_PVHV
+                                ? (HV *)class_entry : gv_stashsv(class_entry, GV_ADD);
                         if ( SRL_DEC_HAVE_OPTION(dec, SRL_F_DECODER_READONLY_FLAGS) && SvREADONLY(SvRV(obj))) {
                             /* the referenced scalar was readonly, temporary
                                set it rw to bless its reference */
@@ -2694,10 +2726,10 @@ srl_follow_refp_alias_reference(pTHX_ srl_decoder_t *dec, UV offset, int is_refn
     return into;
 }
 
-SRL_STATIC_INLINE AV *
+SRL_STATIC_INLINE srl_class_slot_t *
 srl_follow_objectv_reference(pTHX_ srl_decoder_t *dec, UV offset)
 {
-    AV *av= NULL;
+    srl_class_slot_t *slot;
     srl_reader_char_ptr orig_pos = dec->buf.pos;
     srl_reader_char_ptr new_pos = dec->buf.body_pos + offset;
 
@@ -2705,7 +2737,7 @@ srl_follow_objectv_reference(pTHX_ srl_decoder_t *dec, UV offset)
         SRL_RDR_ERROR(dec->pbuf, "Corrupted packed. Reference offset points forward!");
     }
 
-    SRL_ASSERT_REF_PTR_TABLES(dec); /* init dec->ref_stashes and dec->ref_bless_av */
+    SRL_ASSERT_REF_PTR_TABLES(dec);
 
     dec->buf.pos = new_pos;
     /* call srl_read_object() with read_class_name_only=1 */
@@ -2714,9 +2746,9 @@ srl_follow_objectv_reference(pTHX_ srl_decoder_t *dec, UV offset)
     /* An out-of-slice class-name definition did not schedule the ordinary
      * OBJECT finalization that also finishes its later OBJECTV values. */
     SRL_DEC_SET_OPTION(dec, SRL_F_DECODER_NEEDS_FINALIZE);
-    av= (AV *)srl_inthash_fetch(dec->ref_bless_av, (UV)offset);
+    slot = srl_class_slot(dec, offset);
     dec->buf.pos = orig_pos;
-    return av;
+    return slot;
 }
 
 /* reuse a reference to a previous item */
@@ -2784,18 +2816,18 @@ srl_read_weaken(pTHX_ srl_decoder_t *dec, SV* into)
     }
 }
 
-/* dec->ref_stashes maps the offset of a class name to its stash, or to
- * the class name itself (a mortal string) while no package of that name
- * exists: reading a class name must not create a package, as that is
- * permanent. Returns the stash, creating the package if necessary. */
+/* A class slot holds the class's stash, or the class name itself (a
+ * mortal string) while no package of that name exists: reading a class
+ * name must not create a package, as that is permanent. Returns the
+ * stash, creating the package if necessary. */
 SRL_STATIC_INLINE HV *
-srl_class_stash(pTHX_ srl_decoder_t *dec, UV pos, SV *class_entry)
+srl_class_stash(pTHX_ srl_class_slot_t *slot)
 {
     HV *stash;
-    if (SvTYPE(class_entry) == SVt_PVHV)
-        return (HV *)class_entry;
-    stash= gv_stashsv(class_entry, GV_ADD);
-    srl_inthash_store(dec->ref_stashes, (UV)pos, stash);
+    if (SvTYPE(slot->class_entry) == SVt_PVHV)
+        return (HV *)slot->class_entry;
+    stash= gv_stashsv(slot->class_entry, GV_ADD);
+    slot->class_entry= (SV *)stash;
     return stash;
 }
 
@@ -2845,7 +2877,9 @@ srl_is_canonical_regexp_object(pTHX_ SV *value, SV *class_entry)
 SRL_STATIC_INLINE void
 srl_read_objectv(pTHX_ srl_decoder_t *dec, SV* into, U8 obj_tag)
 {
-    AV *av= NULL;
+    srl_class_slot_t *slot;
+    SV *class_entry;
+    AV *av;
     STRLEN ofs;
 
     if (expect_false( obj_tag == SRL_HDR_OBJECTV_FREEZE &&
@@ -2854,38 +2888,32 @@ srl_read_objectv(pTHX_ srl_decoder_t *dec, SV* into, U8 obj_tag)
 
     ofs= srl_read_backref_offset(aTHX_ dec, " while reading OBJECTV(_FREEZE) classname");
 
-    if (expect_false( !dec->ref_bless_av )) {
+    if (expect_false( !dec->ref_classes )) {
 #ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
-        SRL_ASSERT_REF_PTR_TABLES(dec); /* init dec->ref_stashes and dec->ref_bless_av */
+        SRL_ASSERT_REF_PTR_TABLES(dec);
 #else
         SRL_RDR_ERROR(dec->pbuf, "Corrupted packet. OBJECTV(_FREEZE) used without "
                       "preceding OBJECT(_FREEZE) to define classname");
 #endif
     }
 
-    av= (AV *)srl_inthash_fetch(dec->ref_bless_av, (UV)ofs);
-    if (expect_false( NULL == av )) {
+    slot= srl_class_slot(dec, (UV)ofs);
+    if (expect_false( NULL == slot )) {
 #ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
-        av = srl_follow_objectv_reference(aTHX_ dec, (UV) ofs);
-        if (expect_false( NULL == av ))
+        slot = srl_follow_objectv_reference(aTHX_ dec, (UV) ofs);
+        if (expect_false( NULL == slot ))
 #endif
             SRL_RDR_ERRORf1(dec->pbuf, "Corrupted packet. OBJECTV(_FREEZE) references unknown classname offset: %"UVuf, (UV)ofs);
     }
-
-    {
-        SV *class_entry = (SV *)srl_inthash_fetch(dec->ref_stashes, (UV)ofs);
-        if (expect_false(!class_entry))
-            SRL_RDR_ERROR(dec->pbuf, "Missing class for OBJECTV(_FREEZE)");
-        srl_track_class(aTHX_ dec, class_entry);
-    }
+    /* Decoding the object below can add classes, which may move the slots,
+     * so keep what is needed afterwards. */
+    class_entry= slot->class_entry;
+    av= slot->objects;
+    srl_track_class(aTHX_ dec, class_entry);
 
     /* checking tag: SRL_HDR_OBJECTV_FREEZE or SRL_HDR_OBJECTV? */
     if (expect_false( obj_tag == SRL_HDR_OBJECTV_FREEZE )) {
-        SV *class_entry= (SV *) srl_inthash_fetch(dec->ref_stashes, (UV)ofs);
-        if (expect_false( class_entry == NULL ))
-            SRL_RDR_ERROR(dec->pbuf, "Corrupted packet. OBJECTV(_FREEZE) used without "
-                          "preceding OBJECT(_FREEZE) to define classname");
-        srl_read_frozen_object(aTHX_ dec, srl_class_stash(aTHX_ dec, ofs, class_entry), into);
+        srl_read_frozen_object(aTHX_ dec, srl_class_stash(aTHX_ slot), into);
     } else {
         /* SRL_HDR_OBJECTV, not SRL_HDR_OBJECTV_FREEZE */
         /* now deparse the thing we are going to bless */
@@ -2894,7 +2922,6 @@ srl_read_objectv(pTHX_ srl_decoder_t *dec, SV* into, U8 obj_tag)
         if (expect_false(!SvROK(into)))
             SRL_RDR_ERROR(dec->pbuf, "OBJECT(V) must be followed by a reference");
         if (expect_false(SRL_DEC_HAVE_OPTION(dec, SRL_F_DECODER_REFUSE_OBJECTS))) {
-            SV *class_entry = (SV *)srl_inthash_fetch(dec->ref_stashes, (UV)ofs);
             if (!srl_is_canonical_regexp_object(aTHX_ into, class_entry))
                 SRL_RDR_ERROR_REFUSE_OBJECT(dec->pbuf);
         }
@@ -2904,18 +2931,12 @@ srl_read_objectv(pTHX_ srl_decoder_t *dec, SV* into, U8 obj_tag)
         av_push(av, SvREFCNT_inc(into));
 
 #if USE_588_WORKAROUND
-        {
-            /* See 'define USE_588_WORKAROUND' above for a discussion of what this does. */
-            SV *class_entry= srl_inthash_fetch(dec->ref_stashes, (UV)ofs);
-            if (expect_false( class_entry == NULL ))
-                SRL_RDR_ERROR(dec->pbuf, "Corrupted packet. OBJECTV(_FREEZE) used without "
-                              "preceding OBJECT(_FREEZE) to define classname");
-            if (!SRL_DEC_HAVE_OPTION(dec, SRL_F_DECODER_NO_BLESS_OBJECTS)) {
-                HV *stash = srl_class_stash(aTHX_ dec, ofs, class_entry);
-                if (!srl_class_allowed(aTHX_ dec->allow_hash, dec->allow_cb, stash))
-                    SRL_RDR_ERRORf1(dec->pbuf, "Object class '%s' is not in allow_classes", HvNAME(stash));
-                sv_bless(into, stash);
-            }
+        /* See 'define USE_588_WORKAROUND' above for a discussion of what this does. */
+        if (!SRL_DEC_HAVE_OPTION(dec, SRL_F_DECODER_NO_BLESS_OBJECTS)) {
+            HV *stash = srl_class_stash(aTHX_ srl_class_slot(dec, (UV)ofs));
+            if (!srl_class_allowed(aTHX_ dec->allow_hash, dec->allow_cb, stash))
+                SRL_RDR_ERRORf1(dec->pbuf, "Object class '%s' is not in allow_classes", HvNAME(stash));
+            sv_bless(into, stash);
         }
 #endif
     }
@@ -2926,6 +2947,7 @@ SRL_STATIC_INLINE void
 srl_read_object(pTHX_ srl_decoder_t *dec, SV* into, U8 obj_tag, int read_class_name_only)
 {
     SV *class_entry= NULL; /* stash or class name, see srl_class_stash() */
+    srl_class_slot_t *slot= NULL;
     AV *av= NULL;
     STRLEN storepos= 0;
     UV ofs= 0;
@@ -2988,12 +3010,12 @@ srl_read_object(pTHX_ srl_decoder_t *dec, SV* into, U8 obj_tag, int read_class_n
         storepos= ofs;
         /* if this string was seen before as part of a classname then we expect
          * a stash available below. However it might have been serialized as a key
-         * or something like that, which would mean we don't have an entry in ref_stashes
-         * anymore. So first we check if we have a stash. If we do, then we can avoid
+         * or something like that, which would mean we don't have a class slot for
+         * it. So first we check if we have one. If we do, then we can avoid
          * some work. */
-        if (expect_true( dec->ref_stashes != NULL )) {
-            class_entry= (SV *) srl_inthash_fetch(dec->ref_stashes, (UV)ofs);
-        }
+        slot= srl_class_slot(dec, (UV)ofs);
+        if (slot)
+            class_entry= slot->class_entry;
         /* Check if we actually got a class_entry back. If we didn't then we need
          * to deserialize the class name */
         if (!class_entry) {
@@ -3048,9 +3070,9 @@ srl_read_object(pTHX_ srl_decoder_t *dec, SV* into, U8 obj_tag, int read_class_n
     /* A COPY of this OBJECT tag re-reads an inline class name at the same
      * offset; reuse its registration so objects queued earlier against it
      * are still blessed. */
-    if (!class_entry)
-        class_entry= (SV *) srl_inthash_fetch(dec->ref_stashes, (UV)storepos);
-    if (!class_entry) {
+    if (!slot)
+        slot= srl_class_slot(dec, (UV)storepos);
+    if (!slot) {
         /* no class stash - so we need to look it up and then store it away
          * for future use. Only a frozen object needs the package now; for
          * the others it is created when they are blessed. */
@@ -3058,24 +3080,16 @@ srl_read_object(pTHX_ srl_decoder_t *dec, SV* into, U8 obj_tag, int read_class_n
             obj_tag == SRL_HDR_OBJECT_FREEZE ? flags : flags & ~GV_ADD);
         if (!class_entry)
             class_entry= sv_2mortal(newSVpvn_flags((char *)from, key_len, flags & SVf_UTF8));
-        srl_inthash_store(dec->ref_stashes, (UV)storepos, class_entry);
-        /* Since this is the first time we have seen this stash then it is the first time
-         * that we have stored an item in the ref_bless_av hash as well. So create a new one
-         * and store it away. */
-        av= newAV();
-        sv_2mortal((SV*)av);
-        srl_inthash_store(dec->ref_bless_av, (UV)storepos, av);
+        /* The first time we see this class, so it has no objects yet. */
+        slot= srl_add_class_slot(aTHX_ dec, (UV)storepos, class_entry);
     } else {
-        /* we have a class stash so we should have a ref_bless_av as well. */
-        av= (AV *)srl_inthash_fetch(dec->ref_bless_av, (UV)storepos);
-        if ( !av )
-            SRL_RDR_ERRORf1(dec->pbuf, "Panic, no ref_bless_av for %"UVuf, (UV)storepos);
+        class_entry= slot->class_entry;
     }
+    av= slot->objects;
 
 #ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
-    /* at this point we have class name read and have coressponding records in
-     * dec->dec->ref_stashes and dec->ref_bless_av. So, we can simply fetch
-     * from hashes outside this function. The code */
+    /* at this point we have read the class name and given it a class slot,
+     * which callers can look up by its offset. */
     if (read_class_name_only) return;
 #else
     assert(into != NULL);
@@ -3085,7 +3099,7 @@ srl_read_object(pTHX_ srl_decoder_t *dec, SV* into, U8 obj_tag, int read_class_n
     srl_track_class(aTHX_ dec, class_entry);
     SRL_DEC_SET_OPTION(dec, SRL_F_DECODER_NEEDS_FINALIZE);
     if (expect_false( obj_tag == SRL_HDR_OBJECT_FREEZE )) {
-        srl_read_frozen_object(aTHX_ dec, srl_class_stash(aTHX_ dec, storepos, class_entry), into);
+        srl_read_frozen_object(aTHX_ dec, srl_class_stash(aTHX_ slot), into);
     } else {
 
         /* We now have a stash so we /could/ bless... except that
@@ -3107,7 +3121,7 @@ srl_read_object(pTHX_ srl_decoder_t *dec, SV* into, U8 obj_tag, int read_class_n
 #if USE_588_WORKAROUND
         /* See 'define USE_588_WORKAROUND' above for a discussion of what this does. */
         if (!SRL_DEC_HAVE_OPTION(dec, SRL_F_DECODER_NO_BLESS_OBJECTS)) {
-            HV *stash = srl_class_stash(aTHX_ dec, storepos, class_entry);
+            HV *stash = srl_class_stash(aTHX_ srl_class_slot(dec, (UV)storepos));
             if (!srl_class_allowed(aTHX_ dec->allow_hash, dec->allow_cb, stash))
                 SRL_RDR_ERRORf1(dec->pbuf, "Object class '%s' is not in allow_classes", HvNAME(stash));
             sv_bless(into, stash);

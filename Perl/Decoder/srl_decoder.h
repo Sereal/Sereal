@@ -9,6 +9,13 @@
 typedef struct srl_inthash * ptable_ptr;
 typedef struct srl_decoder srl_decoder_t;
 
+/* A class named in the document, found by the offset of its name. */
+typedef struct srl_class_slot {
+    SV *class_entry;                    /* stash, or the mortal class name while no
+                                           such package exists; see srl_class_stash() */
+    AV *objects;                        /* mortal AV of refs to bless into it */
+} srl_class_slot_t;
+
 #ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
 /* The Path family embeds a decoder with private state. A globally loaded core
  * Decoder must not interpose its entry points on this different layout. */
@@ -58,10 +65,12 @@ struct srl_decoder {
                                            value: mortal AV, [ HV *class_stash, SV *ref, ... ]
                                            note that the key is the SvRV() of the ref parameters
                                          */
-    ptable_ptr ref_stashes;             /* ptr table for tracking stashes we will bless into.
-                                           key: ofs, value: stash */
-    ptable_ptr ref_bless_av;            /* ptr table for tracking which objects need to be blessed.
-                                           key: ofs, value: mortal AV (of refs)  */
+    ptable_ptr ref_classes;             /* table of the classes we will bless into.
+                                           key: ofs of the class name,
+                                           value: its index in class_slots, plus one */
+    struct srl_class_slot *class_slots; /* one per class name, reused between decodes */
+    UV class_slots_used;
+    UV class_slots_size;
     AV* weakref_av;
     AV* thaw_av;                        /* AV of refs which have to be thawed */
 
