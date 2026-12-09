@@ -19,6 +19,11 @@ use Sereal::Path::Tie;
 use Sereal::Splitter;
 use Sereal::TestSet::Corpus qw(source_names packet_names read_packet);
 
+# The corpus holds checksummed packets but no keys for them. This compares
+# decoded values, not authentication, so every decoder skips verification
+# rather than warning about each unverifiable packet.
+$Sereal::ChecksumPolicy = 'ignore';
+
 my $report;
 GetOptions( 'report=s' => \$report ) or die "Usage: $0 [--report FILE]\n";
 die "Unexpected arguments: @ARGV\n" if @ARGV;
