@@ -20,7 +20,6 @@ Iterator/Makefile.PL
 Iterator/miniz.c
 Iterator/miniz.h
 Iterator/ppport.h
-Iterator/ptable.h
 Iterator/qsort.h
 Iterator/SECURITY
 Iterator/snappy/csnappy.h
@@ -35,6 +34,7 @@ Iterator/srl_decoder.c
 Iterator/srl_decoder.h
 Iterator/srl_float.h
 Iterator/srl_inline.h
+Iterator/srl_inthash.h
 Iterator/srl_iterator.c
 Iterator/srl_iterator.h
 Iterator/srl_protocol.h

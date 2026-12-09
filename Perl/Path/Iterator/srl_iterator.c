@@ -63,7 +63,7 @@ extern "C" {
 #include "srl_protocol.h"
 #include "srl_iterator.h"
 #include "srl_decoder.h"
-#include "ptable.h"
+#include "srl_inthash.h"
 #include "srl_reader_misc.h"
 #define WANT_SRL_RDR_TRACE /* allow use of SRL_RDR_TRACE */
 #include "srl_reader_error.h"
@@ -321,8 +321,8 @@ SRL_STATIC_INLINE void
 srl_iterator_release_index(pTHX_ struct srl_partial_index *index)
 {
     if (index && --index->owners == 0) {
-        if (index->object_offsets) PTABLE_free(index->object_offsets);
-        if (index->late_objects) PTABLE_free(index->late_objects);
+        if (index->object_offsets) srl_inthash_free(index->object_offsets);
+        if (index->late_objects) srl_inthash_free(index->late_objects);
         Safefree(index);
     }
 }
