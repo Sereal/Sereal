@@ -54,6 +54,11 @@ Revision history for Perl extension Sereal-Encoder
       maths library rounds 2**-1075 away from zero.
     * Skip the build tools test when no C compiler is on PATH.
 
+7.010
+    * Not released. The version was skipped because the trailing zero
+      is dropped wherever it is used as a number, so 7.010 would show as
+      7.01.
+
 7.009
     * Fix string deduplication builds on threaded Perl 5.14 and 5.16.
     * Fix bundled Zstd builds on Windows without a Unix rm command.

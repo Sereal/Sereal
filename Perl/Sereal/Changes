@@ -47,6 +47,11 @@ from the the Encoder and Decoder changelogs:
     * Fix a false binary128 underflow test failure with MSVC.
     * Skip the build tools test when no C compiler is on PATH.
 
+7.010
+    * Not released. The version was skipped because the trailing zero
+      is dropped wherever it is used as a number, so 7.010 would show as
+      7.01.
+
 7.009
     * Fix Encoder builds on threaded Perl 5.14 and 5.16.
     * Fix Decoder test portability on older and extended-precision
