@@ -20,7 +20,6 @@ MANIFEST			This list of files
 miniz.c
 miniz.h
 ppport.h
-ptable.h
 qsort.h
 SECURITY
 snappy/csnappy.h
@@ -37,6 +36,7 @@ srl_common.h
 srl_compress.h
 srl_float.h
 srl_inline.h
+srl_inthash.h
 srl_protocol.h
 srl_reader.h
 srl_reader_checksum.h

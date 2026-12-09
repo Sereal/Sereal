@@ -116,7 +116,7 @@ extern "C" {
 #include "qsort.h"
 #include "srl_merger.h"
 #include "srl_common.h"
-#include "ptable.h"
+#include "srl_inthash.h"
 #include "strtable.h"
 #include "srl_protocol.h"
 #include "srl_inline.h"
@@ -132,15 +132,14 @@ extern "C" {
 #include "srl_buffer.h"
 #include "srl_compress.h"
 
-typedef struct PTABLE * ptable_ptr;
-typedef PTABLE_ENTRY_t *ptable_entry_ptr;
+typedef SRL_INTHASH_t *inthash_ptr;
 
 SRL_STATIC_INLINE void srl_buf_copy_content_nocheck(pTHX_ srl_merger_t *mrg, size_t len);
 SRL_STATIC_INLINE void srl_copy_varint(pTHX_ srl_merger_t *mrg);
 SRL_STATIC_INLINE void srl_stack_rsort(pTHX_ srl_stack_t *stack);
 SRL_STATIC_INLINE void srl_stack_dedupe(pTHX_ srl_stack_t *stack);
 
-SRL_STATIC_INLINE ptable_ptr   srl_init_tracked_offsets_tbl(pTHX_ srl_merger_t *mrg);
+SRL_STATIC_INLINE inthash_ptr   srl_init_tracked_offsets_tbl(pTHX_ srl_merger_t *mrg);
 SRL_STATIC_INLINE strtable_ptr srl_init_string_deduper_tbl(pTHX_ srl_merger_t *mrg);
 SRL_STATIC_INLINE strtable_ptr srl_init_classname_deduper_tbl(pTHX_ srl_merger_t *mrg);
 SRL_STATIC_INLINE srl_stack_t * srl_init_tracked_offsets(pTHX_ srl_merger_t *mrg);
@@ -151,21 +150,21 @@ SRL_STATIC_INLINE void srl_merge_single_value(pTHX_ srl_merger_t *mrg);
 SRL_STATIC_INLINE void srl_merge_stringish(pTHX_ srl_merger_t *mrg);
 SRL_STATIC_INLINE void srl_merge_hash(pTHX_ srl_merger_t *mrg, const U8 tag, UV length);
 SRL_STATIC_INLINE void srl_merge_array(pTHX_ srl_merger_t *mrg, const U8 tag, UV length);
-SRL_STATIC_INLINE void srl_merge_binary_utf8(pTHX_ srl_merger_t *mrg, ptable_entry_ptr ptable_entry);
-SRL_STATIC_INLINE void srl_merge_short_binary(pTHX_ srl_merger_t *mrg, const U8 tag, ptable_entry_ptr ptable_entry);
+SRL_STATIC_INLINE void srl_merge_binary_utf8(pTHX_ srl_merger_t *mrg, UV tracked_from);
+SRL_STATIC_INLINE void srl_merge_short_binary(pTHX_ srl_merger_t *mrg, const U8 tag, UV tracked_from);
 SRL_STATIC_INLINE void srl_merge_object(pTHX_ srl_merger_t *mrg, const U8 objtag);
 SRL_STATIC_INLINE void srl_fill_header(pTHX_ srl_merger_t *mrg, const char *user_header, STRLEN user_header_len);
 
-SRL_STATIC_INLINE ptable_entry_ptr srl_store_tracked_offset(pTHX_ srl_merger_t *mrg, UV from, UV to);
+SRL_STATIC_INLINE void srl_store_tracked_offset(pTHX_ srl_merger_t *mrg, UV from, UV to);
 SRL_STATIC_INLINE UV srl_lookup_tracked_offset(pTHX_ srl_merger_t *mrg, UV offset);
 SRL_STATIC_INLINE strtable_entry_ptr srl_lookup_string(pTHX_ srl_merger_t *mrg, const unsigned char *src, STRLEN len, int *ok);
 SRL_STATIC_INLINE strtable_entry_ptr srl_lookup_classname(pTHX_ srl_merger_t *mrg, const unsigned char *src, STRLEN len, int *ok);
 SRL_STATIC_INLINE void srl_cleanup_dedup_tlbs(pTHX_ srl_merger_t *mrg, UV offset);
 
-SRL_STATIC_INLINE ptable_ptr
+SRL_STATIC_INLINE inthash_ptr
 srl_init_tracked_offsets_tbl(pTHX_ srl_merger_t *mrg)
 {
-    mrg->tracked_offsets_tbl = PTABLE_new();
+    mrg->tracked_offsets_tbl = srl_inthash_new();
     return mrg->tracked_offsets_tbl;
 }
 
@@ -370,7 +369,7 @@ srl_destroy_merger(pTHX_ srl_merger_t *mrg)
     }
 
     if (mrg->tracked_offsets_tbl) {
-        PTABLE_free(mrg->tracked_offsets_tbl);
+        srl_inthash_free(mrg->tracked_offsets_tbl);
         mrg->tracked_offsets_tbl = NULL;
     }
 
@@ -637,7 +636,7 @@ srl_build_track_table(pTHX_ srl_merger_t *mrg)
     /* offsets are per document: entries left by earlier (or failed and
      * rolled back) documents must not resolve references in this one */
     if (mrg->tracked_offsets_tbl)
-        PTABLE_clear(mrg->tracked_offsets_tbl);
+        srl_inthash_clear(mrg->tracked_offsets_tbl);
 
     while (expect_true(BUF_NOT_DONE(mrg->pibuf))) {
         /* since we're doing full pass, it's not necessary to
@@ -706,7 +705,7 @@ srl_merge_single_value(pTHX_ srl_merger_t *mrg)
 {
     U8 tag;
     UV length, offset;
-    ptable_entry_ptr ptable_entry;
+    UV tracked_from;
 
     /* once per call: the tags that goto read_again are not decremented again */
     if (expect_false(++mrg->recursion_depth > mrg->max_recursion_depth))
@@ -717,7 +716,7 @@ read_again:
     DEBUG_ASSERT_RDR_SANE(mrg->pibuf);
     DEBUG_ASSERT_BUF_SANE(&mrg->obuf);
 
-    ptable_entry = NULL;
+    tracked_from = 0;
     if (expect_false(SRL_RDR_DONE(mrg->pibuf)))
         SRL_RDR_ERROR(mrg->pibuf, "Unexpected termination of input buffer");
 
@@ -729,7 +728,8 @@ read_again:
         if (expect_false(itag_offset == srl_stack_peek_nocheck(aTHX_ mrg->tracked_offsets))) {
             /* trackme case */
             srl_stack_pop_nocheck(mrg->tracked_offsets);
-            ptable_entry = srl_store_tracked_offset(aTHX_ mrg, itag_offset, BODY_POS_OFS(&mrg->obuf));
+            srl_store_tracked_offset(aTHX_ mrg, itag_offset, BODY_POS_OFS(&mrg->obuf));
+            tracked_from = itag_offset;
         }
     }
 
@@ -740,7 +740,7 @@ read_again:
     } else if (tag >= SRL_HDR_HASHREF_LOW && tag <= SRL_HDR_HASHREF_HIGH) {
         srl_merge_hash(aTHX_ mrg, tag, SRL_HDR_HASHREF_LEN_FROM_TAG(tag));
     } else if (tag >= SRL_HDR_SHORT_BINARY_LOW) {
-        srl_merge_short_binary(aTHX_ mrg, tag, ptable_entry);
+        srl_merge_short_binary(aTHX_ mrg, tag, tracked_from);
     } else {
         switch (tag) {
             case SRL_HDR_VARINT:
@@ -809,7 +809,7 @@ read_again:
 
             case SRL_HDR_BINARY:
             case SRL_HDR_STR_UTF8:
-                srl_merge_binary_utf8(aTHX_ mrg, ptable_entry);
+                srl_merge_binary_utf8(aTHX_ mrg, tracked_from);
                 break;
 
             case SRL_HDR_HASH:
@@ -963,7 +963,7 @@ srl_merge_hash(pTHX_ srl_merger_t *mrg, const U8 tag, UV length)
 }
 
 SRL_STATIC_INLINE void
-srl_merge_binary_utf8(pTHX_ srl_merger_t *mrg, ptable_entry_ptr ptable_entry)
+srl_merge_binary_utf8(pTHX_ srl_merger_t *mrg, UV tracked_from)
 {
     int ok;
     UV length, total_length;
@@ -987,12 +987,12 @@ srl_merge_binary_utf8(pTHX_ srl_merger_t *mrg, ptable_entry_ptr ptable_entry)
         srl_buf_cat_varint(aTHX_ &mrg->obuf, SRL_HDR_COPY, strtable_entry->offset);
         mrg->ibuf.pos += length;
 
-        if (expect_false(ptable_entry)) {
-            /* update value in ptable entry */
+        if (expect_false(tracked_from)) {
+            /* repoint the tracked offset */
             /* This is needed because if any of following tags will reffer to */
             /* this one as COPY we need to point them to original string. */
             /* By Sereal spec a COPY tag cannot reffer to another COPY tag. */
-            ptable_entry->value = INT2PTR(void *, strtable_entry->offset);
+            srl_store_tracked_offset(aTHX_ mrg, tracked_from, strtable_entry->offset);
         }
     } else if (strtable_entry) {
         mrg->ibuf.pos = tag_ptr;
@@ -1012,7 +1012,7 @@ srl_merge_binary_utf8(pTHX_ srl_merger_t *mrg, ptable_entry_ptr ptable_entry)
 }
 
 SRL_STATIC_INLINE void
-srl_merge_short_binary(pTHX_ srl_merger_t *mrg, const U8 tag, ptable_entry_ptr ptable_entry)
+srl_merge_short_binary(pTHX_ srl_merger_t *mrg, const U8 tag, UV tracked_from)
 {
     int ok;
     strtable_entry_ptr strtable_entry;
@@ -1030,12 +1030,12 @@ srl_merge_short_binary(pTHX_ srl_merger_t *mrg, const U8 tag, ptable_entry_ptr p
         srl_buf_cat_varint(aTHX_ &mrg->obuf, SRL_HDR_COPY, strtable_entry->offset);
         mrg->ibuf.pos += length;
 
-        if (expect_false(ptable_entry)) {
-            /* update value in ptable entry */
+        if (expect_false(tracked_from)) {
+            /* repoint the tracked offset */
             /* This is needed because if any of following tags will reffer to */
             /* this one as COPY we need to point them to original string. */
             /* By Sereal spec a COPY tag cannot reffer to another COPY tag */
-            ptable_entry->value = INT2PTR(void *, strtable_entry->offset);
+            srl_store_tracked_offset(aTHX_ mrg, tracked_from, strtable_entry->offset);
         }
     } else if (strtable_entry) {
         strtable_entry->offset = BODY_POS_OFS(&mrg->obuf);
@@ -1056,7 +1056,7 @@ srl_merge_stringish(pTHX_ srl_merger_t *mrg)
 {
     U8 tag, newtag;
     UV offset = 0;
-    ptable_entry_ptr ptable_entry = NULL;
+    UV tracked_from = 0;
 
     DEBUG_ASSERT_RDR_SANE(mrg->pibuf);
     DEBUG_ASSERT_BUF_SANE(&mrg->obuf);
@@ -1073,14 +1073,15 @@ srl_merge_stringish(pTHX_ srl_merger_t *mrg)
         if (expect_false(itag_offset == srl_stack_peek_nocheck(aTHX_ mrg->tracked_offsets))) {
             /* trackme case */
             srl_stack_pop_nocheck(mrg->tracked_offsets);
-            ptable_entry = srl_store_tracked_offset(aTHX_ mrg, itag_offset, BODY_POS_OFS(&mrg->obuf));
+            srl_store_tracked_offset(aTHX_ mrg, itag_offset, BODY_POS_OFS(&mrg->obuf));
+            tracked_from = itag_offset;
         }
     }
 
     if (tag >= SRL_HDR_SHORT_BINARY_LOW) {
-        srl_merge_short_binary(aTHX_ mrg, tag, ptable_entry);
+        srl_merge_short_binary(aTHX_ mrg, tag, tracked_from);
     } else if (tag == SRL_HDR_BINARY || tag == SRL_HDR_STR_UTF8) {
-        srl_merge_binary_utf8(aTHX_ mrg, ptable_entry);
+        srl_merge_binary_utf8(aTHX_ mrg, tracked_from);
     } else if (tag == SRL_HDR_COPY) {
         mrg->ibuf.pos++; /* skip tag in input buffer */
         offset = srl_read_varint_uv_offset(aTHX_ mrg->pibuf, " while reading COPY");
@@ -1107,7 +1108,7 @@ srl_merge_object(pTHX_ srl_merger_t *mrg, const U8 objtag)
     int ok;
     U8 strtag;
     srl_reader_char_ptr strtag_ptr = NULL;
-    ptable_entry_ptr ptable_entry = NULL;
+    UV tracked_from = 0;
 
     DEBUG_ASSERT_RDR_SANE(mrg->pibuf);
     DEBUG_ASSERT_BUF_SANE(&mrg->obuf);
@@ -1129,8 +1130,9 @@ srl_merge_object(pTHX_ srl_merger_t *mrg, const U8 objtag)
             /* contain OBJECT tag yet. In other words, BODY_POS_OFS(&mrg->obuf) return location */
             /* of OBJECT tag where as we need to store location of classname tag. To workaround */
             /* simply add one which is correct offset if OBJECT tag will be issues. */
-            /* In case deduplication (OBJECTV tag) ptable_entry->value will be updated accordingly. */
-            ptable_entry = srl_store_tracked_offset(aTHX_ mrg, itag_offset, BODY_POS_OFS(&mrg->obuf) + 1);
+            /* In case deduplication (OBJECTV tag) the tracked offset will be updated accordingly. */
+            srl_store_tracked_offset(aTHX_ mrg, itag_offset, BODY_POS_OFS(&mrg->obuf) + 1);
+            tracked_from = itag_offset;
         }
     }
 
@@ -1156,12 +1158,12 @@ srl_merge_object(pTHX_ srl_merger_t *mrg, const U8 objtag)
             srl_buf_cat_varint(aTHX_ &mrg->obuf, outtag, strtable_entry->offset);
             mrg->ibuf.pos += length;
 
-            if (expect_false(ptable_entry)) {
-                /* update value in ptable entry */
+            if (expect_false(tracked_from)) {
+                /* repoint the tracked offset */
                 /* This is needed because if any of following tags will reffer to */
                 /* this one as COPY we need to point them to original string. */
                 /* By Sereal spec a COPY tag cannot reffer to another COPY tag. */
-                ptable_entry->value = INT2PTR(void *, strtable_entry->offset);
+                srl_store_tracked_offset(aTHX_ mrg, tracked_from, strtable_entry->offset);
             }
         } else if (strtable_entry) {
             /* issue OBJECT tag and update strtable entry */
@@ -1207,7 +1209,7 @@ srl_merge_object(pTHX_ srl_merger_t *mrg, const U8 objtag)
     srl_merge_single_value(aTHX_ mrg);
 }
 
-SRL_STATIC_INLINE ptable_entry_ptr
+SRL_STATIC_INLINE void
 srl_store_tracked_offset(pTHX_ srl_merger_t *mrg, UV from, UV to)
 {
     /* 0 is a bad offset for all Sereal formats */
@@ -1216,14 +1218,14 @@ srl_store_tracked_offset(pTHX_ srl_merger_t *mrg, UV from, UV to)
     assert(from > 0);
 
     SRL_MERGER_TRACE("srl_store_tracked_offset: %lu -> %lu", from, to);
-    return PTABLE_store(SRL_GET_TRACKED_OFFSETS_TBL(mrg), INT2PTR(void *, from), INT2PTR(void *, to));
+    srl_inthash_store(SRL_GET_TRACKED_OFFSETS_TBL(mrg), from, INT2PTR(void *, to));
 }
 
 SRL_STATIC_INLINE UV
 srl_lookup_tracked_offset(pTHX_ srl_merger_t *mrg, UV offset)
 {
     UV len;
-    void *res = PTABLE_fetch(SRL_GET_TRACKED_OFFSETS_TBL(mrg), INT2PTR(void *, offset));
+    void *res = srl_inthash_fetch(SRL_GET_TRACKED_OFFSETS_TBL(mrg), offset);
     if (expect_false(!res))
         SRL_RDR_ERRORf1(mrg->pibuf, "bad target offset %lu", offset);
 

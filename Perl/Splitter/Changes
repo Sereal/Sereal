@@ -3,6 +3,8 @@ Revision history for Perl extension Sereal-Splitter
 7.011
   * share the version number of the Sereal::Encoder and Sereal::Decoder
     release the tests require
+  * keep tracked offsets in the bundled srl_inthash.h table that
+    Sereal::Decoder now uses, instead of the chained pointer table
   * use standard variadic trace macros accepted by MSVC (PR #172)
   * support protocol 7 input, including portable floats, declarations and
     compressed chunks; test against Encoder/Decoder 7.011

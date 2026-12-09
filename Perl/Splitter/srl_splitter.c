@@ -25,7 +25,7 @@ extern "C" {
 #include "srl_common.h"
 #include "srl_inline.h"
 #include "srl_protocol.h"
-#include "ptable.h"
+#include "srl_inthash.h"
 #include "srl_reader.h"
 #include "srl_reader_error.h"
 #include "srl_reader_varint.h"
@@ -384,17 +384,17 @@ srl_destroy_splitter(pTHX_ srl_splitter_t *splitter)
     SvREFCNT_dec((SV *)splitter->dedupe_binary);
     SvREFCNT_dec((SV *)splitter->dedupe_utf8);
     if (splitter->offset_tbl)
-        PTABLE_free(splitter->offset_tbl);
+        srl_inthash_free(splitter->offset_tbl);
     if (splitter->object_for_referent)
-        PTABLE_free(splitter->object_for_referent);
+        srl_inthash_free(splitter->object_for_referent);
     if (splitter->object_for_reference)
-        PTABLE_free(splitter->object_for_reference);
+        srl_inthash_free(splitter->object_for_reference);
     if (splitter->keep_through)
-        PTABLE_free(splitter->keep_through);
+        srl_inthash_free(splitter->keep_through);
     if (splitter->weak_targets)
-        PTABLE_free(splitter->weak_targets);
+        srl_inthash_free(splitter->weak_targets);
     if (splitter->tracked_end)
-        PTABLE_free(splitter->tracked_end);
+        srl_inthash_free(splitter->tracked_end);
     if (splitter->status_stack.begin)
         srl_stack_deinit(aTHX_ &splitter->status_stack);
     if (splitter->chunk.start)
@@ -431,7 +431,7 @@ srl_build_splitter_object(pTHX_ const char *class_name, HV *opt)
                                          (splitter->size_limit < SRL_SPLITTER_CHUNK_PREALLOCATE_MAX
                                           ? splitter->size_limit : SRL_SPLITTER_CHUNK_PREALLOCATE_MAX) + 64) != 0))
         croak("Out of memory");
-    splitter->offset_tbl = PTABLE_new();
+    splitter->offset_tbl = srl_inthash_new();
     splitter->dedupe_binary = newHV();
     splitter->dedupe_utf8 = newHV();
 
@@ -444,10 +444,10 @@ srl_build_splitter_object(pTHX_ const char *class_name, HV *opt)
 /* parsing */
 
 static void
-srl_splitter_store_offset(pTHX_ PTABLE_t **table, UV key, UV value)
+srl_splitter_store_offset(pTHX_ SRL_INTHASH_t **table, UV key, UV value)
 {
-    if (!*table) *table = PTABLE_new();
-    PTABLE_store(*table, INT2PTR(void *, key), INT2PTR(void *, value));
+    if (!*table) *table = srl_inthash_new();
+    srl_inthash_store(*table, key, INT2PTR(void *, value));
 }
 
 /* The OBJECT wrapper blesses a referent. Its tracked reference slot may
@@ -521,9 +521,9 @@ srl_splitter_index_objects(pTHX_ srl_splitter_t *splitter)
                 splitter->root_referenced = 1;
             if (weak_reference && tag == SRL_HDR_REFP)
                 srl_splitter_store_offset(aTHX_ &splitter->weak_targets, target, 1);
-            if ((splitter->weak_targets && PTABLE_fetch(splitter->weak_targets, INT2PTR(void *, target)))
+            if ((splitter->weak_targets && srl_inthash_fetch(splitter->weak_targets, target))
                 || (tag == SRL_HDR_ALIAS && splitter->object_for_referent
-                    && PTABLE_fetch(splitter->object_for_referent, INT2PTR(void *, target))))
+                    && srl_inthash_fetch(splitter->object_for_referent, target)))
                 srl_splitter_store_offset(aTHX_ &splitter->keep_through, target, here);
         }
         if (tag == SRL_HDR_WEAKEN) {
@@ -534,7 +534,7 @@ srl_splitter_index_objects(pTHX_ srl_splitter_t *splitter)
         }
     }
     if (splitter->weak_targets) {
-        PTABLE_free(splitter->weak_targets);
+        srl_inthash_free(splitter->weak_targets);
         splitter->weak_targets = NULL;
     }
     splitter->indexed = 1;
@@ -556,7 +556,7 @@ srl_splitter_parse(pTHX_ srl_splitter_t *splitter)
         SRL_SPLITTER_TRACE("* ITERATING -- deepness value: %"UVuf, splitter->deepness);
         switch (status) {
         case ST_TRACKED_END:
-            PTABLE_store(splitter->tracked_end, INT2PTR(void *, srl_splitter_pop(aTHX_ splitter)),
+            srl_inthash_store(splitter->tracked_end, srl_splitter_pop(aTHX_ splitter),
                          (void *)buf->pos);
             break;
         case ST_OBJECT_REFERENT:
@@ -595,14 +595,14 @@ srl_splitter_parse(pTHX_ srl_splitter_t *splitter)
                     const UV origin_offset = (UV)SRL_RDR_BODY_POS_OFS(buf);
                     if (!splitter->indexed) srl_splitter_index_objects(aTHX_ splitter);
                     if (splitter->keep_through) {
-                        UV until = PTR2UV(PTABLE_fetch(splitter->keep_through, INT2PTR(void *, origin_offset)));
+                        UV until = PTR2UV(srl_inthash_fetch(splitter->keep_through, origin_offset));
                         if (until > splitter->chunk_keep_through)
                             splitter->chunk_keep_through = until;
                     }
                     tag &= ~SRL_HDR_TRACK_FLAG;
-                    if (!PTABLE_fetch(splitter->offset_tbl, INT2PTR(void *, origin_offset))) {
+                    if (!srl_inthash_fetch(splitter->offset_tbl, origin_offset)) {
                         const UV new_offset = srl_splitter_chunk_offset(splitter, buf->pos);
-                        PTABLE_store(splitter->offset_tbl, INT2PTR(void *, origin_offset), INT2PTR(void *, new_offset));
+                        srl_inthash_store(splitter->offset_tbl, origin_offset, INT2PTR(void *, new_offset));
                     }
                 }
                 buf->pos++;
@@ -610,14 +610,14 @@ srl_splitter_parse(pTHX_ srl_splitter_t *splitter)
             if (splitter->tag_is_tracked) {
                 UV origin = (UV)(buf->pos - 1 - buf->body_pos);
                 if (!splitter->tracked_end)
-                    splitter->tracked_end = PTABLE_new();
-                if (!PTABLE_fetch(splitter->tracked_end, INT2PTR(void *, origin)))
+                    splitter->tracked_end = srl_inthash_new();
+                if (!srl_inthash_fetch(splitter->tracked_end, origin))
                     splitter->track_end_offset = origin;
             }
             srl_splitter_read_tag(aTHX_ splitter, tag);
             splitter->object_reference = 0;
             if (splitter->track_end_offset) {
-                PTABLE_store(splitter->tracked_end, INT2PTR(void *, splitter->track_end_offset),
+                srl_inthash_store(splitter->tracked_end, splitter->track_end_offset,
                              (void *)buf->pos);
                 splitter->track_end_offset = 0;
             }
@@ -705,9 +705,9 @@ srl_splitter_read_tag(pTHX_ srl_splitter_t *splitter, U8 tag)
              * cycles through a chunk element slot) instead of duplicating
              * its inline definition. The saved end is from its first scan. */
             if (splitter->tracked_end && buf->pos < buf->end && (*buf->pos & SRL_HDR_TRACK_FLAG)) {
-                void *key = INT2PTR(void *, (UV)SRL_RDR_BODY_POS_OFS(buf));
-                void *dest = PTABLE_fetch(splitter->offset_tbl, key);
-                const U8 *end = (const U8 *)PTABLE_fetch(splitter->tracked_end, key);
+                UV key = (UV)SRL_RDR_BODY_POS_OFS(buf);
+                void *dest = srl_inthash_fetch(splitter->offset_tbl, key);
+                const U8 *end = (const U8 *)srl_inthash_fetch(splitter->tracked_end, key);
                 if (dest && end) {
                     srl_splitter_flush(aTHX_ splitter, tag_pos, end);
                     srl_splitter_cat_varint(aTHX_ splitter,
@@ -788,7 +788,7 @@ srl_splitter_read_refp(pTHX_ srl_splitter_t *splitter)
     /* copy what precedes the REFP, which is replaced */
     srl_splitter_flush(aTHX_ splitter, tag_pos, NULL);
 
-    new_offset = PTABLE_fetch(splitter->offset_tbl, INT2PTR(void *, offset));
+    new_offset = srl_inthash_fetch(splitter->offset_tbl, offset);
     if (new_offset) {
         /* the referent is in this chunk: point at it */
         srl_splitter_cat_varint(aTHX_ splitter,
@@ -799,7 +799,7 @@ srl_splitter_read_refp(pTHX_ srl_splitter_t *splitter)
          * item can be referenced, which also stops the copy from being
          * expanded again for every reference in this chunk */
         void *object = !splitter->object_reference && splitter->object_for_referent
-                     ? PTABLE_fetch(splitter->object_for_referent, INT2PTR(void *, offset)) : NULL;
+                     ? srl_inthash_fetch(splitter->object_for_referent, offset) : NULL;
         U8 prefix = SRL_HDR_REFN;
         UV classname = 0;
         if (expect_false(!SRL_SPLITTER_TARGET_IS_TRACKED(buf, offset)))
@@ -820,7 +820,7 @@ srl_splitter_read_refp(pTHX_ srl_splitter_t *splitter)
         srl_splitter_deeper(aTHX_ splitter);
         {
             void *owner = splitter->object_for_reference
-                        ? PTABLE_fetch(splitter->object_for_reference, INT2PTR(void *, offset)) : NULL;
+                        ? srl_inthash_fetch(splitter->object_for_reference, offset) : NULL;
             srl_splitter_jump(aTHX_ splitter, owner ? PTR2UV(owner) : offset);
         }
         if (object) {
@@ -907,7 +907,7 @@ srl_splitter_read_alias(pTHX_ srl_splitter_t *splitter)
 
     srl_splitter_flush(aTHX_ splitter, tag_pos, NULL);
 
-    new_offset = PTABLE_fetch(splitter->offset_tbl, INT2PTR(void *, offset));
+    new_offset = srl_inthash_fetch(splitter->offset_tbl, offset);
     if (new_offset) {
         U8 alias = splitter->tag_is_tracked ? SRL_HDR_ALIAS | SRL_HDR_TRACK_FLAG : SRL_HDR_ALIAS;
         srl_splitter_cat_varint(aTHX_ splitter, alias, PTR2UV(new_offset));
@@ -915,7 +915,7 @@ srl_splitter_read_alias(pTHX_ srl_splitter_t *splitter)
         /* otherwise duplicate the value here; only a tracked item can be
          * aliased */
         void *owner = splitter->object_for_reference
-                    ? PTABLE_fetch(splitter->object_for_reference, INT2PTR(void *, offset)) : NULL;
+                    ? srl_inthash_fetch(splitter->object_for_reference, offset) : NULL;
         if (expect_false(!SRL_SPLITTER_TARGET_IS_TRACKED(buf, offset)))
             SRL_RDR_ERRORf1(buf, "ALIAS(%"UVuf") references an unknown item", offset);
         if (splitter->tag_is_tracked) {
@@ -956,7 +956,7 @@ srl_splitter_next_chunk(pTHX_ srl_splitter_t *splitter)
         version = 4;
 
     /* tables are per chunk */
-    PTABLE_clear(splitter->offset_tbl);
+    srl_inthash_clear(splitter->offset_tbl);
     hv_clear(splitter->dedupe_binary);
     hv_clear(splitter->dedupe_utf8);
 
@@ -992,7 +992,7 @@ srl_splitter_next_chunk(pTHX_ srl_splitter_t *splitter)
                 if (!SRL_SPLITTER_TARGET_IS_TRACKED(&splitter->buf, offset)) continue;
                 if (offset <= splitter->root_ref_tag) refn |= SRL_HDR_TRACK_FLAG;
                 else array |= SRL_HDR_TRACK_FLAG;
-                PTABLE_store(splitter->offset_tbl, INT2PTR(void *, offset),
+                srl_inthash_store(splitter->offset_tbl, offset,
                              INT2PTR(void *, dest + (offset > splitter->root_ref_tag)));
             }
         }

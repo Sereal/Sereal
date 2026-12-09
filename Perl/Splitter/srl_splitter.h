@@ -43,21 +43,21 @@ typedef struct {
 
     /* A REFP names a referent, while its class is carried by an enclosing
      * OBJECT tag. Retain that class across chunk boundaries. */
-    struct PTABLE *object_for_referent;
-    struct PTABLE *object_for_reference;
-    struct PTABLE *keep_through;
-    struct PTABLE *weak_targets;
+    struct srl_inthash *object_for_referent;
+    struct srl_inthash *object_for_reference;
+    struct srl_inthash *keep_through;
+    struct srl_inthash *weak_targets;
     UV chunk_keep_through;
     UV root_ref_tag;
     UV root_array_tag;
     bool indexed;
     bool root_tracked;
     bool root_referenced;
-    struct PTABLE *tracked_end;
+    struct srl_inthash *tracked_end;
     UV track_end_offset;
 
     /* per chunk lookup tables */
-    struct PTABLE *offset_tbl;          /* input body offset of a tracked tag -> its offset in the chunk */
+    struct srl_inthash *offset_tbl;          /* input body offset of a tracked tag -> its offset in the chunk */
     HV *dedupe_binary;                  /* string content -> offset of its tag in the chunk */
     HV *dedupe_utf8;
 

@@ -33,6 +33,7 @@ author_tools
 t/data/corpus
 t/lib
 inc/Devel/CheckLib.pm
+srl_inthash.h
 snappy
 t/700_roundtrip
 t/004_testset.t

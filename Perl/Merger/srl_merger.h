@@ -22,7 +22,7 @@ typedef struct {
     struct srl_stack *tracked_offsets;    /* sorted list of offsets from ibuf which
                                              reffered by COPY, OBJECTV or OBJECTV_FREEZE tag */
 
-    struct PTABLE   *tracked_offsets_tbl; /* table to convert ibuf offsets to obuf offsets */
+    struct srl_inthash *tracked_offsets_tbl; /* table to convert ibuf offsets to obuf offsets */
     struct STRTABLE *string_deduper_tbl;  /* track strings we have seen before, by content */
     struct STRTABLE *classname_deduper_tbl;  /* track classnames we have seen before, by content */
 
