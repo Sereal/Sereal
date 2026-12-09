@@ -118,6 +118,8 @@ extern "C" {
 #define SRL_ITER_ERRORf3(fmt, var1, var2, var3) croak(SRL_ITER_BASE_ERROR_FORMAT fmt,  SRL_ITER_BASE_ERROR_ARGS, (var1), (var2), (var3))
 
 #ifdef TRACE_ITERATOR
+/* Declare a variable that only the trace macros use. */
+#   define SRL_ITER_TRACE_DECL(decl) decl
 #   define SRL_ITER_TRACE(...) STMT_START {                                      \
         fprintf(stderr, "%s%s:%d:%s(): ", srl_debug_tabulator(iter),                \
                 __FILE__, __LINE__, __func__);                                    \
@@ -167,6 +169,7 @@ extern "C" {
         }                                                                           \
     } STMT_END
 #else
+#   define SRL_ITER_TRACE_DECL(decl)
 #   define SRL_ITER_TRACE(...)
 #   define SRL_ITER_TRACE_WITH_POSITION(...)
 #   define SRL_ITER_REPORT_TAG(iter, tag)
@@ -293,7 +296,7 @@ srl_init_iterator(pTHX_ srl_iterator_t *iter, HV *opt)
 void
 srl_shallow_copy_iterator(pTHX_ srl_iterator_t *from, srl_iterator_t *to)
 {
-    srl_iterator_t *iter = from; /* for SRL_ITER_TRACE */
+    SRL_ITER_TRACE_DECL(srl_iterator_t *iter = from;)
     assert(from != NULL);
     assert(to != NULL);
     SRL_ITER_TRACE("from=%p to=%p", from, to);
@@ -455,7 +458,7 @@ srl_iterator_disjoin(pTHX_ srl_iterator_t *iter)
 void
 srl_iterator_step_in(pTHX_ srl_iterator_t *iter, UV n)
 {
-    U8 tag, otag;
+    U8 tag;
     UV offset, length;
     srl_iterator_stack_ptr stack_ptr = iter->stack.ptr;
 
@@ -590,7 +593,6 @@ srl_iterator_wrap_stack(pTHX_ srl_iterator_t *iter, IV expected_depth)
 void
 srl_iterator_step_out(pTHX_ srl_iterator_t *iter, UV n)
 {
-    UV steps;
     IV expected_depth = iter->stack.depth - (IV) n;
     srl_iterator_stack_ptr stack_ptr = iter->stack.ptr;
 

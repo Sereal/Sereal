@@ -61,7 +61,6 @@ SRL_STATIC_INLINE SV *
 srl_tie_new_tied_sv(pTHX_ srl_iterator_t *iter)
 {
     int how;
-    IV depth;
     UV count;
     SV *tie, *result;
     const char* tied_class_name;
@@ -150,13 +149,14 @@ srl_tie_new_tied_sv(pTHX_ srl_iterator_t *iter)
 MODULE = Sereal::Path::Tie   PACKAGE = Sereal::Path::Tie
 PROTOTYPES: DISABLE
 
-SV *
+void
 new(CLASS, src)
     const char *CLASS;
     SV *src
   PREINIT:
     srl_iterator_t *iter;
   PPCODE:
+    PERL_UNUSED_VAR(CLASS); /* the tie class is fixed */
     if (   !sv_isobject(src)
         || !sv_isa(src, "Sereal::Path::Iterator")
         || SvTYPE(SvRV(src)) != SVt_PVMG)
@@ -436,6 +436,7 @@ NEXTKEY(this, last)
     const char *keyname;
     STRLEN keyname_length;
   PPCODE:
+    PERL_UNUSED_VAR(last); /* the position is kept in this */
     if (this->cur_idx < 0 && (he = hv_iternext(this->store)) != NULL) {
         ST(0) = hv_iterkeysv(he);
         XSRETURN(1);
