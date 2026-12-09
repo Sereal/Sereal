@@ -10,6 +10,9 @@ Revision history for Perl extension Sereal-Encoder
 * require a version 7 Decoder.                                 *
 ****************************************************************
 
+Unreleased
+    * Encode blessed objects faster when track_classes is not in use.
+
 7.012
     * Build fixes for NetBSD, Windows and distributions using an installed csnappy
     * Build with the bundled csnappy when the installed one accepts a Snappy

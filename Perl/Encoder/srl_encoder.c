@@ -1842,8 +1842,11 @@ srl_dump_classname(pTHX_ srl_encoder_t *enc, SV *referent, SV *replacement)
 #endif
         }
         /* A repeated aggregate may have had this header written only to be
-         * replaced with REFP when its referent is reached below. */
-        if (!enc->ref_seenhash || !srl_inthash_fetch(enc->ref_seenhash, PTR2UV(referent)))
+         * replaced with REFP when its referent is reached below. The lookup
+         * runs for every object, so skip it when there is nothing to count. */
+        if (expect_false(enc->track_classes)
+                && (!enc->ref_seenhash
+                    || !srl_inthash_fetch(enc->ref_seenhash, PTR2UV(referent))))
             srl_track_class(aTHX_ enc, stash);
         if (is_av_or_hv) {
             return 0;
