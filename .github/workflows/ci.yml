@@ -458,6 +458,14 @@ jobs:
           perl author_tools/test_zstd_build.t
           perl author_tools/test_csnappy.t
           perl author_tools/test_ancillary_trace.t
+      - name: Check generated protocol tables match srl_protocol.h
+        working-directory: Perl
+        run: |
+          # Edit srl_protocol.h, not the generated output, then regenerate.
+          perl shared/author_tools/update_from_header.pl
+          (cd Encoder && perl author_tools/update_encoder_flag_consts.pl)
+          (cd Decoder && perl author_tools/update_decoder_flag_consts.pl)
+          git diff --exit-code
 
   perl-release-checks:
     name: Perl release checks
