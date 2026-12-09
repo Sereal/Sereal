@@ -1,5 +1,6 @@
 {
   "name": "sereal-javascript-build",
+  "version": "7.11.0",
   "private": true,
   "description": "Build tooling for the Sereal JavaScript bundle in build/",
   "license": "MIT",

@@ -1,6 +1,6 @@
 {application, sereal, [
     {description, "Sereal [En|De]coder."},
-    {vsn, git},
+    {vsn, "7.11.0"},
     {registered, []},
     {applications, [kernel, stdlib]}
 ]}.

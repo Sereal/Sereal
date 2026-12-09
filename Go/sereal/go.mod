@@ -1,4 +1,4 @@
-module github.com/Sereal/Sereal/Go/sereal
+module github.com/Sereal/Sereal/Go/sereal/v7
 
 go 1.24
 

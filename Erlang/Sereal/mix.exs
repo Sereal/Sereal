@@ -12,7 +12,7 @@ defmodule Sereal.MixProject do
   def project do
     [
       app: :sereal,
-      version: "0.2.0",
+      version: "7.11.0",
       language: :erlang,
       erlc_paths: ["src", "decoder/src", "encoder/src"],
       erlc_options: [:debug_info],

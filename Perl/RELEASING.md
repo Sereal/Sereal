@@ -126,3 +126,7 @@ language, able to read protocol v7, so every Perl distribution, the ancillary
 ones included, takes version 7.011 and tests against the matching Encoder and
 Decoder. Not every implementation writes v7: Objective-C still writes v2, and
 Merger writes v6.
+
+From 7.011 the other language ports carry the same release number, read as a
+dotted version the way version.pm does: 7.011 is 7.11.0. The Go module path
+ends in /v7, which Go requires before it accepts a v7 tag.

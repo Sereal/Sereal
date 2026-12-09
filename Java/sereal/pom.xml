@@ -3,7 +3,7 @@
     <parent>
         <groupId>com.booking.sereal</groupId>
         <artifactId>parent</artifactId>
-        <version>7.0.0</version>
+        <version>7.11.0</version>
     </parent>
 
     <artifactId>sereal</artifactId>

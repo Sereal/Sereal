@@ -39,7 +39,7 @@ def native_extension():
 
 setup(
     name='sereal',
-    version='7.0.0',
+    version='7.11.0',
     description='Read and write Sereal documents',
     packages=['sereal'],
     ext_modules=[native_extension()],

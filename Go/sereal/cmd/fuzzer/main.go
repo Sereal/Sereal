@@ -4,7 +4,7 @@ import (
 	crand "crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"github.com/Sereal/Sereal/Go/sereal"
+	"github.com/Sereal/Sereal/Go/sereal/v7"
 	mrand "math/rand"
 )
 

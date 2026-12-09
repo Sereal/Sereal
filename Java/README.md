@@ -9,14 +9,14 @@ Release versions
 The Java artifacts share a Maven version in the form `PROTOCOL.RELEASE.DEV`.
 
 - `PROTOCOL` is the highest Sereal wire version the Java codecs can read and write.
-- `RELEASE` starts at `0` for each protocol and increments for each stable Java
-  release in that protocol series.
+- `RELEASE` is the Perl module release it matches, read as a dotted version:
+  Perl `7.011` is Java `7.11.0`.
 - `DEV` is `0` for a stable release and starts at `1` for development builds
   within a release series. Maven snapshots use the `-SNAPSHOT` suffix.
 
-`7.0.0` is the first stable release with v7 support. `7.0.1-SNAPSHOT` is an
-example development build after it, and `7.1.0` is the next stable release
-with the same protocol support. To choose the wire version written by an
+`7.0.0` was the first stable release with v7 support. From `7.11.0` every
+Sereal implementation shares the Perl release number. `7.11.1-SNAPSHOT` is an
+example development build after it. To choose the wire version written by an
 encoder, use `EncoderOptions.protocolVersion(...)`. Fresh encoder options
 default to wire version 4.
 
@@ -27,7 +27,7 @@ identifies that release of the modules. Bug fixes, performance improvements,
 and documentation updates can ship in the same protocol series.
 
 Java `7.0.0` used Perl `Sereal::Encoder` and `Sereal::Decoder`, both at
-`7.009`, as its compatibility baseline.
+`7.009`, as its compatibility baseline. Java `7.11.0` matches `7.011`.
 
 Hack
 ----

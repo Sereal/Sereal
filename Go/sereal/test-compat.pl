@@ -330,7 +330,7 @@ is($skipped, $skip_total, "skipped expected number of tests");
     my $cwd = getcwd();
     $cwd =~ s/sereal$//;
     chop $cwd if $cwd =~ m/\/$/;
-    foreach my $class ("time.Time", "github.com/Sereal/Sereal/Go/sereal.StructWithTime", "_${cwd}/sereal.StructWithTime") {
+    foreach my $class ("time.Time", "github.com/Sereal/Sereal/Go/sereal/v7.StructWithTime", "_${cwd}/sereal.StructWithTime") {
         no strict 'refs';
         *{"${class}::THAW"} = sub { my ( $pkg, $srl, $val ) = @_; bless \$val, $pkg };
         *{"${class}::FREEZE"} = sub { ${$_[0]} };
