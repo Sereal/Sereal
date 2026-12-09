@@ -60,10 +60,12 @@ if ( !defined($native) ) {
 
 # Older Perls may lack pack D and longdblkind on a known x86 ABI. Darwin's
 # archname omits the CPU, so use myuname to recognize that ABI as well.
+# Windows names x86 as MSWin32-x86 or MSWin32-x64; MinGW's long double is
+# x87 there, while MSVC's is an eight-byte double the size check excludes.
 if (
     !defined($native)
     && (
-        $Config{archname} =~ /^(?:amd64|x86_64|i[3-6]86)-/
+        $Config{archname} =~ /^(?:amd64|x86_64|i[3-6]86)-|^MSWin32-x(?:86|64)\b/
         || ( $Config{osname} eq 'darwin'
             && ( $Config{myuname} || '' ) =~ /\b(?:x86_64|i[3-6]86)\b/ ) )
     && ( $Config{longdblsize} == 12 || $Config{longdblsize} == 16 ) )
