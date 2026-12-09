@@ -11,6 +11,13 @@ Revision history for Perl extension Sereal-Encoder
 ****************************************************************
 
 7.011
+    * Replace the chained pointer table with a bundled open-addressed
+      table (srl_inthash.h). Encoding takes 22-24% fewer cycles, blessed
+      objects about 3% fewer, and a reused encoder frees the memory a
+      large document needed after a few smaller ones, instead of keeping
+      it for good.
+    * encode_sereal and other one-shot encodes no longer leak the values
+      returned by FREEZE methods.
     * Skip t/800_threads.t on Debian and Ubuntu builds of perl that
       carry the unbreak-locale-initialization patch. Those perls crash
       at exit once Test::More, threads and Thread::Semaphore are loaded
@@ -20,10 +27,6 @@ Revision history for Perl extension Sereal-Encoder
       end of the enclosing block, so repeated calls in one block reuse the
       encoder instead of each running on a copy. Add an undocumented
       operational_flags accessor for tests. Thanks to James Rouzier.
-    * Fix the pointer table's item count when an entry is deleted. The
-      encoder deletes entries when it skips a value it cannot represent,
-      and the overcount could make its seen-reference tables grow
-      without need.
     * On Windows, lower the default and paranoid recursion limits to
       what the stack left at each call can hold, so a stock perl.exe
       with a 1 MB stack reports the depth error instead of crashing. An

@@ -17,6 +17,12 @@ from the the Encoder and Decoder changelogs:
 ****************************************************************
 
 7.011
+    * Encoder, Decoder: a bundled open-addressed table replaces the
+      chained pointer table, making encoding and decoding faster, and a
+      reused handle gives back the memory of a large document.
+    * Encoder: encode_sereal no longer leaks the values FREEZE returns.
+    * Decoder: accept class names and regexps written with the tracking
+      flag set. Thanks to Steffen Mueller.
     * Encoder, Decoder: the functional interfaces run in their own scope
       and no longer leave the handle marked in use. Thanks to James Rouzier.
     * Decoder: the two checksum ops keep their own names in MSVC Release
