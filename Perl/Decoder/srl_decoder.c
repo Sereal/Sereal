@@ -1723,11 +1723,13 @@ srl_finalize_structure(pTHX_ srl_decoder_t *dec)
                     /* was blessed early, don't rebless */
 #else
                     if (!nobless) {
-                        if (!stash) {
+                        /* Keep the stash in a local, not the slot: releasing
+                         * an object above can run DESTROY, and a Path
+                         * iterator lets that code decode with this decoder,
+                         * which may free or replace the slots. */
+                        if (!stash)
                             stash = SvTYPE(class_entry) == SVt_PVHV
                                 ? (HV *)class_entry : gv_stashsv(class_entry, GV_ADD);
-                            dec->class_slots[i].class_entry = (SV *)stash;
-                        }
                         if ( SRL_DEC_HAVE_OPTION(dec, SRL_F_DECODER_READONLY_FLAGS) && SvREADONLY(SvRV(obj))) {
                             /* the referenced scalar was readonly, temporary
                                set it rw to bless its reference */
