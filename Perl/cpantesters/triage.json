@@ -89,6 +89,19 @@
     "status": "fixed",
     "version": "7.008"
   },
+  "198b7338-6df5-1014-b339-cdfd07c19ce6": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "Decoder/t/938_regr_huge_decompressed_size.t starts its child with list-form system and reads the result from a file instead of a list-form pipe open, which perl on Windows implements only from 5.22.",
+      "Decoder/t/108_declarations.t recognises MSWin32-x86 and MSWin32-x64 as x86, so on MinGW perls without pack D or longdblkind it expects the native 12-byte x87 long double the decoder uses.",
+      "Both tests pass on Linux perls 5.14.4 and 5.44.0; the report shows no other failures."
+    ],
+    "grade": "fail",
+    "reason": "Same two test portability failures as c96e0f54 on another 32-bit Strawberry Perl 5.14.4 run.",
+    "reviewed_on": "2026-12-09",
+    "status": "fixed",
+    "version": "7.011"
+  },
   "368a9a44-ede8-11f1-991a-a1cfa165ee6c": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -444,6 +457,18 @@
     "status": "fixed",
     "version": "7.008"
   },
+  "96697c17-6df4-1014-a4cf-16a4b03d33c9": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "Encoder/Makefile.PL and Decoder/Makefile.PL declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.12.3 on MSWin32-x86-multi-thread."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-09",
+    "status": "external",
+    "version": "7.011"
+  },
   "98eb70a8-eb10-11f1-99ae-e97c4e5e39d6": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -470,6 +495,19 @@
     "status": "fixed",
     "version": "7.008"
   },
+  "a4dbddfa-f3d3-11f1-bccb-cba7b586b5a9": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "The bundled zstd Makefile wrapped its AR assignment in a GNU make ifneq/filter/origin conditional, which NetBSD make rejects as invalid lines.",
+      "shared/zstd/Makefile.PL now assigns AR plainly; the parent Makefile passes AR on the sub-make command line, which overrides it in both GNU and BSD make.",
+      "The bundled zstd library still builds with GNU make on perls 5.14.4 and 5.44.0."
+    ],
+    "grade": "unknown",
+    "reason": "Build failure under NetBSD make: GNU make conditional in the bundled zstd Makefile (Perl 5.24.4).",
+    "reviewed_on": "2026-12-09",
+    "status": "fixed",
+    "version": "7.011"
+  },
   "a885c140-eaba-11f1-a120-cc8515cae509": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -482,6 +520,19 @@
     "reviewed_on": "2026-11-28",
     "status": "fixed",
     "version": "7.008"
+  },
+  "a9b66f8e-f3d3-11f1-bccb-cba7b586b5a9": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "The bundled zstd Makefile wrapped its AR assignment in a GNU make ifneq/filter/origin conditional, which NetBSD make rejects as invalid lines.",
+      "shared/zstd/Makefile.PL now assigns AR plainly; the parent Makefile passes AR on the sub-make command line, which overrides it in both GNU and BSD make.",
+      "The bundled zstd library still builds with GNU make on perls 5.14.4 and 5.44.0."
+    ],
+    "grade": "unknown",
+    "reason": "Build failure under NetBSD make: GNU make conditional in the bundled zstd Makefile (Perl 5.44.0).",
+    "reviewed_on": "2026-12-09",
+    "status": "fixed",
+    "version": "7.011"
   },
   "b212a452-eb1a-11f1-8506-f7b51e696af9": {
     "distribution": "Sereal-Decoder",
@@ -534,6 +585,19 @@
     "reviewed_on": "2026-11-28",
     "status": "fixed",
     "version": "7.008"
+  },
+  "c96e0f54-6df4-1014-8577-35c507c19ce6": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "Decoder/t/938_regr_huge_decompressed_size.t starts its child with list-form system and reads the result from a file instead of a list-form pipe open, which perl on Windows implements only from 5.22.",
+      "Decoder/t/108_declarations.t recognises MSWin32-x86 and MSWin32-x64 as x86, so on MinGW perls without pack D or longdblkind it expects the native 12-byte x87 long double the decoder uses.",
+      "Both tests pass on Linux perls 5.14.4 and 5.44.0; the report shows no other failures."
+    ],
+    "grade": "fail",
+    "reason": "Two tests assumed newer or non-Windows perls: list-form pipe open in t/938 and x86 detection by archname in t/108 (32-bit Strawberry Perl 5.14.4).",
+    "reviewed_on": "2026-12-09",
+    "status": "fixed",
+    "version": "7.011"
   },
   "c99964aa-eb13-11f1-9b8d-8ff66d8775ea": {
     "distribution": "Sereal-Decoder",
