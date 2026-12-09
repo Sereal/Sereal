@@ -329,11 +329,13 @@ sub update_table {
         ) );
 }
 
-my $git_dir = `git rev-parse --git-dir`
-    or die;    # we will get a message from rev-parse iirc
-chomp($git_dir);
-chdir "$git_dir/.."
-    or die "Failed to chdir to root of repo '$git_dir/..': $!";
+# --show-toplevel also works in a linked worktree, where the git dir is
+# not inside the checkout.
+my $top = `git rev-parse --show-toplevel`
+    or die;    # rev-parse reports its own error
+chomp($top);
+chdir $top
+    or die "Failed to chdir to root of repo '$top': $!";
 read_protocol();
 update_constants();
 update_srl_taginfo_h();
