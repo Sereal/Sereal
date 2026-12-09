@@ -6,10 +6,10 @@ use Carp qw/croak/;
 use XSLoader;
 use Sereal::Path::Iterator;
 
-our $VERSION = '7.012';
-our $XS_VERSION = $VERSION; $VERSION= eval $VERSION;
+our $VERSION    = '7.012';
+our $XS_VERSION = $VERSION; $VERSION = eval $VERSION;
 
-XSLoader::load(__PACKAGE__, $XS_VERSION);
+XSLoader::load( __PACKAGE__, $XS_VERSION );
 
 # The magic owners hold C iterators belonging to the creating interpreter.
 sub Sereal::Path::Tie::Array::CLONE_SKIP  { 1 }

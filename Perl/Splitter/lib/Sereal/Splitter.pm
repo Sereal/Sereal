@@ -140,8 +140,8 @@ use strict;
 use warnings;
 use Carp;
 
-our $VERSION     = '7.012';
-our $XS_VERSION  = $VERSION; $VERSION = eval $VERSION;
+our $VERSION    = '7.012';
+our $XS_VERSION = $VERSION; $VERSION = eval $VERSION;
 
 use constant SRL_UNCOMPRESSED => 0;
 use constant SRL_SNAPPY       => 1;
@@ -150,13 +150,13 @@ use constant SRL_ZSTD         => 3;
 
 use Exporter 'import';
 our @EXPORT_OK = qw(
-  SRL_UNCOMPRESSED
-  SRL_SNAPPY
-  SRL_ZLIB
-  SRL_ZSTD
-  create_header_data_template
+    SRL_UNCOMPRESSED
+    SRL_SNAPPY
+    SRL_ZLIB
+    SRL_ZSTD
+    create_header_data_template
 );
-our %EXPORT_TAGS = (all => \@EXPORT_OK);
+our %EXPORT_TAGS = ( all => \@EXPORT_OK );
 
 =head1 EXPORTED FUNCTIONS
 
@@ -183,26 +183,27 @@ This function loads C<Sereal::Encoder> if it's not already loaded.
 sub create_header_data_template {
     require Sereal::Encoder;
     require Sereal::Encoder::Constants;
-    my ($struct, $protocol_version) = @_;
-    my $blob = Sereal::Encoder::encode_sereal_with_header_data(1, $struct,
-        defined $protocol_version ? { protocol_version => $protocol_version } : ());
+    my ( $struct, $protocol_version ) = @_;
+    my $blob = Sereal::Encoder::encode_sereal_with_header_data(
+        1, $struct,
+        defined $protocol_version ? { protocol_version => $protocol_version } : () );
 
     # Extract the length-prefixed header suffix. The Encoder can append a
     # checksum envelope before the dummy body when a default key is set.
     my $start = Sereal::Encoder::Constants::SRL_MAGIC_STRLEN() + 1;
-    my $pos = $start;
-    my ($length, $shift) = (0, 0);
+    my $pos   = $start;
+    my ( $length, $shift ) = ( 0, 0 );
     while (1) {
-        my $byte = ord substr($blob, $pos++, 1);
-        $length |= ($byte & 127) << $shift;
+        my $byte = ord substr( $blob, $pos++, 1 );
+        $length |= ( $byte & 127 ) << $shift;
         last unless $byte & 128;
         $shift += 7;
     }
-    return substr($blob, $start, $pos - $start + $length);
+    return substr( $blob, $start, $pos - $start + $length );
 }
 
 sub new {
-    my ($class, $args) = @_;
+    my ( $class, $args ) = @_;
     $class->new_xs($args);
 }
 
@@ -210,6 +211,6 @@ sub CLONE_SKIP { 1 }
 
 use XSLoader;
 
-XSLoader::load(__PACKAGE__, $XS_VERSION);
+XSLoader::load( __PACKAGE__, $XS_VERSION );
 
 1;

@@ -2,13 +2,13 @@ package Sereal::Merger::Constants;
 use strict;
 use warnings;
 require Exporter;
-our @ISA= qw(Exporter);
+our @ISA = qw(Exporter);
 
-our $VERSION= '7.012'; # Don't forget to update the TestCompat set for testing against installed encoders!
+our $VERSION = '7.012'; # Don't forget to update the TestCompat set for testing against installed encoders!
 
 our ( @EXPORT_OK, %DEFINE, %TAG_INFO_HASH, @TAG_INFO_ARRAY );
 
-our %EXPORT_TAGS= ( all => \@EXPORT_OK );
+our %EXPORT_TAGS = ( all => \@EXPORT_OK );
 
 # start autoupdated section - do not modify directly
 

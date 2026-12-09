@@ -8,20 +8,20 @@ use Data::Dumper;
 use Test::More;
 
 my $arrayref = [ 'foo', 'bar', 'barbar' ];
-my $sp = Sereal::Path->new(encode_sereal($arrayref));
+my $sp       = Sereal::Path->new( encode_sereal($arrayref) );
 
-my $expected = [ 'foo' ];
-foreach my $q ('$[0]', '$.0') {
+my $expected = ['foo'];
+foreach my $q ( '$[0]', '$.0' ) {
     my $got = [ $sp->values($q) ];
-    is_deeply($got, $expected, " query $q")
-        or diag("got:\n" . Dumper($got) . "expected:\n" . Dumper($expected));
+    is_deeply( $got, $expected, " query $q" )
+        or diag( "got:\n" . Dumper($got) . "expected:\n" . Dumper($expected) );
 }
 
 $expected = [ 'foo', 'bar', 'barbar' ];
-foreach my $q ('$[*]', '$.*') {
+foreach my $q ( '$[*]', '$.*' ) {
     my $got = [ $sp->values($q) ];
-    is_deeply($got, $expected, " query $q")
-        or diag("got:\n" . Dumper($got) . "expected:\n" . Dumper($expected));
+    is_deeply( $got, $expected, " query $q" )
+        or diag( "got:\n" . Dumper($got) . "expected:\n" . Dumper($expected) );
 }
 
 done_testing();

@@ -13,15 +13,18 @@ use Sereal::Path::Tie;
 # Fixed packets include bare REGEXP values, unlike ordinary qr// references.
 # COPY can reuse a pattern string. ALIAS can expose a bare regexp referent.
 my @cases = (
-    [ 'v3 regression',        '3df3726c030042316361626361692831636162636169', sub { $_[0][0] } ],
-    [ 'v6 regression',        '3df3726c060042316361626361692831636162636169', sub { $_[0][0] } ],
-    [ 'array',                '3df3726c06004131636162636169',                 sub { $_[0][0] } ],
-    [ 'hash',                 '3df3726c060051616b31636162636169',             sub { $_[0]{k} } ],
-    [ 'nested array',         '3df3726c0600414131636162636169',               sub { $_[0][0][0] } ],
-    [ 'reference to array',   '3df3726c0600284131636162636169',         sub { ${ $_[0] }->[0] } ],
-    [ 'COPY pattern',         '3df3726c06004263616263312f026169',           sub { $_[0][1] } ],
-    [ 'ALIAS referent',       '3df3726c06004228b16361626361692e03',     sub { $_[0][1] } ],
-    [ 'ALIAS to regexp with COPY pattern', '3df3726c0600436361626328b12f0261692e07', sub { $_[0][2] } ],
+    [ 'v3 regression',      '3df3726c030042316361626361692831636162636169', sub { $_[0][0] } ],
+    [ 'v6 regression',      '3df3726c060042316361626361692831636162636169', sub { $_[0][0] } ],
+    [ 'array',              '3df3726c06004131636162636169',                 sub { $_[0][0] } ],
+    [ 'hash',               '3df3726c060051616b31636162636169',             sub { $_[0]{k} } ],
+    [ 'nested array',       '3df3726c0600414131636162636169',               sub { $_[0][0][0] } ],
+    [ 'reference to array', '3df3726c0600284131636162636169',     sub { ${ $_[0] }->[0] } ],
+    [ 'COPY pattern',       '3df3726c06004263616263312f026169',   sub { $_[0][1] } ],
+    [ 'ALIAS referent',     '3df3726c06004228b16361626361692e03', sub { $_[0][1] } ],
+    [
+        'ALIAS to regexp with COPY pattern', '3df3726c0600436361626328b12f0261692e07',
+        sub { $_[0][2] }
+    ],
 );
 
 for my $case (@cases) {

@@ -6,12 +6,12 @@ use Carp qw/croak/;
 use XSLoader;
 
 our $VERSION    = '7.012';
-our $XS_VERSION = $VERSION; $VERSION= eval $VERSION;
+our $XS_VERSION = $VERSION; $VERSION = eval $VERSION;
 
 # not for public consumption, just for testing.
-(my $num_version = $VERSION) =~ s/_//;
-my $TestCompat = [ map sprintf("%.2f", $_/100), reverse( 300 .. int($num_version * 100) ) ]; # compat with 3.00 to ...
-sub _test_compat {return(@$TestCompat, $VERSION)}
+( my $num_version = $VERSION ) =~ s/_//;
+my $TestCompat = [ map sprintf( "%.2f", $_ / 100 ), reverse( 300 .. int( $num_version * 100 ) ) ]; # compat with 3.00 to ...
+sub _test_compat { return ( @$TestCompat, $VERSION ) }
 
 # Make sure these constants in sync with C code.
 use constant SRL_TOP_LEVEL_SCALAR => 0;
@@ -34,13 +34,14 @@ our @EXPORT_OK = qw(
     SRL_ZSTD
 );
 
-our %EXPORT_TAGS = (all => \@EXPORT_OK);
+our %EXPORT_TAGS = ( all => \@EXPORT_OK );
+
 # export by default if run from command line
-our @EXPORT = ((caller())[1] eq '-e' ? @EXPORT_OK : ());
+our @EXPORT = ( ( caller() )[1] eq '-e' ? @EXPORT_OK : () );
 
-sub CLONE_SKIP {1}
+sub CLONE_SKIP { 1 }
 
-XSLoader::load(__PACKAGE__, $XS_VERSION);
+XSLoader::load( __PACKAGE__, $XS_VERSION );
 
 1;
 

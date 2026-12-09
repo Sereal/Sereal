@@ -6,41 +6,43 @@ use Carp qw/croak/;
 use XSLoader;
 use Sereal::Path::Iterator;
 
-our $VERSION = '7.012';
-our $XS_VERSION = $VERSION; $VERSION= eval $VERSION;
+our $VERSION    = '7.012';
+our $XS_VERSION = $VERSION; $VERSION = eval $VERSION;
 
-XSLoader::load(__PACKAGE__, $XS_VERSION);
+XSLoader::load( __PACKAGE__, $XS_VERSION );
 
 sub CLONE_SKIP { 1 }
 
 sub _normalize {
-    my ($self, $x) = @_;
+    my ( $self, $x ) = @_;
+
     #$x =~ s/[\['](\??\(.*?\))[\]']/_callback_01($self,$1)/eg;
     $x =~ s/'?\.'?|\['?/;/g;
     $x =~ s/;;;|;;/;..;/g;
     $x =~ s/;\$|'?\]|'$//g;
+
     #$x =~ s/#([0-9]+)/_callback_02($self,$1)/eg;
     #$self->{'result'} = [];   # result array was temporarily used as a buffer
     return $x;
 }
 
 sub traverse {
-    my ($self, $query) = @_;
+    my ( $self, $query ) = @_;
     my $norm = $self->_normalize($query);
     $norm =~ s/^\$(?:;|\z)//;
-    my @expr = split(/;/, $norm);
-    $self->_traverse(\@expr, '$');
+    my @expr = split( /;/, $norm );
+    $self->_traverse( \@expr, '$' );
     return $self->results;
 }
 
 sub value {
-    my ($self, $query) = @_;
+    my ( $self, $query ) = @_;
     my $values = $self->traverse($query);
     return $values->[0];
 }
 
 sub values {
-    my ($self, $query) = @_;
+    my ( $self, $query ) = @_;
     my $values = $self->traverse($query);
     return wantarray ? @$values : scalar @$values;
 }

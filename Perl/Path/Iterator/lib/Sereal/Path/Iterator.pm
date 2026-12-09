@@ -5,19 +5,19 @@ use warnings;
 use Carp qw/croak/;
 use XSLoader;
 
-our $VERSION = '7.012';
-our $XS_VERSION = $VERSION; $VERSION= eval $VERSION;
+our $VERSION    = '7.012';
+our $XS_VERSION = $VERSION; $VERSION = eval $VERSION;
 
 # TODO autogenerate constants from srl_iterator.h
 use constant {
-    SRL_INFO_ROOT    => (1  << 8),
-    SRL_INFO_REF     => (2  << 8),
-    SRL_INFO_HASH    => (4  << 8),
-    SRL_INFO_ARRAY   => (8  << 8),
-    SRL_INFO_REGEXP  => (16 << 8),
-    SRL_INFO_SCALAR  => (32 << 8),
-    SRL_INFO_BLESSED => (1  << 16),
-    SRL_INFO_REF_TO  => (2  << 16),
+    SRL_INFO_ROOT    => ( 1 << 8 ),
+    SRL_INFO_REF     => ( 2 << 8 ),
+    SRL_INFO_HASH    => ( 4 << 8 ),
+    SRL_INFO_ARRAY   => ( 8 << 8 ),
+    SRL_INFO_REGEXP  => ( 16 << 8 ),
+    SRL_INFO_SCALAR  => ( 32 << 8 ),
+    SRL_INFO_BLESSED => ( 1 << 16 ),
+    SRL_INFO_REF_TO  => ( 2 << 16 ),
 };
 
 use Exporter 'import';
@@ -32,11 +32,11 @@ our @EXPORT = qw(
     SRL_INFO_REF_TO
 );
 
-our %EXPORT_TAGS = (all => \@EXPORT);
+our %EXPORT_TAGS = ( all => \@EXPORT );
 
-sub CLONE_SKIP {1}
+sub CLONE_SKIP { 1 }
 
-XSLoader::load(__PACKAGE__, $XS_VERSION);
+XSLoader::load( __PACKAGE__, $XS_VERSION );
 
 1;
 
