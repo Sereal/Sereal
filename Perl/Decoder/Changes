@@ -16,6 +16,8 @@ Unreleased
       do. Thanks to Paul Howarth for the report (GH #364).
     * Build without compiler warnings under -Wall, as distribution builds
       such as Fedora's use.
+    * Tests report a missing or older Sereal::Encoder with note instead of
+      diag, so a Decoder test run without one stays quiet.
 
 7.011
     * Replace the chained pointer table with a bundled open-addressed
