@@ -21,8 +21,8 @@ from the the Encoder and Decoder changelogs:
       chained pointer table, making encoding and decoding faster, and a
       reused handle gives back the memory of a large document.
     * Encoder: encode_sereal no longer leaks the values FREEZE returns.
-    * Decoder: accept class names and regexp modifiers written with the
-      tracking flag set. Thanks to Steffen Mueller.
+    * Decoder: accept class names written as BINARY, STR_UTF8 or COPY with
+      the tracking flag set. Thanks to Steffen Mueller.
     * Encoder, Decoder: the functional interfaces run in their own scope
       and no longer leave the handle marked in use. Thanks to James Rouzier.
     * Decoder: the two checksum ops keep their own names in MSVC Release
