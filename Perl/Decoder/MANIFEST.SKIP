@@ -56,3 +56,4 @@ callgrind\.out\..*$
 \.gdb_history
 
 qsort\.h
+ptable\.h

@@ -37,7 +37,7 @@ typedef struct {
     } val;
 } HE_SV;
 
-typedef struct PTABLE * ptable_ptr;
+typedef struct srl_inthash * ptable_ptr;
 struct srl_encoder_frame;
 typedef struct {
     srl_buffer_t buf;
@@ -65,8 +65,6 @@ typedef struct {
     size_t sort_buf_cap;      /* allocated HE_SV slots in sort_buf */
     size_t sort_buf_used;     /* active HE_SV slots across live recursion frames */
     ptable_ptr callback_seen;
-    struct PTABLE_entry *callback_spare; /* reusable callback_seen entries */
-    UV callback_spare_count;
     U8 encoding_header;
     SV *root_src, *header_src; /* borrowed until the first callback */
     AV *callback_keepalive;   /* values borrowed across actual Perl callbacks */

@@ -6,7 +6,7 @@
 #include "assert.h"
 #include "srl_reader_types.h"
 
-typedef struct PTABLE * ptable_ptr;
+typedef struct srl_inthash * ptable_ptr;
 typedef struct srl_decoder srl_decoder_t;
 
 #ifdef FOLLOW_REFERENCES_IF_NOT_STASHED
