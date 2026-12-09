@@ -853,7 +853,9 @@ sub perl_lib_args {
 
 sub have_encoder_and_decoder {
     my $ret = check_for_dependency_issues(@_);
-    diag $ret if $ret;
+    # A missing or older Encoder is a normal install, not a problem: record
+    # the reason with the TAP output instead of printing it to the terminal.
+    note $ret if $ret;
     return !$ret;
 }
 
