@@ -31,6 +31,9 @@ sub run_regeneration {
         'Decoder',
         'Encoder',
         'Sereal',
+        'Path',
+        'Merger',
+        'Splitter',
         'shared',
         'cpantesters',
         'author_tools',
@@ -90,6 +93,8 @@ like(
 );
 like( $actions, qr/^tidy cpantesters\/fixture\.t$/m,  'include the report collector' );
 like( $actions, qr/^tidy author_tools\/fixture\.t$/m, 'include maintainer tools' );
+like( $actions, qr/^tidy $_\/fixture\.t$/m,           "include the $_ distribution" )
+    for qw(Path Merger Splitter);
 is(
     scalar( () = $actions =~ /^git clean -dfx$/mg ), 2,
     'successful run completes both cleanup steps'
