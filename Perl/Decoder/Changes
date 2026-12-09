@@ -18,6 +18,10 @@ Unreleased
       such as Fedora's use.
     * Tests report a missing or older Sereal::Encoder with note instead of
       diag, so a Decoder test run without one stays quiet.
+    * Build again with BSD make, such as NetBSD's: the bundled zstd Makefile
+      no longer uses GNU make conditionals.
+    * Fix t/108_declarations.t and t/938_regr_huge_decompressed_size.t on
+      32-bit Windows perls before 5.22.
 
 7.011
     * Replace the chained pointer table with a bundled open-addressed

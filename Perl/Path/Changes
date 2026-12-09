@@ -3,6 +3,8 @@ Revision history for Perl extension Sereal-Path
 Unreleased
   * build with the bundled csnappy when the installed one mishandles
     truncated input (GH #364), and without compiler warnings under -Wall
+  * build again with BSD make: the bundled zstd Makefile no longer uses GNU
+    make conditionals
 
 7.011
   * build without a format warning on 32-bit perls

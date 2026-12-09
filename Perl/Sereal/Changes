@@ -20,6 +20,8 @@ Unreleased
     * Encoder, Decoder: build with the bundled csnappy when the installed one
       mishandles truncated input. Thanks to Paul Howarth (GH #364).
     * Encoder, Decoder, Path: build without compiler warnings under -Wall.
+    * Encoder, Decoder: build again with BSD make, and pass the tests on
+      32-bit Windows perls before 5.22.
 
 7.011
     * Encoder, Decoder: a bundled open-addressed table replaces the

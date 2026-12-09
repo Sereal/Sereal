@@ -124,9 +124,9 @@ CPPFLAGS+= -I. -I./common -DXXH_NAMESPACE=ZSTD_
 CFLAGS  ?= -O3
 CFLAGS  += } . $zstd_cflags . q{
 CFLAGS  += $(MOREFLAGS)
-ifneq ($(filter default undefined,$(origin AR)),)
+# A plain assignment: BSD make cannot parse GNU conditionals. The parent
+# passes AR on the command line, which overrides this in both makes.
 AR       = } . $ar . q{
-endif
 ARFLAGS  = rcs
 RM       = } . $rm . q{
 
