@@ -74,22 +74,26 @@ When working only in one distribution, targeted `perl Makefile.PL && make test` 
 
 ## Release policy
 
-- `Sereal`, `Sereal::Encoder`, and `Sereal::Decoder` should always be released together.
+- All six Perl distributions release together, at the same version and from
+  the same commit: `Sereal`, `Sereal::Encoder` and `Sereal::Decoder`, which
+  lead, and `Sereal::Path`, `Sereal::Merger` and `Sereal::Splitter`, which
+  follow whether or not they changed.
 - Every release should update:
   - `Encoder/Changes`
   - `Decoder/Changes`
   - `Sereal/Changes`
+  - `Path/Changes`, `Merger/Changes` and `Splitter/Changes`
 - Version bumps are normally done with `fixver.pl`, then changelog entries are updated, then the emitted shell commands are used to test, commit, tag, push, and upload.
 - `fixver.pl` also shows the canonical release commit message and tag format.
 
 Current release flow:
 
 1. Run `perl fixver.pl VERSION REASON`
-2. Update all three `Changes` files
+2. Update all six `Changes` files
 3. Run the emitted CPAN Testers review, then `./clean_regen_and_tidy`
    before every release, including developer releases
 4. Review the regenerated and formatted changes, then run the emitted
-   `./clean_make_all` and compatibility matrix
+   `./clean_make_all`, ancillary check and compatibility matrix
 5. Use the emitted commit, push, exact-commit CI check, tag, and upload commands
 
 Release commit format is strict:
@@ -102,6 +106,8 @@ Tag format is also strict:
 - `Sereal-Decoder-<version>`
 - `Sereal-Encoder-<version>`
 - `Sereal-<version>`
+- `Sereal-Path-<version>`, `Sereal-Merger-<version>` and
+  `Sereal-Splitter-<version>`
 
 ## Dev releases vs production releases
 
@@ -223,6 +229,6 @@ Then make sure the patch matches the policy:
 
 - tests added or updated where behavior changed
 - docs updated where user-visible behavior changed
-- all three `Changes` files updated for releases
+- all six `Changes` files updated for releases
 - dev release used for significant build-system risk
 - commit message follows local conventions

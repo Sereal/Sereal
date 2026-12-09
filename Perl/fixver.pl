@@ -10,12 +10,27 @@ my @files = qw(
     Encoder/Makefile.PL
     Sereal/lib/Sereal.pm
     Sereal/Makefile.PL
+    Path/lib/Sereal/Path.pm
+    Path/lib/Sereal/Path/Constants.pm
+    Path/Iterator/lib/Sereal/Path/Iterator.pm
+    Path/Tie/lib/Sereal/Path/Tie.pm
+    Merger/lib/Sereal/Merger.pm
+    Merger/lib/Sereal/Merger/Constants.pm
+    Splitter/lib/Sereal/Splitter.pm
+    Splitter/lib/Sereal/Splitter/Constants.pm
 );
 
-my @changes_files = qw(
-    Decoder/Changes
-    Encoder/Changes
-    Sereal/Changes
+# The ancillary distributions release with the core at the same version
+# and test against the matching Encoder and Decoder.
+my @ancillaries         = qw(Path Merger Splitter);
+my @test_requires_files = map { "$_/Makefile.PL" } @ancillaries;
+
+my @changes_files = ( qw(
+        Decoder/Changes
+        Encoder/Changes
+        Sereal/Changes
+    ),
+    map { "$_/Changes" } @ancillaries
 );
 
 my $to = shift @ARGV;
@@ -106,16 +121,39 @@ foreach my $file (@files) {
     }
 }
 
+foreach my $file (@test_requires_files) {
+    open my $in, "<", $file
+        or die "Failed to open for read '$file': $!";
+    local $/;
+    my $text = <$in>;
+    close $in;
+    my $count = $text =~ s/('Sereal::(?:En|De)coder'\s*=>\s*)'[^']+'/$1'$to'/g;
+    die "No Encoder and Decoder prerequisites in '$file'\n" unless $count == 2;
+    open my $out, ">", $file
+        or die "Failed to open for write '$file': $!";
+    print $out $text;
+    close $out;
+}
+
 my $subject             = shell_quote("Release v$to - $reason");
 my $decoder_tag_message = shell_quote("Release Sereal::Decoder version $to ($reason)");
 my $encoder_tag_message = shell_quote("Release Sereal::Encoder version $to ($reason)");
 my $wrapper_tag_message = shell_quote("Release Sereal version $to ($reason)");
+my $ancillary_tags      = join "",
+    map {
+    sprintf "git tag Sereal-%s-%s -m%s &&\n", $_, $to,
+        shell_quote("Release Sereal::$_ version $to ($reason)")
+    } @ancillaries;
+my $ancillary_tarballs = join " ", map { "$_/Sereal-$_-$to.tar.gz" } @ancillaries;
 
+# test_ancillary.pl builds the ancillaries against the core blibs that
+# clean_make_all leaves behind, so it must run after it.
 print <<"EOF_TEXT";
 
 perl cpantesters/fetch-reports.pl --version $previous_argument --check &&
 ./clean_regen_and_tidy &&
 ./clean_make_all &&
+perl author_tools/test_ancillary.pl --jobs 8 --report "\${TMPDIR:-/tmp}/ancillary-corpus-$to.json" &&
 perl author_tools/encoder_compat_matrix.pl &&
 git-compose-commit --subject $subject -a &&
 git push &&
@@ -123,7 +161,7 @@ perl author_tools/check_release_ci.pl &&
 git tag Sereal-Decoder-$to -m$decoder_tag_message &&
 git tag Sereal-Encoder-$to -m$encoder_tag_message &&
 git tag Sereal-$to -m$wrapper_tag_message &&
-git push --tags &&
-cpan-upload-http -verbose Encoder/Sereal-Encoder-$to.tar.gz Decoder/Sereal-Decoder-$to.tar.gz Sereal/Sereal-$to.tar.gz
+${ancillary_tags}git push --tags &&
+cpan-upload-http -verbose Encoder/Sereal-Encoder-$to.tar.gz Decoder/Sereal-Decoder-$to.tar.gz Sereal/Sereal-$to.tar.gz $ancillary_tarballs
 
 EOF_TEXT

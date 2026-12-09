@@ -55,7 +55,7 @@ every push and pull request.
 
 ## Prepare and publish
 
-Run `perl fixver.pl VERSION REASON`, review all three changelogs, and inspect
+Run `perl fixver.pl VERSION REASON`, review all six changelogs, and inspect
 the command chain it prints. It captures the preceding stable changelog
 version explicitly, including when preparing a developer release.
 
@@ -113,19 +113,18 @@ Finally, the helper runs the differential core, historical and bulk corpus
 checks. Review the report's failures and reference-Decoder rejections; see
 [`author_tools/README.ancillary.md`](author_tools/README.ancillary.md).
 
-The ancillary versions are independent of the core release version. Review
-their own changelogs and CPAN permissions before publishing. Select an unused
-developer version for each distribution and update its version fields and
-changelog before packaging. Keep the nested Path, Iterator and Tie module
-versions consistent. For the current build and packaging changes, publish
-developer releases first and review
-CPAN Testers results before stable releases.
+Path, Merger and Splitter release with the core, at the same version and from
+the same commit. Encoder, Decoder and Sereal lead: their changes decide when a
+release happens, and the ancillaries ship alongside them whether or not they
+changed. `fixver.pl` sets the ancillary versions, the Encoder and Decoder
+versions their tests require, and their changelog entries, and the chain it
+prints runs `test_ancillary.pl` after the core build, then tags and uploads all
+six distributions. Keep the nested Path, Iterator and Tie module versions
+consistent.
 
-Release 7.011 is an exception. It makes every Sereal implementation, in every
-language, able to read protocol v7, so every Perl distribution, the ancillary
-ones included, takes version 7.011 and tests against the matching Encoder and
-Decoder. Not every implementation writes v7: Objective-C still writes v2, and
-Merger writes v6.
+Release 7.011 was the first to share the version. It made every Sereal
+implementation, in every language, able to read protocol v7. Not every
+implementation writes v7: Objective-C still writes v2, and Merger writes v6.
 
 From 7.011 the other language ports carry the same release number, read as a
 dotted version the way version.pm does: 7.011 is 7.11.0. The Go module path
