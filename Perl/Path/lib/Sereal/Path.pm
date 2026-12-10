@@ -6,7 +6,7 @@ use Carp qw/croak/;
 use XSLoader;
 use Sereal::Path::Iterator;
 
-our $VERSION    = '7.012';
+our $VERSION    = '7.013';
 our $XS_VERSION = $VERSION; $VERSION = eval $VERSION;
 
 XSLoader::load( __PACKAGE__, $XS_VERSION );

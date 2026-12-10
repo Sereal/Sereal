@@ -5,7 +5,7 @@ use warnings;
 use Carp qw/croak/;
 use XSLoader;
 
-our $VERSION    = '7.012';
+our $VERSION    = '7.013';
 our $XS_VERSION = $VERSION; $VERSION = eval $VERSION;
 
 # not for public consumption, just for testing.

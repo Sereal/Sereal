@@ -57,8 +57,8 @@ inc::Sereal::BuildTools::WriteMakefile(
         'Test::More'       => 0.98,
         'Test::LongString' => 0,
         'Data::Dumper'     => 0,
-        'Sereal::Encoder'  => '7.012',
-        'Sereal::Decoder'  => '7.012',
+        'Sereal::Encoder'  => '7.013',
+        'Sereal::Decoder'  => '7.013',
     },
     BUILD_REQUIRES => {
         'File::Find'        => 0,
@@ -76,9 +76,9 @@ inc::Sereal::BuildTools::WriteMakefile(
     LICENSE       => 'perl',
     ABSTRACT_FROM => 'lib/Sereal/Splitter.pm',
     AUTHOR        => 'Damien Krotkine',
-    LIBS          => [$libs],                             # e.g., '-lm'
+    LIBS          => [$libs],                    # e.g., '-lm'
     DEFINE        => $defines,
-    INC           => '-I.',                               # e.g., '-I. -I/usr/include/other'
+    INC           => '-I.',                      # e.g., '-I. -I/usr/include/other'
     OPTIMIZE      => $optimize,
     OBJECT        => $objects,
     DIR           => $subdirs,

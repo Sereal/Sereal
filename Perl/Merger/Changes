@@ -1,5 +1,9 @@
 Revision history for Perl extension Sereal-Merger
 
+7.013
+  * Update bundled csnappy and speed up encoding blessed objects
+  * point contact details and repository metadata at GitHub
+
 7.012
   * Build fixes for NetBSD, Windows and distributions using an installed csnappy
   * build with the bundled csnappy when the installed one mishandles
