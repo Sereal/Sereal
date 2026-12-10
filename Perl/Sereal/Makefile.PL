@@ -32,7 +32,7 @@ WriteMakefile1(
     META_MERGE       => {
         resources => {
             repository => {
-                url => 'git://github.com/Sereal/Sereal.git',
+                url => 'https://github.com/Sereal/Sereal.git',
             },
             bugtracker => {
                 web => 'https://github.com/Sereal/Sereal/issues',
@@ -56,7 +56,7 @@ WriteMakefile1(
     },                                  # e.g., Module::Name => 1.1
     LICENSE       => 'perl',
     ABSTRACT_FROM => 'lib/Sereal.pm',
-    AUTHOR        => 'Steffen Mueller <cpan@steffen-mueller.net>, Yves Orton <yves@cpan.org>',
+    AUTHOR        => 'Steffen Mueller <cpan@steffen-mueller.net>, Yves Orton',
     test          => {
         TESTS => "t/*.t t/*/*/*.t",
     },

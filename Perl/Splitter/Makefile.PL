@@ -45,7 +45,7 @@ inc::Sereal::BuildTools::WriteMakefile(
     META_MERGE       => {
         resources => {
             repository => {
-                url => 'git://github.com/Sereal/Sereal.git',
+                url => 'https://github.com/Sereal/Sereal.git',
             },
             bugtracker => {
                 web => 'https://github.com/Sereal/Sereal/issues',
@@ -75,7 +75,7 @@ inc::Sereal::BuildTools::WriteMakefile(
     },                                           # e.g., Module::Name => 1.1
     LICENSE       => 'perl',
     ABSTRACT_FROM => 'lib/Sereal/Splitter.pm',
-    AUTHOR        => 'Damien Krotkine <dams@cpan.org>',
+    AUTHOR        => 'Damien Krotkine',
     LIBS          => [$libs],                             # e.g., '-lm'
     DEFINE        => $defines,
     INC           => '-I.',                               # e.g., '-I. -I/usr/include/other'

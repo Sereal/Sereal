@@ -172,16 +172,11 @@ results that do not depend on the order of operations.
 
 =head1 BUGS, CONTACT AND SUPPORT
 
-For reporting bugs, please use the github bug tracker at
-L<http://github.com/Sereal/Sereal/issues>.
+Please report bugs and ask questions on GitHub, at
+L<https://github.com/Sereal/Sereal/issues>.
 
-For support and discussion of Sereal, there are two Google Groups:
-
-Announcements around Sereal (extremely low volume):
-L<https://groups.google.com/forum/?fromgroups#!forum/sereal-announce>
-
-Sereal development list:
-L<https://groups.google.com/forum/?fromgroups#!forum/sereal-dev>
+Please report security problems privately, at
+L<https://github.com/Sereal/Sereal/security/advisories/new>.
 
 =head1 AUTHORS AND CONTRIBUTORS
 
@@ -193,11 +188,11 @@ Steffen Mueller E<lt>cpan@steffen-mueller.netE<gt>
 
 Rafaël Garcia-Suarez
 
-Ævar Arnfjörð Bjarmason E<lt>avar@cpan.orgE<gt>
+Ævar Arnfjörð Bjarmason
 
 Tim Bunce
 
-Daniel Dragan E<lt>bulkdd@cpan.orgE<gt> (Windows support and bugfixes)
+Daniel Dragan (Windows support and bugfixes)
 
 Zefram
 
