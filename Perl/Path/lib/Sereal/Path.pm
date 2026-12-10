@@ -163,6 +163,14 @@ This module was originally developed for Booking.com.  With approval from
 Booking.com, this module was generalized and published on CPAN, for which the
 authors would like to express their gratitude.
 
+=head1 BUGS, CONTACT AND SUPPORT
+
+Please report bugs and ask questions on GitHub, at
+L<https://github.com/Sereal/Sereal/issues>.
+
+Please report security problems privately, at
+L<https://github.com/Sereal/Sereal/security/advisories/new>.
+
 =head1 AUTHOR
 
 Ivan Kruglov <ivan.kruglov@yahoo.com>

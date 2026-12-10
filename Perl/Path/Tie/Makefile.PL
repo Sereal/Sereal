@@ -54,7 +54,7 @@ inc::Sereal::BuildTools::WriteMakefile(
     META_MERGE       => {
         resources => {
             repository => {
-                url => 'git://github.com/Sereal/Sereal.git',
+                url => 'https://github.com/Sereal/Sereal.git',
             },
             bugtracker => {
                 web => 'https://github.com/Sereal/Sereal/issues',

@@ -178,6 +178,14 @@ between protocols.
 
 This function loads C<Sereal::Encoder> if it's not already loaded.
 
+=head1 BUGS, CONTACT AND SUPPORT
+
+Please report bugs and ask questions on GitHub, at
+L<https://github.com/Sereal/Sereal/issues>.
+
+Please report security problems privately, at
+L<https://github.com/Sereal/Sereal/security/advisories/new>.
+
 =cut
 
 sub create_header_data_template {
