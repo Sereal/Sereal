@@ -140,7 +140,7 @@ use strict;
 use warnings;
 use Carp;
 
-our $VERSION    = '7.012';
+our $VERSION    = '7.013';
 our $XS_VERSION = $VERSION; $VERSION = eval $VERSION;
 
 use constant SRL_UNCOMPRESSED => 0;
