@@ -24,8 +24,18 @@ extern "C" {
 #endif
 
 /*
+ * The most bytes csnappy_compress() can take in one call. Any more, and
+ * csnappy_max_compressed_length() would not fit in 32 bits.
+ *
+ * Decompression accepts up to 2^32 - 1 bytes of compressed data, and
+ * produces at most 2^32 - 1 bytes.
+ */
+#define CSNAPPY_MAX_INPUT_LENGTH	3681400511u
+
+/*
  * Returns the maximal size of the compressed representation of
  * input data that is "source_len" bytes in length;
+ * REQUIRES: source_len is at most CSNAPPY_MAX_INPUT_LENGTH.
  */
 uint32_t
 csnappy_max_compressed_length(uint32_t source_len) __attribute__((const));
@@ -52,6 +62,7 @@ csnappy_compress_fragment(
 	const int workmem_bytes_power_of_two);
 
 /*
+ * REQUIRES: input_length is at most CSNAPPY_MAX_INPUT_LENGTH.
  * REQUIRES: "compressed" must point to an area of memory that is at
  * least "csnappy_max_compressed_length(input_length)" bytes in length.
  * REQUIRES: working_memory has (1 << workmem_bytes_power_of_two) bytes.
