@@ -347,9 +347,8 @@ csnappy_decompress_noheader(
 		if (opcode & 0x3) {
 			opword = char_table[opcode];
 			extra_bytes = opword >> 11;
-			/* Sereal fix, not upstream: near the end the input sits in
-			 * scratch, and a copy whose offset is cut off would take the
-			 * missing bytes from its uninitialized tail. */
+			/* Near the end the input sits in scratch, whose tail holds
+			 * stale bytes: a copy whose offset is cut off would read them. */
 			if (unlikely((uint32_t)(end_minus5 + 5 - src) < extra_bytes))
 				return CSNAPPY_E_DATA_MALFORMED;
 			trailer = get_unaligned_le(src, extra_bytes);
