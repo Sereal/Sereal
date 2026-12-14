@@ -190,6 +190,19 @@
     "status": "fixed",
     "version": "7.008"
   },
+  "4f27a384-f5c3-11f1-9af9-b5754948e095": {
+    "distribution": "Sereal",
+    "evidence": [
+      "The report fails only with Can't locate Test2/Compare.pm and Test2/Tools/Warnings.pm.",
+      "Sereal/Makefile.PL now lists both in TEST_REQUIRES, and MYMETA.json shows them as test requirements.",
+      "./make_all passes with perl 5.14.4."
+    ],
+    "grade": "fail",
+    "reason": "Sereal/Makefile.PL did not declare Test2::Compare and Test2::Tools::Warnings, which t/030, t/300 and t/901 load (GNU/Hurd perl 5.24.4).",
+    "reviewed_on": "2026-12-14",
+    "status": "fixed",
+    "version": "7.013"
+  },
   "58bedea4-eb13-11f1-8eae-a16c0321f21c": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -252,6 +265,18 @@
     "status": "external",
     "version": "7.008"
   },
+  "63dc53ec-f59b-11f1-838f-a4d79f4e986f": {
+    "distribution": "Sereal",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.12.5."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
+  },
   "664f3104-ed98-11f1-8282-f7d42f5de9e4": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -289,6 +314,18 @@
     "status": "fixed",
     "version": "7.008"
   },
+  "6b478868-f59b-11f1-838f-a4d79f4e986f": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.12.5."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
+  },
   "6cc38c1a-ed98-11f1-8282-f7d42f5de9e4": {
     "distribution": "Sereal-Encoder",
     "evidence": [
@@ -313,6 +350,18 @@
     "reviewed_on": "2026-11-28",
     "status": "fixed",
     "version": "7.008"
+  },
+  "728b7ad0-f59b-11f1-838f-a4d79f4e986f": {
+    "distribution": "Sereal-Encoder",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.12.5."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
   },
   "72d8591e-eab4-11f1-8831-9c506e8775ea": {
     "distribution": "Sereal-Decoder",
@@ -379,6 +428,18 @@
     "status": "fixed",
     "version": "7.008"
   },
+  "83e90f62-f59c-11f1-8f72-e90b9ee6de0d": {
+    "distribution": "Sereal",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.10.1."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
+  },
   "84e77d6c-eb16-11f1-9b8d-8ff66d8775ea": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -419,6 +480,18 @@
     "status": "fixed",
     "version": "7.008"
   },
+  "88ae4ea6-f59f-11f1-955b-bac01c4ff210": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.8.9."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
+  },
   "890f9206-ea87-11f1-991a-a1cfa165ee6c": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -430,6 +503,18 @@
     "reviewed_on": "2026-11-28",
     "status": "external",
     "version": "7.008"
+  },
+  "89ca36d6-f59c-11f1-8f72-e90b9ee6de0d": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.10.1."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
   },
   "8d1d9034-eb11-11f1-a5bd-c2fdf063d8e6": {
     "distribution": "Sereal-Decoder",
@@ -456,6 +541,31 @@
     "reviewed_on": "2026-11-28",
     "status": "fixed",
     "version": "7.008"
+  },
+  "8dd36894-6e4b-1014-86f6-750008c19ce6": {
+    "distribution": "Sereal-Encoder",
+    "evidence": [
+      "The report stops at srl_compress.h:53: unknown type name 'U64'.",
+      "Compiling srl_encoder.c against perl 5.14.4 with HAS_LONG_LONG undefined reproduces that error with the old header and builds with the fix.",
+      "./make_all passes with perl 5.14.4."
+    ],
+    "grade": "unknown",
+    "reason": "Encoder failed to build on 32-bit Strawberry Perl: srl_compress.h fell back to U64, which perl defines for extensions only with 64-bit IVs, when HAS_LONG_LONG is not set.",
+    "reviewed_on": "2026-12-14",
+    "status": "fixed",
+    "version": "7.013"
+  },
+  "8f68acbc-f59c-11f1-8f72-e90b9ee6de0d": {
+    "distribution": "Sereal-Encoder",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.10.1."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
   },
   "96697c17-6df4-1014-a4cf-16a4b03d33c9": {
     "distribution": "Sereal-Decoder",
@@ -534,6 +644,18 @@
     "status": "fixed",
     "version": "7.011"
   },
+  "ae2c2318-f713-11f1-939e-32fd6d8775ea": {
+    "distribution": "Sereal",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.12.5."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
+  },
   "b212a452-eb1a-11f1-8506-f7b51e696af9": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -559,6 +681,18 @@
     "reviewed_on": "2026-11-28",
     "status": "fixed",
     "version": "7.008"
+  },
+  "b9f58ae0-f713-11f1-939e-32fd6d8775ea": {
+    "distribution": "Sereal-Decoder",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.12.5."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
   },
   "bd553842-eb07-11f1-b29e-984b7f5efb73": {
     "distribution": "Sereal-Decoder",
@@ -612,6 +746,31 @@
     "status": "fixed",
     "version": "7.008"
   },
+  "ca7e39c2-6e52-1014-82dd-adff07c19ce6": {
+    "distribution": "Sereal-Encoder",
+    "evidence": [
+      "The report stops at srl_compress.h:53: unknown type name 'U64'.",
+      "Compiling srl_encoder.c against perl 5.14.4 with HAS_LONG_LONG undefined reproduces that error with the old header and builds with the fix.",
+      "./make_all passes with perl 5.14.4."
+    ],
+    "grade": "unknown",
+    "reason": "Encoder failed to build on 32-bit Strawberry Perl: srl_compress.h fell back to U64, which perl defines for extensions only with 64-bit IVs, when HAS_LONG_LONG is not set.",
+    "reviewed_on": "2026-12-14",
+    "status": "fixed",
+    "version": "7.013"
+  },
+  "cad185e4-f713-11f1-939e-32fd6d8775ea": {
+    "distribution": "Sereal-Encoder",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.12.5."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
+  },
   "cf13700e-eabb-11f1-8831-9c506e8775ea": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -661,6 +820,18 @@
     "status": "external",
     "version": "7.008"
   },
+  "d6faf378-f713-11f1-939e-32fd6d8775ea": {
+    "distribution": "Sereal-Merger",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.12.5."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
+  },
   "e427ac3c-eb6d-11f1-a4e0-2b4d6e8775ea": {
     "distribution": "Sereal-Decoder",
     "evidence": [
@@ -672,6 +843,18 @@
     "reviewed_on": "2026-12-08",
     "status": "external",
     "version": "7.009"
+  },
+  "e489fa3e-f713-11f1-939e-32fd6d8775ea": {
+    "distribution": "Sereal-Path",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.12.5."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
   },
   "e9c3baee-eab1-11f1-8e76-3dc8d1400910": {
     "distribution": "Sereal-Decoder",
@@ -711,6 +894,18 @@
     "reviewed_on": "2026-11-28",
     "status": "fixed",
     "version": "7.008"
+  },
+  "f09009ea-f713-11f1-939e-32fd6d8775ea": {
+    "distribution": "Sereal-Splitter",
+    "evidence": [
+      "All six dists declare MIN_PERL_VERSION => 5.014.",
+      "The report used perl 5.12.5."
+    ],
+    "grade": "na",
+    "reason": "Expected support exclusion: report used a Perl older than the declared minimum 5.14.",
+    "reviewed_on": "2026-12-14",
+    "status": "external",
+    "version": "7.013"
   },
   "f0af56d0-ed98-11f1-9d5d-a2223c38d5d1": {
     "distribution": "Sereal-Decoder",
