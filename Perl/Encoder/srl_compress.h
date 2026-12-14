@@ -46,11 +46,13 @@
 
 /* Include the space reserved for the compressed-length varints. Compute in
  * a wide type because both bundled Snappy and miniz can wrap their 32-bit
- * bounds. U64 is absent on some 32-bit Perls even when C has long long. */
-#ifdef HAS_LONG_LONG
-typedef unsigned long long srl_compress_bound_t;
+ * bounds. Perl defines U64 for extensions only on 64-bit-IV builds, and
+ * older 32-bit Windows configs leave out HAS_LONG_LONG, so use the quad
+ * type perl reports there. */
+#if !defined(HAS_LONG_LONG) && defined(HAS_QUAD)
+typedef U64TYPE srl_compress_bound_t;
 #else
-typedef U64 srl_compress_bound_t;
+typedef unsigned long long srl_compress_bound_t;
 #endif
 
 SRL_STATIC_INLINE srl_compress_bound_t
