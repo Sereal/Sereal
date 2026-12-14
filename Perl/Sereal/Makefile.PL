@@ -30,6 +30,9 @@ inc::Sereal::BuildTools::link_files( $shared_dir, "tests_only" ) if $in_source_r
 WriteMakefile1(
     MIN_PERL_VERSION => '5.014',
     META_MERGE       => {
+        prereqs => {
+            test => { recommends => { 'Test::Deep' => '0.110' } },
+        },
         resources => {
             repository => {
                 url => 'https://github.com/Sereal/Sereal.git',
@@ -41,12 +44,14 @@ WriteMakefile1(
         'meta-spec' => { version => 2 },
     },
     TEST_REQUIRES => {
-        'Data::Dumper'    => '0',
-        'File::Spec'      => '0',
-        'Scalar::Util'    => '0',
-        'Sereal::Decoder' => $VERSION,
-        'Sereal::Encoder' => $VERSION,
-        'Test::More'      => '0.88',
+        'Test2::Tools::Warnings' => '0',
+        'Test2::Compare'         => '0',
+        'Data::Dumper'           => '0',
+        'File::Spec'             => '0',
+        'Scalar::Util'           => '0',
+        'Sereal::Decoder'        => $VERSION,
+        'Sereal::Encoder'        => $VERSION,
+        'Test::More'             => '0.88',
     },
     NAME         => 'Sereal',
     VERSION_FROM => 'lib/Sereal.pm',    # finds $VERSION
